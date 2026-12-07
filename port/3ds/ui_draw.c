@@ -49,11 +49,11 @@ static const Btn k_btn[B_COUNT] = {
     { 258, 214, 60, 24, "Mark", -1, B_MARK },                  /* performance log marker: "this felt slow" */
     { 2, 194, 62, 17, "L2", PLAT_ACT_CAMERA, B_L2 },           /* Old 3DS only: no ZL, CAMERA is unbound */
     { 68, 194, 62, 17, "R2", PLAT_ACT_TARGET, B_R2 },          /* Old 3DS only: no ZR, TARGET is unbound */
-    { 134, 28, 46, 14, "Items", -1, B_TAB0 },
-    { 182, 28, 58, 14, "Materia", -1, B_TAB1 },
-    { 242, 28, 30, 14, "Key", -1, B_TAB2 },
-    { 274, 28, 20, 14, "<", -1, B_PREV },
-    { 296, 28, 20, 14, ">", -1, B_NEXT },
+    { 138, 32, 44, 14, "Items", -1, B_TAB0 },
+    { 184, 32, 54, 14, "Materia", -1, B_TAB1 },
+    { 240, 32, 28, 14, "Key", -1, B_TAB2 },
+    { 272, 32, 18, 14, "<", -1, B_PREV },
+    { 292, 32, 20, 14, ">", -1, B_NEXT },
 };
 #define TOUCH_FRAMES 4 /* polls a touch button holds its action */
 
@@ -86,10 +86,15 @@ static const unsigned char k_edge_top[3] = { 148, 222, 74 }, k_edge_bot[3] = { 7
                            k_edge_left[3] = { 123, 198, 49 }, k_edge_right[3] = { 49, 198, 123 };
 #define GREY(v) COL((v), (v), (v), 255)
 
+/* The game draws a window as the colour gradient inside the frame minus 3 px (Menu_DrawWindowFrame1x: innerRemaining =
+ * x + 3, width - 6, height - 6) and the frame tiles of btl_win_l.tex over it (gg_frame, read at run time). Until the
+ * game graphics are up the line bevel measured on the game's windows stands in. */
+#define WIN_PAD 6 /* text ink inset from the frame's outer edge, as the game's 1x windows set it (ui_pad_check.py) */
 static void window(float x, float y, float w, float h)
 {
     int i;
-    C2D_DrawRectangle(x, y, 0, w, h, win_c[0], win_c[1], win_c[2], win_c[3]);
+    C2D_DrawRectangle(x + 3, y + 3, 0, w - 6, h - 6, win_c[0], win_c[1], win_c[2], win_c[3]);
+    if (gg_ready() && gg_frame_ready()) { gg_frame(x, y, w, h); return; }
     for (i = 0; i < 3; i++) {
         rect(x + i, y + 1, 1, h - 2, GREY(k_edge_left[i]));
         rect(x + w - 1 - i, y + 1, 1, h - 2, GREY(k_edge_right[i]));
@@ -97,10 +102,6 @@ static void window(float x, float y, float w, float h)
     for (i = 0; i < 3; i++) {
         rect(x + 1, y + i, w - 2, 1, GREY(k_edge_top[i]));
         rect(x + 1, y + h - 1 - i, w - 2, 1, GREY(k_edge_bot[i]));
-    }
-    { /* the cut corners show the page behind, as the game's rounded windows show the scene */
-        u32 bg = COL(0x06, 0x08, 0x14, 255);
-        rect(x, y, 1, 1, bg); rect(x + w - 1, y, 1, 1, bg); rect(x, y + h - 1, 1, 1, bg); rect(x + w - 1, y + h - 1, 1, 1, bg);
     }
 }
 
@@ -111,6 +112,7 @@ static void window(float x, float y, float w, float h)
  * battle_hud_lists.cpp:290-306). The limit bar: Menu_DrawGaugeBar1x (menu_text_primitives.cpp:2965), the upper half
  * fading black to the colour and the lower half 0x808080 to the colour, colour 0x802050 (battle_hud_lists.cpp:519);
  * when the limit is full it blinks through g_BtlGaugeStatusColors (battle_hud_lists.cpp:72). */
+#define HPMP_UL 11 /* rows from the top of the number line to its underline gauge */
 #define GAUGE_HP 0x0080FF
 #define GAUGE_MP 0x00FF80
 #define GAUGE_LIMIT 0x802050
@@ -129,14 +131,32 @@ static void gauge(float x, float y, float w, float h, float frac, unsigned rgb)
     if (fw >= 1) C2D_DrawRectangle(x, y, 0, fw, h, RGB(rgb), RGB(GAUGE_FILL_END), RGB(rgb), RGB(GAUGE_FILL_END));
 }
 
-static void limit_gauge(float x, float y, float w, float h, float frac, unsigned rgb)
+/* The boxed gauge (LIMIT and TIME in the battle HUD, Menu_DrawGaugeBar1x over the btl_win frame quad at (16,0) 40x10):
+ * 38x9 with its shadow, measured on the game's 320x240 HUD: light frame (0xAD, outer 0x7B), dark track of 32x6 whose
+ * rows run 0x18, 0x5A, 0x6B, 0x7B, 0x7B, 0x6B, and the fill added on the track: the upper three rows from black to the
+ * gauge colour, the lower three from 0x808080 to it, row t = 1/6, 3/6, 5/6 (so the lighter band sits below the middle).
+ * (x, y) is the top-left of the box; the track starts at x + 3, y + 1. */
+#define LBOX_W 38
+#define LBOX_H 9
+#define LBOX_TRACK 32
+static void limit_box(float x, float y, float frac, unsigned rgb)
 {
-    float fw = w * clamp01(frac), hh = h / 2;
-    u32 c = RGB(rgb), a = COL(0x80, 0x80, 0x80, 0x90), k = COL(0, 0, 0, 0x90);
-    C2D_DrawRectangle(x, y, 0, w, h, COL(0, 0, 0, 0x60), COL(0, 0, 0, 0x60), COL(0, 0, 0, 0x60), COL(0, 0, 0, 0x60));
-    if (fw < 1) return;
-    C2D_DrawRectangle(x, y, 0, fw, hh, k, k, c, c);
-    C2D_DrawRectangle(x, y + hh, 0, fw, h - hh, a, a, c, c);
+    static const unsigned char trk[6] = { 0x18, 0x5A, 0x6B, 0x7B, 0x7B, 0x6B };
+    const int cr = (rgb >> 16) & 255, cg = (rgb >> 8) & 255, cb = rgb & 255;
+    int r, fw = (int)(LBOX_TRACK * clamp01(frac));
+    u32 ad = GREY(0xAD), ob = GREY(0x7B), dk = GREY(0x18);
+    rect(x, y, 1, 8, ob); rect(x + 1, y, 35, 1, ad); rect(x + 36, y, 1, 8, ob); rect(x, y + 7, 37, 1, ad);
+    rect(x, y + 7, 1, 1, ob); rect(x + 36, y + 7, 1, 1, ob);
+    rect(x + 37, y, 1, 8, dk); rect(x, y + 8, LBOX_W, 1, dk);
+    rect(x + 1, y + 1, 1, 6, ad); rect(x + 35, y + 1, 1, 6, ad); rect(x + 2, y + 1, 1, 6, dk);
+    for (r = 0; r < 6; r++) {
+        float t = ((r % 3) * 2 + 1) / 6.0f;
+        int base = r < 3 ? 0 : 0x80, ar, ag, ab;
+        rect(x + 3, y + 1 + r, LBOX_TRACK, 1, GREY(trk[r]));
+        if (fw < 1) continue;
+        ar = trk[r] + (int)(base + (cr - base) * t); ag = trk[r] + (int)(base + (cg - base) * t); ab = trk[r] + (int)(base + (cb - base) * t);
+        rect(x + 3, y + 1 + r, fw, 1, COL(ar > 255 ? 255 : ar, ag > 255 ? 255 : ag, ab > 255 ? 255 : ab, 255));
+    }
 }
 
 enum { AL_L, AL_C, AL_R };
@@ -174,12 +194,14 @@ static void button(const Btn *b, int selected)
     }
     C2D_DrawRectangle(b->x, b->y, 0, b->w, b->h, t, t, bt, bt);
     frame_box(b->x, b->y, b->w, b->h, bord);
-    if ((selected || down) && gg_ready()) { /* the game's hand cursor marks the selected or pressed button */
+    /* the game's hand cursor marks the selected or pressed button when the label fits beside it (glyphs are never
+     * squeezed: a label that does not fit with the hand keeps the whole button and loses the hand) */
+    if ((selected || down) && gg_ready() && gg_text_width(b->label) + 20 <= b->w - 4) {
         gg_hand(b->x + 3, b->y + b->h / 2.0f - 3.5f, 0.5f);
-        text(b->label, b->x + 16 + (b->w - 18) / 2.0f, b->y + (b->h > 20 ? 6 : 2), 0.42f, fg, GG_YELLOW, AL_C, b->w - 20);
+        text(b->label, b->x + 16 + (b->w - 18) / 2.0f, b->y + (b->h > 20 ? 6 : 1), 0.42f, fg, GG_YELLOW, AL_C, b->w - 20);
         return;
     }
-    text(b->label, b->x + b->w / 2.0f, b->y + (b->h > 20 ? 6 : 2), 0.42f, fg, selected || down ? GG_YELLOW : GG_WHITE, AL_C, b->w - 4);
+    text(b->label, b->x + b->w / 2.0f, b->y + (b->h > 20 ? 6 : 1), 0.42f, fg, selected || down ? GG_YELLOW : GG_WHITE, AL_C, b->w - 4);
 }
 
 /* ---- screens ---- */
@@ -187,56 +209,61 @@ static void button(const Btn *b, int selected)
 static void header(const UiSnapshot *s)
 {
     char b[32];
-    window(2, 2, 316, 22);
-    text(s->inGame && s->location[0] ? s->location : "Opening", 8, 5, 0.5f, WHITE, GG_WHITE, AL_L, 150);
+    window(2, 2, 316, 24);
+    text(s->inGame && s->location[0] ? s->location : "FINAL FANTASY VII", 2 + WIN_PAD, 7, 0.5f, WHITE, GG_WHITE, AL_L, 150);
     if (s->inGame) {
         unsigned t = s->seconds;
         snprintf(b, sizeof b, "%02u:%02u:%02u", t / 3600 % 100, t / 60 % 60, t % 60);
-        text(b, 214, 6, 0.42f, LIGHT, GG_WHITE, AL_C, 70);
+        text(b, 214, 7, 0.42f, LIGHT, GG_WHITE, AL_C, 70);
         snprintf(b, sizeof b, "%u G", s->gil);
-        text(b, 312, 5, 0.45f, GOLD, GG_YELLOW, AL_R, 80);
+        text(b, 318 - WIN_PAD, 7, 0.45f, GOLD, GG_YELLOW, AL_R, 80);
     }
 }
 
+/* Party card layout (offsets from the card's top-left, 128x54): the name and level at +5, HP at +17 and MP at +29
+ * with the game's thin underline gauge 11 px below each number line (the value as current/max, "%3d/%4d" as the HUD
+ * prints it), the LMT box at +42. */
+#define CARD_H 54
+#define HPMP_GAUGE_W 60 /* Battle_DrawPartyMemberHpMpGauges1x: the HP gauge is 60 wide */
 static void party_cards(const UiSnapshot *s)
 {
     int i;
     for (i = 0; i < 3; i++) {
         const UiMember *m = &s->party[i];
-        float y = 28 + i * 55;
+        float y = 28 + i * 55, xr = 2 + 128 - WIN_PAD, xl = 2 + WIN_PAD;
         char b[24];
         int low;
-        window(2, y, 128, 52);
+        window(2, y, 128, CARD_H);
         if (!m->valid) continue;
-        text(m->name, 8, y + 3, 0.45f, WHITE, GG_WHITE, AL_L, 76);
+        text(m->name, xl, y + 5, 0.45f, WHITE, GG_WHITE, AL_L, 76);
         snprintf(b, sizeof b, "Lv %d", m->level);
-        text(b, 124, y + 3, 0.38f, DIM, GG_CYAN, AL_R, 40);
+        text(b, xr, y + 5, 0.38f, DIM, GG_CYAN, AL_R, 40);
         low = m->hp * 4 <= m->mhp; /* HP at or under a quarter turns yellow, as in the game's battle HUD */
-        text("HP", 8, y + 14, 0.36f, LABEL, GG_CYAN, AL_L, 0);
-        gauge(32, y + 18, 50, 5, (float)m->hp / m->mhp, GAUGE_HP);
-        snprintf(b, sizeof b, "%d", m->hp);
-        text(b, 124, y + 14, 0.38f, low ? GOLD : WHITE, low ? GG_YELLOW : GG_WHITE, AL_R, 38);
-        text("MP", 8, y + 25, 0.36f, LABEL, GG_CYAN, AL_L, 0);
-        gauge(32, y + 29, 50, 5, (float)m->mp / m->mmp, GAUGE_MP);
-        snprintf(b, sizeof b, "%d", m->mp);
-        text(b, 124, y + 25, 0.38f, WHITE, GG_WHITE, AL_R, 38);
-        text("LMT", 8, y + 36, 0.36f, LABEL, GG_CYAN, AL_L, 0);
+        text("HP", xl, y + 17, 0.36f, LABEL, GG_WHITE, AL_L, 0);
+        snprintf(b, sizeof b, "%3d/%4d", m->hp, m->mhp);
+        text(b, xr, y + 17, 0.38f, low ? GOLD : WHITE, low ? GG_YELLOW : GG_WHITE, AL_R, 0);
+        gauge(xr - HPMP_GAUGE_W, y + 17 + HPMP_UL, HPMP_GAUGE_W, 1, m->mhp > 0 ? (float)m->hp / m->mhp : 0, GAUGE_HP);
+        text("MP", xl, y + 29, 0.36f, LABEL, GG_WHITE, AL_L, 0);
+        snprintf(b, sizeof b, "%3d/%4d", m->mp, m->mmp);
+        text(b, xr, y + 29, 0.38f, WHITE, GG_WHITE, AL_R, 0);
+        gauge(xr - HPMP_GAUGE_W, y + 29 + HPMP_UL, HPMP_GAUGE_W, 1, m->mmp > 0 ? (float)m->mp / m->mmp : 0, GAUGE_MP);
+        text("LMT", xl, y + 41, 0.36f, LABEL, GG_WHITE, AL_L, 0);
         {
             static const unsigned blink[4] = { 0x000080, 0x800080, 0x800000, 0x804000 }; /* g_BtlGaugeStatusColors */
-            limit_gauge(32, y + 40, 50, 6, m->limit / 255.0f, m->limit >= 255 ? blink[(u.blinkFrame >> 3) & 3] : GAUGE_LIMIT);
+            limit_box(xl + 32, y + 42, m->limit / 255.0f, m->limit >= 255 ? blink[(u.blinkFrame >> 3) & 3] : GAUGE_LIMIT);
         }
         if (m->limit >= 255) {
-            text("LIMIT", 124, y + 36, 0.38f, COL(0xFF, 0x90, 0xC8, 255), GG_RED, AL_R, 40);
+            text("LIMIT", xr, y + 41, 0.38f, COL(0xFF, 0x90, 0xC8, 255), GG_RED, AL_R, 40);
         } else {
             snprintf(b, sizeof b, "Lv %d", m->limitLevel);
-            text(b, 124, y + 36, 0.38f, DIM, GG_CYAN, AL_R, 40);
+            text(b, xr, y + 41, 0.38f, DIM, GG_CYAN, AL_R, 40);
         }
     }
 }
 
 #define ROW_H 12
-#define LIST_Y 46
-#define LIST_ROWS 13
+#define LIST_Y 50
+#define LIST_ROWS 12
 
 static void tab_panel(const UiSnapshot *s)
 {
@@ -257,30 +284,30 @@ static void tab_panel(const UiSnapshot *s)
     for (i = 0; i < LIST_ROWS && from + i < n; i++) {
         float y = LIST_Y + i * ROW_H;
         const UiRow *r = &rows[from + i];
-        text(r->name, 138, y, 0.4f, LIGHT, GG_WHITE, AL_L, u.tab == 2 ? 170 : 128);
-        if (u.tab == 0) { snprintf(b, sizeof b, "%d", r->qty); text(b, 312, y, 0.4f, WHITE, GG_WHITE, AL_R, 36); }
-        else if (u.tab == 1) { snprintf(b, sizeof b, "%d AP", r->qty); text(b, 312, y, 0.36f, DIM, GG_CYAN, AL_R, 46); }
-        rect(136, y + ROW_H - 1, 178, 1, COL(255, 255, 255, 0x30));
+        text(r->name, 132 + WIN_PAD, y, 0.4f, LIGHT, GG_WHITE, AL_L, u.tab == 2 ? 170 : 128);
+        if (u.tab == 0) { snprintf(b, sizeof b, "%d", r->qty); text(b, 318 - WIN_PAD, y, 0.4f, WHITE, GG_WHITE, AL_R, 36); }
+        else if (u.tab == 1) { snprintf(b, sizeof b, "%d AP", r->qty); text(b, 318 - WIN_PAD, y, 0.36f, DIM, GG_CYAN, AL_R, 46); }
+        rect(132 + WIN_PAD, y + ROW_H - 1, 174, 1, COL(255, 255, 255, 0x30));
     }
     if (n == 0) text("(none)", 225, 110, 0.45f, DIM, GG_CYAN, AL_C, 0);
     snprintf(b, sizeof b, "%d/%d", u.page + 1, pages);
-    text(b, 312, 198, 0.34f, DIM, GG_CYAN, AL_R, 0);
+    text(b, 318 - WIN_PAD, 198, 0.34f, DIM, GG_CYAN, AL_R, 0);
 }
 
 static void enemy_panel(const UiSnapshot *s)
 {
     int i, k = 0;
     window(132, 26, 186, 186);
-    text("Enemies", 138, 29, 0.42f, LABEL, GG_CYAN, AL_L, 0);
+    text("Enemies", 132 + WIN_PAD, 30, 0.42f, LABEL, GG_CYAN, AL_L, 0);
     for (i = 0; i < 6; i++) {
         const UiEnemy *e = &s->enemy[i];
         float y = 46 + k * 28;
         char b[24];
         if (!e->valid) continue;
-        text(e->name, 138, y, 0.45f, e->hp > 0 ? WHITE : DIM, e->hp > 0 ? GG_WHITE : GG_GREY, AL_L, 110);
+        text(e->name, 132 + WIN_PAD, y, 0.45f, e->hp > 0 ? WHITE : DIM, e->hp > 0 ? GG_WHITE : GG_GREY, AL_L, 110);
         snprintf(b, sizeof b, "%d/%d", e->hp, e->mhp);
-        text(b, 312, y + 1, 0.38f, LIGHT, GG_WHITE, AL_R, 64);
-        gauge(138, y + 15, 174, 5, (float)e->hp / e->mhp, GAUGE_ENEMY);
+        text(b, 318 - WIN_PAD, y, 0.38f, LIGHT, GG_WHITE, AL_R, 64);
+        gauge(132 + WIN_PAD, y + HPMP_UL, 174, 1, e->mhp > 0 ? (float)e->hp / e->mhp : 0, GAUGE_ENEMY);
         k++;
     }
     if (!k) text("(no enemy data)", 225, 110, 0.42f, DIM, GG_CYAN, AL_C, 0);
@@ -293,7 +320,7 @@ static void world_panel(const UiSnapshot *s)
     int i;
     float mx = 138, my = 46, mw = 174, mh = 135;
     window(132, 26, 186, 186);
-    text("World Map", 138, 29, 0.42f, LABEL, GG_CYAN, AL_L, 0);
+    text("World Map", 132 + WIN_PAD, 30, 0.42f, LABEL, GG_CYAN, AL_L, 0);
     rect(mx, my, mw, mh, COL(0x14, 0x30, 0x58, 255));
     for (i = 1; i < 9; i++) rect(mx + mw * i / 9.0f, my, 1, mh, COL(255, 255, 255, 0x18));
     for (i = 1; i < 7; i++) rect(mx, my + mh * i / 7.0f, mw, 1, COL(255, 255, 255, 0x18));
@@ -312,11 +339,11 @@ static void world_panel(const UiSnapshot *s)
     }
 }
 
+/* The title page says it once: the header carries the game's name, the panel the one status line. */
 static void logo_panel(const UiSnapshot *s)
 {
     window(2, 28, 316, 182);
-    text("FINAL FANTASY VII", 160, 80, 0.9f, WHITE, GG_WHITE, AL_C, 296);
-    text(s->mode == UI_MODE_OTHER ? "Opening" : "Waiting for a game", 160, 130, 0.45f, DIM, GG_CYAN, AL_C, 0);
+    text(s->mode == UI_MODE_OTHER ? "Opening" : "Waiting for a game", 160, 112, 0.45f, DIM, GG_CYAN, AL_C, 296 - 2 * WIN_PAD);
 }
 
 /* ---- touch ---- */

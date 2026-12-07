@@ -6,7 +6,7 @@ Usage: tools/ui_gradient_check.py RUN_DIR [NAME]      (RUN_DIR/bottom-NAME.png a
 
 The game's window colours are g_FieldWindowColours (savemap windowColors, +0x48), 4 RGB corners; the bottom-screen
 panels (port/3ds/ui_draw.c window()) draw the same 4 corners.  Checks, on the bottom crop:
-  1. the empty second party card window at 2..130 x 83..135 has, just inside its 2 px border,
+  1. the empty second party card window at 2..130 x 83..137 has, just inside its 4 px frame (the gradient runs inside x+3, w-6),
      corner pixels within TOL of the expected corners (bilinear, so the sample point is inset a few px and the
      expected value is interpolated to it);
   2. the left edge is brighter than the right edge for the default colours (shading runs left to right, not top to
@@ -22,8 +22,8 @@ from PIL import Image
 
 DEFAULT = [(0x00, 0x00, 0xB0), (0x00, 0x00, 0x50), (0x00, 0x00, 0x80), (0x00, 0x00, 0x20)]  # tl tr bl br (new game)
 TOL = 14
-PANEL = (2, 83, 128, 52)  # x, y, w, h of the second party card (empty in the new-game menu shot: a bare window)
-INSET = 4
+PANEL = (5, 86, 122, 48)  # x, y, w, h of the gradient inside the second party card (2, 83, 128, 54) minus its 3 px frame (empty in the new-game menu shot: a bare window)
+INSET = 1
 
 
 def lerp(a, b, t):

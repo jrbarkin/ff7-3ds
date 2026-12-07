@@ -254,48 +254,58 @@ def main():
         r = run("proto_abi_check.py")
         check("proto_abi_check: no ARM ABI mismatches in game/ and port/", r.returncode == 0, r.stdout[-2000:] + r.stderr)
 
-        # ui_font_check: the same string drawn on both screens passes; a different one fails; gauges and the frame
-        # bevel are sampled against the decomp's colours.
-        def shot_pair(top_cols, hp_colours, frame):
+        # ui_font_check: the same string drawn on both screens passes and a different one fails (--font-only); the
+        # underline gauges and the LMT box are sampled against the decomp's colours and the HUD's box (--gauge-only).
+        # The frame corners need the player's game data, so they run on the Azahar captures only.
+        def shot_pair(top_cols, hp_colours, box_same):
             bot = Image.new("RGB", (320, 240), (0, 0, 150))
             top = Image.new("RGB", (400, 240), (30, 40, 30))
             name = [(0, 0, 2, 7), (4, 0, 6, 2), (4, 3, 5, 4), (4, 6, 6, 8), (9, 0, 10, 8), (12, 0, 14, 3), (12, 5, 14, 8),
                     (17, 0, 19, 8), (21, 3, 23, 8), (26, 0, 28, 8), (30, 1, 33, 2), (30, 6, 33, 7)]
             db, dt = ImageDraw.Draw(bot), ImageDraw.Draw(top)
             for (a, b, c, d) in name:
-                db.rectangle([8 + a, 33 + b, 8 + c, 33 + d], fill=(255, 255, 255))
+                db.rectangle([8 + a, 34 + b, 8 + c, 34 + d], fill=(255, 255, 255))
             for (a, b, c, d) in top_cols:
                 dt.rectangle([40 + 14 + a, 175 + b, 40 + 14 + c, 175 + d], fill=(230, 230, 230))
-            for img, x0, y, w, off in ((bot, 32, 46, 50, 0), (top, 40 + 144, 182, 60, 0)):
+            # HP: bottom fill row 56 x 64..124, top row 182 x 144..204; MP: bottom row 68, top 207..237
+            for img, x0, y, w, cols in ((bot, 64, 56, 60, hp_colours), (top, 40 + 144, 182, 60, [(0x00, 0x80, 0xFF)]),
+                                        (bot, 64, 68, 60, [(0x00, 0xFF, 0x80)]), (top, 40 + 207, 182, 30, [(0x00, 0xFF, 0x80)])):
                 for i in range(w):
                     t = i / float(w)
-                    for k, hp in enumerate(hp_colours):
-                        c = tuple(int(hp[j] + (0xC8 - hp[j]) * t) for j in range(3))
-                        img.putpixel((x0 + i, y + 2 + off) if img is bot else (x0 + i, y), c)
-                        break
-            for img, x, y, order in ((bot, 160, 26, (148, 222, 74)), (top, 40 + 150, 166, (148, 222, 74))):
-                for k, v in enumerate(order if frame else (10, 10, 10)):
-                    img.putpixel((x, y + k), (v, v, v))
-            # MP rows for the bottom/top pairs
-            for img, x0, y, w in ((bot, 32, 57, 50), (top, 40 + 207, 182, 30)):
-                for i in range(w):
-                    t = i / float(w)
-                    img.putpixel((x0 + i, y + 2 if img is bot else y), tuple(int(c0 + (0xC8 - c0) * t) for c0 in (0x00, 0xFF, 0x80)))
+                    img.putpixel((x0 + i, y), tuple(int(cols[0][j] + (0xC8 - cols[0][j]) * t) for j in range(3)))
+            # the LMT box: the same frame pixels on both screens (bottom at 40,70; top at game 238,175), or a different one
+            for r in range(9):
+                for c in range(38):
+                    v = 0x7B if (c in (0, 36) or r in (0, 7)) else 0xAD if (c in (1, 35)) else 0x18
+                    bot.putpixel((40 + c, 70 + r), (v, v, v))
+                    top.putpixel((40 + 238 + c, 175 + r), (v, v, v) if box_same else (0, 0, 0))
             return bot, top
 
         name_cols = [(0, 0, 2, 7), (4, 0, 6, 2), (4, 3, 5, 4), (4, 6, 6, 8), (9, 0, 10, 8), (12, 0, 14, 3), (12, 5, 14, 8),
                      (17, 0, 19, 8), (21, 3, 23, 8), (26, 0, 28, 8), (30, 1, 33, 2), (30, 6, 33, 7)]
         other = [(0, 0, 6, 1), (0, 3, 6, 4), (0, 7, 6, 8), (8, 0, 9, 8), (11, 2, 20, 3), (11, 5, 20, 6), (22, 0, 24, 8),
                  (26, 4, 33, 5)]
-        for label, cols, frame, want in (("same string, right gauges and frame", name_cols, True, 0),
-                                         ("other string", other, True, 1), ("no frame bevel", name_cols, False, 1)):
-            b, t = shot_pair(cols, [(0x00, 0x80, 0xFF)], frame)
-            d = os.path.join(tmp, "uifont-" + label.replace(" ", "_").replace(",", ""))
+        for label, cols, hp, box, flag, want in (("same string", name_cols, [(0x00, 0x80, 0xFF)], True, "--font-only", 0),
+                                                  ("other string", other, [(0x00, 0x80, 0xFF)], True, "--font-only", 1),
+                                                  ("right gauges and LMT box", name_cols, [(0x00, 0x80, 0xFF)], True, "--gauge-only", 0),
+                                                  ("wrong HP colour", name_cols, [(0xFF, 0x00, 0x00)], True, "--gauge-only", 1),
+                                                  ("LMT box unlike the HUD's", name_cols, [(0x00, 0x80, 0xFF)], False, "--gauge-only", 1)):
+            b, t = shot_pair(cols, hp, box)
+            d = os.path.join(tmp, "uifont-" + label.replace(" ", "_").replace(",", "").replace("'", ""))
             os.makedirs(d)
             b.save(os.path.join(d, "bottom-x.png"))
             t.save(os.path.join(d, "top-x.png"))
-            r = run("ui_font_check.py", d, "x")
+            r = run("ui_font_check.py", d, "x", flag)
             check("ui_font_check: " + label, (r.returncode == 0) == (want == 0), r.stdout + r.stderr)
+
+        # ui_polish_check: a text path that scales its glyphs is flagged, the real one is not
+        sys.path.insert(0, HERE)
+        import ui_polish_check as UP
+        good = "C2D_DrawImageAt(g.img[c][k], x, y, 0, NULL, 1.0f, 1.0f);"
+        check("ui_polish_check: unscaled glyph call passes", UP.scale_ok(good), good)
+        check("ui_polish_check: squeezed glyph call flagged", not UP.scale_ok("C2D_DrawImageAt(g.img[c][k], x, y, 0, NULL, sx, 1.0f);"), "sx")
+        r = run("ui_polish_check.py", os.path.join(tmp, "nonexistent"), "--static-only")
+        check("ui_polish_check: the real gg_text draws unscaled", r.returncode == 0, r.stdout + r.stderr)
 
     print("ci_selftests: %s" % ("all passed" if not failures else "%d failed" % len(failures)))
     return 1 if failures else 0

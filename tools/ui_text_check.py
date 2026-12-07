@@ -28,12 +28,11 @@ LAYOUTS = ("opening", "field", "battle", "cinematic")
 # per layout: name: (y0, y1, x0, x1, min_transitions, required)
 # Bands are 320x240 bottom-screen regions that hold text in that layout (ui_draw.c).
 BANDS = {
-    "opening": {"header": (5, 21, 4, 160, 8.0, True), "title": (76, 108, 40, 280, 8.0, True),
-                "sub": (126, 142, 100, 220, 8.0, True)},
-    "field": {"header": (5, 21, 4, 150, 8.0, True), "name": (29, 43, 8, 84, 8.0, True),
-              "tabs": (29, 43, 134, 270, 4.0, True), "list": (46, 58, 138, 240, 6.0, False)},
-    "battle": {"header": (5, 21, 4, 150, 8.0, True), "name": (29, 43, 8, 84, 8.0, True),
-               "enemy": (45, 59, 138, 200, 3.5, True)},
+    "opening": {"header": (6, 22, 4, 200, 8.0, True), "status": (108, 126, 100, 220, 8.0, True)},
+    "field": {"header": (6, 22, 4, 150, 8.0, True), "name": (31, 45, 8, 84, 8.0, True),
+              "tabs": (33, 45, 138, 300, 4.0, True), "list": (50, 62, 138, 240, 6.0, False)},
+    "battle": {"header": (6, 22, 4, 150, 8.0, True), "name": (31, 45, 8, 84, 8.0, True),
+               "enemy": (47, 61, 138, 200, 3.5, True)},
 }
 MAX_FILL = 0.62           # glyphs: ~0.2-0.5; solid bars: ~0.8-1.0
 MIN_ROW_VARIATION = 0.2   # glyph rows differ from their neighbours; bars repeat the same row
@@ -65,17 +64,17 @@ def window_blue(p):
 
 
 def party_cards_present(img):
-    """Three stacked blue windows at x 2..130 (y 28/83/138, 52 high) with dark gaps between them."""
+    """Three stacked blue windows at x 2..130 (y 28/83/138, 54 high) with a dark gap row between them."""
     px = img.load()
     cards = all(window_blue(px[90, y]) for y in (40, 95, 150))  # x 90: right of the names and gauges, left of the numbers
-    gaps = all(max(px[66, y]) < 0x30 for y in (81, 136))
+    gaps = all(max(px[66, y]) < 0x30 for y in (82, 137))
     return cards and gaps
 
 
 def detect_layout(img):
     if party_cards_present(img):
-        # the field tab buttons draw a light border on row 28; the battle enemy panel has none there
-        return "field" if min(img.getpixel((150, 28))) > 110 else "battle"
+        # the field tab buttons draw a light border on row 32; the battle enemy panel has none there
+        return "field" if min(img.getpixel((160, 32))) > 110 else "battle"
     if mean_luma(img) < MAX_CINEMATIC_LUMA:
         return "cinematic"
     return "opening"

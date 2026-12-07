@@ -9,15 +9,21 @@ Usage: tools/ui_font_check.py RUN_DIR [NAME]    (RUN_DIR/bottom-NAME.png and top
     name is partly covered by the command window and the hand) is slid over the top HUD name row at a few scales,
     and the best zero-mean normalised correlation of the masks must reach MIN_CORR.  The system font scores well
     under it, the game font near 1.
-(c) Gauges. The HP and MP gauges of party card 1 are sampled against the colours the decomp draws
-    (Menu_DrawResourceGauge1x: the fill runs from the gauge colour at its left end to 0xC8C8C8 at its right end;
-    HP 0x0080FF, MP 0x00FF80, battle_hud_lists.cpp:290-306), and the same row of the game's own HUD gauge on the top
-    screen is sampled for reference.
-(d) Window frame. The three-pixel bevel of a bottom panel (outside in 148, 222, 74 along the top edge) is compared
-    with the one on the top screen's battle windows.
+(c) Gauges. The HP and MP underline gauges of party card 1 (the thin gauge under the current/max number, as the
+    battle HUD draws it) are sampled against the colours the decomp draws (Menu_DrawResourceGauge1x: the fill runs
+    from the gauge colour at its left end to 0xC8C8C8 at its right end; HP 0x0080FF, MP 0x00FF80,
+    battle_hud_lists.cpp:290-306), and the same row of the game's own HUD gauge on the top screen is sampled for
+    reference.  The LMT boxed gauge (Menu_DrawGaugeBar1x in the btl_win frame) is compared with the HUD's LIMIT box
+    on the top screen: the frame rows and columns pixel for pixel, and the track beside the fill.
+(d) Window frame. The frame of a bottom panel (outside in 148, 222, 74 along the top edge) is compared with the one
+    on the top screen's battle windows, and each of the four corners of a bottom panel is compared pixel for pixel
+    with the same corner of a top-screen game window (the opaque texels of the btl_win frame corner tiles, read from
+    the player's menu_us.lgp: --data DIR or FF7_3DS_DATA, default ~/.local/share/ff7-3ds/sdprep-test/data).
 Exit status 0 only when every check passes.  --font-only / --gauge-only / --frame-only run one check."""
 import os
 import sys
+
+sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 from PIL import Image
 
 MIN_CORR = 0.80
@@ -26,6 +32,7 @@ TEMPLATE_W = 34        # px of the name's left part used (the command window cov
 TOP_X0 = 40            # the 320x240 game picture sits at x 40..360 of the 400x240 top crop
 INK = 170              # white glyph ink is 230 in the game palette, the shadow and the window are darker
 GAUGE_TOL = 26
+DATA = os.environ.get("FF7_3DS_DATA", os.path.expanduser("~/.local/share/ff7-3ds/sdprep-test/data"))
 
 
 def ink(img, x, y):
@@ -81,8 +88,8 @@ def best_match(tmpl, region, rx0, ry0):
 
 
 def check_font(bottom, top):
-    # the bottom name: ink inside the name band of party card 1 (x 8..84, y 31..43, below the 3-pixel frame), tight box
-    bm = mask(bottom, 8, 31, 76, 13)
+    # the bottom name: ink inside the name band of party card 1 (x 8..84, y 32..46, below the frame), tight box
+    bm = mask(bottom, 8, 33, 76, 14)
     bb = bbox(bm)
     if bb is None:
         print("font: no ink in the bottom name band")
@@ -147,12 +154,102 @@ def check_gauge(img, label, y, x0, x1, colour, tag):
 
 def check_gauges(bottom, top):
     ok = True
-    # bottom: party card 1 at y 28: HP gauge x 32..82, fill rows 46..50; MP rows 57..61 (ui_draw.c party_cards)
-    ok &= check_gauge(bottom, "HP", 48, 32, 82, (0x00, 0x80, 0xFF), "bottom")
-    ok &= check_gauge(bottom, "MP", 59, 32, 82, (0x00, 0xFF, 0x80), "bottom")
+    # bottom: party card 1 at y 28: the 60 wide underline gauges end at x 124, fill rows 56 (HP) and 68 (MP) (ui_draw.c party_cards)
+    ok &= check_gauge(bottom, "HP", 56, 64, 124, (0x00, 0x80, 0xFF), "bottom")
+    ok &= check_gauge(bottom, "MP", 68, 64, 124, (0x00, 0xFF, 0x80), "bottom")
+    ok &= check_limit_box(bottom, top)
     # top, for reference: slot 1 gauges at game x 144 (HP, 60 wide) and 207 (MP, 30 wide), y 182 (battle_hud_lists.cpp:290)
     ok &= check_gauge(top, "HP", 182, TOP_X0 + 144, TOP_X0 + 204, (0x00, 0x80, 0xFF), "top (game)")
     ok &= check_gauge(top, "MP", 182, TOP_X0 + 207, TOP_X0 + 237, (0x00, 0xFF, 0x80), "top (game)")
+    return ok
+
+
+LBOX_W, LBOX_H = 38, 9
+
+
+def check_limit_box(bottom, top):
+    """The bottom LMT box (party card 1: x 40, y 70) against the HUD's LIMIT box of slot 1 on the top screen (game x 238,
+    y 175): the frame rows 0, 7, 8 and columns 0..2 and 35..37 pixel for pixel, plus the track on the right where both are
+    empty."""
+    bx, by, tx, ty = 40, 70, TOP_X0 + 238, 175
+    bad = []
+    cells = [(c, r) for r in (0, 7, 8) for c in range(LBOX_W)] + [(c, r) for r in range(1, 7) for c in (0, 1, 2, 35, 36, 37)]
+    for c, r in cells:
+        if bottom.getpixel((bx + c, by + r)) != top.getpixel((tx + c, ty + r)):
+            bad.append((c, r, bottom.getpixel((bx + c, by + r)), top.getpixel((tx + c, ty + r))))
+    if bottom.getpixel((bx + 34, by + 4)) == top.getpixel((tx + 34, ty + 4)):  # both tracks empty at the right end
+        for r in range(1, 7):
+            if bottom.getpixel((bx + 34, by + r)) != top.getpixel((tx + 34, ty + r)):
+                bad.append((34, r, bottom.getpixel((bx + 34, by + r)), top.getpixel((tx + 34, ty + r))))
+    print("limit box: %d of %d frame/track pixels differ from the HUD's LIMIT box %s %s" % (len(bad), len(cells) + 6, bad[:3], "ok" if not bad else "FAIL-LIMIT-BOX"))
+    return not bad
+
+
+def load_corner_tiles(data):
+    """The 4x4 corner tiles of Menu_DrawWindowFrame1x as {name: [[(r,g,b) or None]]}, read from btl_win_l.tex palette row 0."""
+    import text_font_audit as A
+    tex = A.lgp_file(os.path.join(data, "menu", "menu_us.lgp"), "btl_win_l.tex")
+    w, idx = A.tex_indices(tex)
+    pal = tex[0xEC:0xEC + 1024]
+    out = {}
+    for name, (sx, sy) in (("tl", (0, 232)), ("tr", (12, 232)), ("bl", (16, 228)), ("br", (28, 228))):
+        t = []
+        for y in range(4):
+            row = []
+            for x in range(4):
+                e = (idx[(sy + y) * w + sx + x] & 15) * 4
+                row.append((pal[e + 2], pal[e + 1], pal[e]) if pal[e + 3] else None)
+            t.append(row)
+        out[name] = t
+    return out
+
+
+CORNER_TOL = 30  # mean abs difference per channel: the top screen is the 640x480 frame box-filtered to 320x240, so its 4x4 corners are softer
+
+
+def tile_diff(img, tile, x, y):
+    """Mean abs channel difference over the opaque texels of tile placed at (x, y) of img."""
+    tot = n = 0
+    for j in range(4):
+        for i in range(4):
+            if tile[j][i] is not None:
+                p = img.getpixel((x + i, y + j))
+                tot += sum(abs(p[c] - tile[j][i][c]) for c in range(3))
+                n += 3
+    return tot / float(n)
+
+
+def find_tile(img, tile, x0, y0, x1, y1):
+    """Best fit of the tile on the top screen: (x, y, mean diff)."""
+    best = None
+    for y in range(y0, y1 - 3):
+        for x in range(x0, x1 - 3):
+            d = tile_diff(img, tile, x, y)
+            if best is None or d < best[2]:
+                best = (x, y, d)
+    return best
+
+
+def check_corners(bottom, top, data):
+    try:
+        tiles = load_corner_tiles(data)
+    except (OSError, KeyError, ImportError) as e:
+        print("frame corners: cannot read the game's btl_win tiles from %s (%s) FAIL-FRAME-CORNERS" % (data, e))
+        return False
+    t320 = top.crop((TOP_X0, 0, TOP_X0 + 320, 240))
+    ok = True
+    # the bottom enemy/tab panel is (132, 26, 186, 186): corner origins
+    spots = {"tl": (132, 26), "tr": (132 + 186 - 4, 26), "bl": (132, 26 + 186 - 4), "br": (132 + 186 - 4, 26 + 186 - 4)}
+    for name, tile in tiles.items():
+        bx, by = spots[name]
+        exact = tile_diff(bottom, tile, bx, by)  # the bottom corner against the game's own tile: 0 when drawn from it
+        tp = find_tile(t320, tile, 0, 150, 320, 240)  # the battle HUD windows are in the lower part
+        vs_top = sum(abs(bottom.getpixel((bx + i, by + j))[c] - t320.getpixel((tp[0] + i, tp[1] + j))[c])
+                     for j in range(4) for i in range(4) if tile[j][i] is not None for c in range(3)) / float(3 * sum(1 for r in tile for v in r if v))
+        good = exact == 0 and tp[2] <= CORNER_TOL and vs_top <= CORNER_TOL
+        print("frame corner %s: bottom vs the game's tile %.1f, top-screen window corner at %s (tile diff %.1f), bottom vs top %.1f (max %d) %s"
+              % (name, exact, tp[:2], tp[2], vs_top, CORNER_TOL, "ok" if good else "FAIL-FRAME-CORNER"))
+        ok &= good
     return ok
 
 
@@ -172,6 +269,7 @@ def check_frame(bottom, top):
         good = found is not None
         print("frame %s: bevel 148,222,74 %s" % (label, "found at row %d ok" % found if good else "NOT FOUND FAIL-FRAME"))
         ok &= good
+    ok &= check_corners(bottom, top, DATA)
     return ok
 
 

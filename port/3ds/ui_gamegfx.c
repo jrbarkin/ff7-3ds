@@ -32,6 +32,17 @@
 #define RETRY_FRAMES 240 /* between load attempts while the data is not there */
 #define MAX_TRIES 6
 
+/* The frame tiles of Menu_DrawWindowFrame1x (message_window_draw.cpp:2589): edges and 4x4 corners of the btl_win atlas
+ * at (0..31, 224..255): top edge (0,224) 8x4, bottom edge (16,236) 8x4, left edge (0,236) 4x8, right edge (28,240) 4x8,
+ * corners TL (0,232), TR (12,232), BL (16,228), BR (28,228). Kept as a 32x32 texture of rows 224..255. */
+enum { FR_TOP, FR_BOT, FR_LEFT, FR_RIGHT, FR_TL, FR_TR, FR_BL, FR_BR, FR_N };
+static const unsigned char k_fr_src[FR_N][4] = { { 0, 0, 8, 4 }, { 16, 12, 8, 4 }, { 0, 12, 4, 8 }, { 28, 16, 4, 8 },
+                                                 { 0, 8, 4, 4 }, { 12, 8, 4, 4 }, { 16, 4, 4, 4 }, { 28, 4, 4, 4 } };
+/* PORT: M, W, m and w are the glyphs wider than their window.bin advance (menu_text_primitives.cpp:38). The game's
+ * 2x paths draw them as 3/4 width quads; here the glyph is never scaled, so the advance grows instead: ink 9 texels
+ * plus shadow against an advance of 8 gives the next glyph the same two clear columns every other letter has. */
+#define WIDE_EXTRA 3
+
 static struct {
     int state; /* 0 not tried, 1 up, -1 gave up */
     int tries, wait;
@@ -45,7 +56,12 @@ static struct {
     int hup;
     Tex3DS_SubTexture hsub;
     C2D_Image himg;
+    C3D_Tex frtex; /* the window frame tiles of btl_win_l.tex (palette row 0) */
+    int frup;
+    Tex3DS_SubTexture frsub[FR_N];
+    C2D_Image frimg[FR_N];
     int advance[96];
+    int clipped; /* strings shortened to fit (never squeezed) */
     int loadedBytes;
 } g;
 
@@ -152,6 +168,8 @@ static int try_load(void)
     memcpy(g.font, buf + TEX_HDR + 1024, 256 * FONT_ROWS);
     memcpy(g.pal, buf + TEX_HDR, 1024);
     for (k = 0; k < 96; k++) g.advance[k] = (sp[k] >> 5) + (sp[k] & 31);
+    g.advance['M' - 0x20] += WIDE_EXTRA; g.advance['W' - 0x20] += WIDE_EXTRA;
+    g.advance['m' - 0x20] += WIDE_EXTRA; g.advance['w' - 0x20] += WIDE_EXTRA;
     /* the hand: btl_win_l.tex, palette row 1 (entries 16..31) */
     if (!lgp_read(path, "btl_win_l.tex", buf) && !make_tex(&g.htex, 32, 16)) {
         swizzle((unsigned *)g.htex.data, 32, 16, buf + TEX_HDR + 1024, 224, 8, buf + TEX_HDR, 16);
@@ -161,6 +179,22 @@ static int try_load(void)
         g.himg.tex = &g.htex; g.himg.subtex = &g.hsub;
         g.hup = 1; ok = 1;
         g.loadedBytes += 32 * 16 * 4;
+    }
+    if (!lgp_read(path, "btl_win_l.tex", buf)) {
+        if (!make_tex(&g.frtex, 32, 32)) {
+            swizzle((unsigned *)g.frtex.data, 32, 32, buf + TEX_HDR + 1024, 0, 224, buf + TEX_HDR, 0);
+            C3D_TexFlush(&g.frtex);
+            for (k = 0; k < FR_N; k++) {
+                Tex3DS_SubTexture *fs = &g.frsub[k];
+                int sx = k_fr_src[k][0], sy = k_fr_src[k][1], sw = k_fr_src[k][2], sh = k_fr_src[k][3];
+                fs->width = sw; fs->height = sh;
+                fs->left = sx / 32.0f; fs->right = (sx + sw) / 32.0f;
+                fs->top = 1.0f - sy / 32.0f; fs->bottom = 1.0f - (sy + sh) / 32.0f;
+                g.frimg[k].tex = &g.frtex; g.frimg[k].subtex = fs;
+            }
+            g.frup = 1;
+            g.loadedBytes += 32 * 32 * 4;
+        }
     }
     free(buf);
     build_colour(GG_WHITE);
@@ -187,6 +221,7 @@ void gg_shutdown(void)
     for (c = 0; c < NCOL; c++)
         if (g.fup[c] > 0) C3D_TexDelete(&g.ftex[c]);
     if (g.hup) C3D_TexDelete(&g.htex);
+    if (g.frup) C3D_TexDelete(&g.frtex);
     free(g.font);
     memset(&g, 0, sizeof g);
 }
@@ -201,26 +236,55 @@ int gg_text_width(const char *s)
     return w;
 }
 
+/* Never scaled: a string wider than maxw (when > 0) is shortened from its end, and the shortening is logged (the
+ * first few times); every glyph is one 12x12 quad at scale 1 on a whole pixel. */
 int gg_text(const char *s, float x, float y, int colour, int align, float maxw)
 {
-    int w, k;
-    float sx = 1.0f, pen;
+    int w, k, n;
+    float pen;
+    char cut[96];
     const unsigned char *sp = ui_text_spacing();
     if (g.state <= 0 || !s[0] || !sp) return 0;
     if (colour < 0 || colour >= NCOL) colour = GG_WHITE;
     build_colour(colour);
     if (g.fup[colour] != 1) colour = GG_WHITE;
     w = gg_text_width(s);
-    if (maxw > 0 && w > maxw) sx = maxw / w;
-    if (align == GG_AL_C) x -= w * sx / 2; else if (align == GG_AL_R) x -= w * sx;
+    if (maxw > 0 && w > maxw) {
+        n = (int)strlen(s);
+        if (n >= (int)sizeof cut) n = (int)sizeof cut - 1;
+        memcpy(cut, s, (size_t)n);
+        cut[n] = 0;
+        while (n > 1 && gg_text_width(cut) > maxw) cut[--n] = 0;
+        if (g.clipped++ < 8) plat_log("ui: text \"%s\" is %d px, shortened to %d chars for %d px (not scaled)", s, w, n, (int)maxw);
+        s = cut;
+        w = gg_text_width(s);
+    }
+    if (align == GG_AL_C) x -= w / 2; else if (align == GG_AL_R) x -= w;
     pen = (float)(int)(x + 0.5f); /* whole pixels only: a half-pixel offset resamples the glyph */
     y = (float)(int)(y + 0.5f);
     for (; *s; s++) {
         k = code_of((unsigned char)*s);
-        if (k) C2D_DrawImageAt(g.img[colour][k], (float)(int)(pen + (sp[k] >> 5) * sx + 0.5f), y, 0, NULL, sx, 1.0f);
-        pen += g.advance[k] * sx;
+        if (k) C2D_DrawImageAt(g.img[colour][k], (float)(int)(pen + (sp[k] >> 5) + 0.5f), y, 0, NULL, 1.0f, 1.0f); /* GG-NOSCALE */
+        pen += g.advance[k];
     }
-    return (int)(w * sx);
+    return w;
+}
+
+int gg_frame_ready(void) { return g.state > 0 && g.frup; }
+
+/* The game's window frame (Menu_DrawWindowFrame1x): 4x4 corners and edge tiles stretched along the side. */
+void gg_frame(float x, float y, float w, float h)
+{
+    if (g.state <= 0 || !g.frup) return;
+    x = (float)(int)x; y = (float)(int)y;
+    C2D_DrawImageAt(g.frimg[FR_TOP], x + 4, y, 0, NULL, (w - 8) / 8.0f, 1.0f);
+    C2D_DrawImageAt(g.frimg[FR_BOT], x + 4, y + h - 4, 0, NULL, (w - 8) / 8.0f, 1.0f);
+    C2D_DrawImageAt(g.frimg[FR_LEFT], x, y + 4, 0, NULL, 1.0f, (h - 8) / 8.0f);
+    C2D_DrawImageAt(g.frimg[FR_RIGHT], x + w - 4, y + 4, 0, NULL, 1.0f, (h - 8) / 8.0f);
+    C2D_DrawImageAt(g.frimg[FR_TL], x, y, 0, NULL, 1.0f, 1.0f);
+    C2D_DrawImageAt(g.frimg[FR_TR], x + w - 4, y, 0, NULL, 1.0f, 1.0f);
+    C2D_DrawImageAt(g.frimg[FR_BL], x, y + h - 4, 0, NULL, 1.0f, 1.0f);
+    C2D_DrawImageAt(g.frimg[FR_BR], x + w - 4, y + h - 4, 0, NULL, 1.0f, 1.0f);
 }
 
 void gg_hand(float x, float y, float scale)

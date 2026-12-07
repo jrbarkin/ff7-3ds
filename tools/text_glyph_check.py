@@ -34,7 +34,8 @@ finds the first window and fails when adjacent glyphs of a text line touch.  Tou
 ink run, so a run wider than --max-glyph columns (the widest single glyph's ink at 320x240 is 10) is
 reported as touching glyphs and, with --text, the number of runs must equal the number of non-space
 characters of the line (for text whose letters never touch on the PC).  Used for the battle message
-window ("Machine Gun": the M touched the a).
+window ("Machine Gun": the M touched the a).  --box L,T,R,B checks a text area of the bottom screen (no window frame there to find;
+e.g. the "Menu" button of tools/ui_polish_check.py).
 Exit status 0 on pass, 1 on fail, 2 when a window or the text lines cannot be found.
 """
 import argparse
@@ -182,7 +183,11 @@ def gap_mode(a):
     if a.region:
         port = port.crop(tuple(int(v) for v in a.region.split(",")))
     res = {"port": a.port}
-    win = find_window(port)
+    if a.box:  # bottom-screen mode: the box L,T,R,B (320x240) is the text area, no window to find
+        bl, bt, br, bb = (int(v) for v in a.box.split(","))
+        win = (bl - 3, bt - 3, br + 3, bb + 3)
+    else:
+        win = find_window(port)
     res["window_port"] = win
     if not win:
         res["error"] = "no window in the port frame"
@@ -222,6 +227,7 @@ def main():
     ap.add_argument("--gaps", action="store_true", help="gap mode: no reference, fail when glyphs of a line touch")
     ap.add_argument("--text", help="gap mode: the expected text of the (first) line")
     ap.add_argument("--max-glyph", type=int, default=11, help="gap mode: widest ink run of one glyph")
+    ap.add_argument("--box", help="gap mode, bottom screen: L,T,R,B (320x240) of the text area, used as is instead of finding a window")
     ap.add_argument("--ref-crop", help="L,T,R,B crop of the reference before scaling (window frame)")
     ap.add_argument("--region", help="L,T,R,B in 320x240 game-area pixels: look for the window only there")
     ap.add_argument("--max-offset", type=float, default=1.0)

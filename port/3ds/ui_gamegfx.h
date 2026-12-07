@@ -21,9 +21,14 @@ void gg_shutdown(void);
 
 /* Width in pixels of s at 1x: the sum of the game's lead+width advances. */
 int gg_text_width(const char *s);
-/* Draws s (printable ASCII) with the top-left of the 12 pixel line at x,y. A string wider than maxw (when > 0)
- * is squeezed horizontally to fit. Returns the drawn width. */
+/* Draws s (printable ASCII) with the top-left of the 12 pixel line at x,y. Glyphs are never scaled: a string wider
+ * than maxw (when > 0) is shortened from its end. M, W, m and w get a wider advance (see ui_gamegfx.c). Returns the
+ * drawn width. */
 int gg_text(const char *s, float x, float y, int colour, int align, float maxw);
+/* The game's window frame (Menu_DrawWindowFrame1x tiles of btl_win_l.tex): 1 once loaded; gg_frame draws the 4 px
+ * frame inside the rectangle x,y,w,h (the window colour is drawn by the caller inside x+3,y+3,w-6,h-6). */
+int gg_frame_ready(void);
+void gg_frame(float x, float y, float w, float h);
 /* The hand cursor (24x13 at scale 1), top-left at x,y. */
 void gg_hand(float x, float y, float scale);
 
