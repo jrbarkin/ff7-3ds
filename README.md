@@ -131,7 +131,7 @@ install the program with FBI (scan the QR code below) or copy the `.3dsx`.
 - **DSP firmware dumped from your own console** (`dspfirm.cdc`) so there is sound. Run the **DSP1** homebrew from
   the Homebrew Launcher once; it writes `sdmc:/3ds/dspfirm.cdc`. Without that file the game runs silent. Azahar
   needs the same file in its emulated `sdmc:/3ds/`.
-- An SD card with about 2.2 GB free, and a 64-bit Linux or Windows PC to prepare the data. The standalone builder
+- An SD card with about 1.6 GB free, and a 64-bit Linux or Windows PC to prepare the data. The standalone builder
   has Python and FFmpeg inside, so there is nothing to install. (The advanced Python zip needs Python 3.10+ and
   FFmpeg with libtheora and libvorbis instead.)
 - To install the `.cia`: FBI (or another CIA installer).

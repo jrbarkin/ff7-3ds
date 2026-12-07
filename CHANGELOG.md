@@ -6,14 +6,32 @@ All notable changes to this project are documented here. The format follows
 
 ## [Unreleased]
 
+### Fixed
+
+- A crash risk on hardware when opening the battle Magic menu, and two more in the snowboard, submarine and
+  highway minigames. Some files declared a function with a `float` parameter where its definition has an `int`.
+  That is harmless on x86, but on the 3DS it shifts every later argument, so the function read its data from stale
+  stack.
+- Battle animation data decodes with the PC's shift semantics (x86 masks the shift count; ARM does not).
+- The "M" in battle messages such as "Machine Gun" no longer touches the next letter.
+
+### Changed
+
+- The bottom-screen windows use the game's own window colours and shading.
+- The builder copies only the archives the game reads, so the SD data is about 0.55 GB smaller.
+
 ### Added
 
 - `tools/azahar-strict`: builds Azahar 2127.1 with a small patch that logs every misaligned access that would
   fault on the 3DS's CPU (`ALIGNFAULT pc=... addr=...`). The test harness uses it by default when it is built,
   and `tools/azahar_log_check.py` fails a run on such a line. It reproduces the alignment fault the alpha.2-era
   build hit on a New 3DS.
-- `tools/detector_fixtures.py`: builds that crashed a real 3DS are kept as fixtures, and each detector must still
-  flag its crash.
+- `tools/detector_fixtures.py`: builds that crashed a real 3DS are kept as fixtures (including the Braver crash),
+  and each detector must still flag its crash.
+- `tools/proto_abi_check.py`, run in CI: declarations that disagree in the ARM calling convention.
+- `SEMCHECK=1` build and `tools/semcheck_report.py`: float-to-int, shift and division-by-zero sites whose result
+  differs between x86 and ARM. Every build logs divisions by zero.
+- Test scenarios can write game state (`write_state`), save the game (`capture_save`) and start from save files.
 
 ## [0.1.0-alpha.3] - 2026-12-06 - First hardware fixes
 

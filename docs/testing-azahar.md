@@ -72,10 +72,36 @@ JSON: `{"steps": [...]}`, one operation per step, run in order, stopping at the 
 | `{"wait_state": {"module": "field"}, "timeout": 60}` | poll until every named reader has the value (string case-insensitive, ints/hex numeric, a list means any of); fails on timeout with the last values |
 | `{"swkbd": {"text": "Zack", "button": "ok", "timeout": 60}}` | fill the 3DS keyboard dialog (Azahar's HLE software keyboard) and close it: finds the dialog window, raises and focuses it (Xvfb has no window manager), Ctrl+A, types `text` with XTest (omit `text` to leave it), then Return for `"ok"` or Tab+Space for `"default"` (the left button); waits for the window to close and for `SWKBD input dialog finished` in `azahar_log.txt`. The log's text and button go into the step's `swkbd` record. Fails on timeout, on a second window (a validation message) and when the typed and logged text differ. Take screenshots after it, not while the dialog is open. See [text-entry.md](text-entry.md) |
 
+| `{"write_state": {"limit_gauge_0": 255, "hp_0": 600}}` | write decomp globals through the GDB stub (halt, `M` packets, read back, resume). Writers: `gil`, `hp_N`, `max_hp_N`, `limit_gauge_N` (instant), `limit_fill_N` (raises the goal; the battle loop fills the bar and sets limit-ready), `limit_level_N`, `limit_bar_N`, with N = party slot 0..2; raw form `{"raw": {"symbol", "offset", "hex", "deref"}}`. `azahar_state.py --list` shows writers and readers |
+| `{"capture_save": {"slot": 0, "file": "save00.ff7", "keep": DIR}}` | write the running game's savemap as a PC-format save file (magic 0x06277371, 15 slots of 0x10F4 bytes, CRC16 as the game computes it). It does not yet record the field position the way the game's own save does, so a capture made right after NEW GAME loads at position 0,0 |
+
 `report.json` has per-step `ok`, `error`, `match`, `files`, `t_start` and `duration`. Exit status is
 non-zero if a step failed. Without `--scenario` the CLI runs for `--seconds` and takes a screenshot
 every `--shot-every` seconds. Library use: `with AzaharRun(x, out) as run: run.wait_log(...);
 run.press("A"); run.tap(160, 120); run.screenshot("name")`.
+
+### Save files as starting points
+
+FF7 save files are plain game data, so a save made with one build starts the current build's code at that point.
+Emulator save states can't be used that way: they hold the old build's code too. `azahar_run.py run ...
+--save-file PATH[=saveNN.ff7]` (repeatable; a folder installs every `*.ff7` in it), or a scenario
+`{"save_files": [...], "steps": [...]}`, installs saves into the run's `sdmc:/3ds/ff7-3ds/save/` before boot.
+`tools/scenarios/load_save_slot.json` then goes through the title's Continue to slot 1 and waits for the field.
+Saves are kept outside git, in `~/.local/share/ff7-3ds/saves/` (for example `reactor1_md1_2/`, from the reactor1
+scenarios).
+
+Coverage scenarios so far:
+
+- `battle_limit_braver.json`: fills Cloud's limit with `write_state`, then uses Braver, a Potion and Ice in the
+  first battle (about 270 s).
+- `battle_message.json`: the battle message window, for the glyph-gap check.
+- `ui_gradient.json`: the main menu, for `ui_gradient_check.py`.
+- `reactor1_01_first_battle_save.json`, `reactor1_02_to_md1_2.json` and `reactor1_03_load_md1_2.json`: boot into
+  Mako Reactor 1's second screen, with a save.
+
+Walking further by timed presses is the bottleneck. A position and gateway reader (`g_FieldEntityState[i]` +0xC,
+`g_pFieldScrollBounds` +0x38) would let scenarios wait on places instead (backlog). Don't press A on a naming
+screen before the `swkbd` step.
 
 ## Game state (no pixels)
 
@@ -223,6 +249,28 @@ that crashed the first hardware runs (2026-12-06):
   late in a run can time out; the sites logged up to that point still count. The detector only sees code that
   runs, so what it covers depends on the scenarios.
 
+### Semantic differences and ABI mismatches
+
+- **The SEMCHECK=1 build variant** (`tools/dkp make SEMCHECK=1`).
+  It turns on GCC's sanitizer checks for out-of-range float-to-int casts, oversized shift counts and integer division
+  by zero, with handlers in `port/3ds/sem_check.c` that log each site once as
+  `SEMCHECK <kind> file:line:col <operands> pc=...`. `tools/semcheck_report.py RUNDIR... [--elf ...]` groups and
+  symbolizes them and exits 1 on any site. These are places where the PC's x86 result differs from ARM's:
+  - x86 masks shift counts to 5 bits;
+  - the PC's `_ftol` wraps out-of-range floats where VFP saturates;
+  - x86 traps on division by zero where ARM returns a value.
+- **Every build, release included,** logs `DIV0 pc=...` once per caller of a division by zero. This comes from
+  `__aeabi_idiv0`/`__aeabi_ldiv0` overrides that return exactly what libgcc's do.
+- **Spelling out x86 results:** where the PC's result must be reproduced, use `port/include/x86_semantics.h`
+  (`X86_Shl32`, `X86_Sar32`, `X86_FloatBits`) with a `PORT(semantics)` comment. `tools/x86_semantics_test.py`
+  compiles the real bit readers of `amptoanm.cpp` under the sanitizer and compares 14,858 values with the x86
+  results (it needs `tools/dkp`).
+- **`tools/proto_abi_check.py`** finds functions whose declarations disagree in the ARM hard-float calling
+  convention. On x86 every argument is a 4-byte stack slot, so a local `float z` copy of an `int depth` prototype
+  never mattered. On the 3DS the float goes in s0 and every later argument shifts a slot: the battle Magic menu read
+  its render object from stale stack (`unmapped Read32 @ 0xBF80002C`). It's part of `ci_selftests.py` and must
+  report 0 mismatches.
+
 ### Strict-alignment emulator
 
 [tools/azahar-strict](../tools/azahar-strict/README.md) builds Azahar 2127.1 from source with a small dynarmic
@@ -243,6 +291,9 @@ fire on them:
 
 - alpha.2 must log the unmapped NULL read behind its boot panic.
 - fix1 must log `ALIGNFAULT pc=0x003E589C`, the exact instruction the console faulted on.
+- fix2 runs `battle_limit_braver.json` and must log `ALIGNFAULT pc=0x003E3120`, the `vldr` in
+  TransformVectorToInt32 that crashed the console when Cloud used Braver.
 
-Run it after changing the harness, the log check or the emulator build. A Braver fixture (fix2) waits for a scenario
-that reaches a limit break.
+A fixture may name an `"elf"` (in the fixtures folder) so that scenarios with state steps use that build's
+symbols. Run it after changing the harness, the log check or the emulator build. Under CPU load the fixtures can
+take longer; the Braver scenario writes the limit twice and waits for the game's limit-ready flag for that reason.

@@ -14,7 +14,7 @@ release page.
   the opening and the cutscenes do not play).
 - The Steam Edition installed: the folder that contains `FFVII.exe` (on Linux
   `~/.local/share/Steam/steamapps/common/FINAL FANTASY VII Steam Edition`).
-- About 2.2 GB of free space for the output.
+- About 1.6 GB of free space for the output.
 
 ## Run it
 

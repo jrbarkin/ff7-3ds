@@ -245,6 +245,14 @@ def main():
             check(tool + " --selftest", r.returncode == 0, r.stdout + r.stderr)
         r = run("doc_check.py", "--self-test")
         check("doc_check --self-test", r.returncode == 0, r.stdout + r.stderr)
+        r = run("azahar_state.py", "--selftest")
+        check("azahar_state --selftest (save builder, writers)", r.returncode == 0, r.stdout + r.stderr)
+        # proto_abi_check: its self-test, then the real gate. Declarations that disagree in the ARM hard-float ABI
+        # (a local `float z` copy of an `int depth` prototype) crashed the battle Magic menu; none may come back.
+        r = run("proto_abi_check.py", "--self-test")
+        check("proto_abi_check --self-test", r.returncode == 0, r.stdout + r.stderr)
+        r = run("proto_abi_check.py")
+        check("proto_abi_check: no ARM ABI mismatches in game/ and port/", r.returncode == 0, r.stdout[-2000:] + r.stderr)
 
     print("ci_selftests: %s" % ("all passed" if not failures else "%d failed" % len(failures)))
     return 1 if failures else 0

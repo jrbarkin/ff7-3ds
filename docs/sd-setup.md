@@ -15,7 +15,7 @@ FFmpeg. Source builders run `tools/prepare_sd.py --build` from a checkout to bui
 - With the standalone builder, nothing else. With the Python zip or a checkout: Python 3.10 or newer and
   `ffmpeg`/`ffprobe` with libtheora and libvorbis (for the movies).  The builder uses its own bundled ffmpeg first
   and falls back to the one on `PATH` (or `--ffmpeg`/`--ffprobe` of `movie_convert.py`).
-- About 2.2 GB free for the output (the SD card needs the full size; on btrfs/XFS the prepared folder itself
+- About 1.6 GB free for the output (the SD card needs the full size; on btrfs/XFS the prepared folder itself
   takes almost no extra space because files are reflinked).
 
 ## Prepare

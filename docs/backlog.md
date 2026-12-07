@@ -32,16 +32,15 @@ Open:
 - **x86-to-ARM semantics, as a class.** Plan, from the research on 2026-12-06:
   1. Done (2026-12-07): tools/azahar-strict, a dynarmic patch that logs ALIGNFAULT with the exact pc. It
      reproduces the console's fault on fix1, and the harness uses it by default. Detector fixtures:
-     tools/detector_fixtures.py.
+     tools/detector_fixtures.py (alpha.2, fix1 and fix2 with Braver).
   2. Keep fixing at choke points, guided by `align_report.py`.
-  3. UBSan `shift`, `float-cast-overflow` and `integer-divide-by-zero` with our own handlers, plus a logging
-     `__aeabi_idiv0` that can ship in release. The PC's `_ftol` wraps out-of-range floats where VFP saturates.
+  3. Done (2026-12-07): the SEMCHECK=1 variant and the release DIV0 hook. On the regression and the new scenarios
+     the only site was the amptoanm shift, now fixed. Float-to-int casts and division by zero haven't fired yet;
+     wider coverage may change that.
   4. An on-console alignment-fault fixup handler as a safety net. Luma dispatches user exception handlers; the main
      thread's handler is the default; save the VFP registers first. Measure the cost per fault.
-  5. Coverage scenarios for limit breaks, summons and enemy skills, and visits to many fields. First: a Braver
-     scenario (fill Cloud's limit gauge over the GDB stub in the 2nd battle). It becomes the fix2 detector fixture
-     (the console faulted at pc 0x003E3120 in TransformVectorToInt32; the fix2 .3dsx and ELF are in
-     ~/.local/share/ff7-3ds/fixtures).
+  5. Coverage: Braver, a Potion and Ice (battle_limit_braver.json) and Mako Reactor 1 as far as md1_2 are done.
+     Next: summons and enemy skills, and many more fields (see "From the pre-hardware sweep").
 - The guards in the opening (movie with 3D models over it) vanish and reappear on hardware. The movie itself holds 15 fps
   (5–9 ms decode, about 5 ms upload), with some seconds at 13–14 frames; the models follow the movie's frame number.
   Check: compare the model positions per movie frame between Azahar and hardware.
@@ -56,21 +55,34 @@ Open:
 
 ## Owner requests (2026-12-07)
 
-- **Companion UI window gradient.** Recreate the game's menu-window gradient in the bottom-screen UI, running
-  left to right instead of top to bottom, with the game's colours.
-  - Today `port/3ds/ui_draw.c` draws a top-to-bottom gradient in the Android companion's colours (0xFF2B4BA8 to
-    0xFF0B1A4E).
-  - The game keeps its window colours as four RGB corners in the savemap (`windowColors[0xc]`, savemap.h +0x48),
-    which the player can change in the Config menu. Read them live and pass left/right colours to
-    `C2D_DrawRectangle` (tl, tr, bl, br = L, R, L, R), so the UI follows the player's setting.
-  - Check: sample the panel's left and right edge pixels against the savemap corners.
-- **"Machine Gun": the M touches the a** in the battle message window. Visible in the README's
-  docs/media/3ds-battle.png (alpha.1) and still in the fix3 build (runs/fix3b-battle/top-battle-start.png).
-  The 2026-12-05 text fix narrowed M/W/m/w and matched the PC's menu advance rounding; the battle message path
-  probably advances M by less than its drawn width. Compare against a PC capture of the same window.
-  - Check: a glyph-gap test that fails when adjacent glyph boxes touch in a rendered line (extend
-    text_glyph_check).
-  - After the fix, refresh the README picture (tools/readme_media.py).
+- Done: the companion UI's windows use the game's own 4-corner window colours (g_MenuCornerColor), so they shade like
+  the game's. Checked by `tools/ui_gradient_check.py`. Open: the top-left green of those globals is 0 after NEW GAME
+  while g_FieldWindowColours keeps 0x58; find out which the PC shows.
+- Done: "Machine Gun", the M touching the a, in the battle message window. Checked by
+  `text_glyph_check.py --gaps`. The 1x viewport branch was not changed.
+
+## From the pre-hardware sweep (2026-12-07)
+
+Fixed:
+- A battle Magic-menu data abort, and two minigame call sites, from prototypes that disagree in the ARM hard-float
+  ABI. `tools/proto_abi_check.py` is now a CI gate. SetPerspective (snowboard, submarine) and AnimPlacement_SetScale
+  (highway) haven't been run: no scenario reaches those minigames.
+- The battle animation bit reader (amptoanm.cpp) now uses the PC's x86 shift semantics (`port/include/x86_semantics.h`).
+- prepare_sd copies only the archives the game opens: 1.2 GB without movies instead of 1.8 GB.
+
+Open:
+- The companion UI's battle LMT bar reads the savemap's limitBar, which isn't updated during a battle; read the live
+  gauge (g_MenuPartyStats), as the top-screen HUD does.
+- Coverage:
+  - a field position and gateway reader for scenarios (`g_FieldEntityState[i]` +0xC, `g_pFieldScrollBounds` +0x38);
+  - a save generator (pyff7's save module, GPL-3.0, can repack slots with checksums) to start scenarios further in;
+  - scenarios for the snowboard, submarine and highway minigames, to run their ABI fixes.
+- `capture_save` should record the field position as Savemap_CaptureFieldEntryPoint does.
+- `--lang` other than en isn't supported: the port reads lang-en and the `_us` archives. Make the builder refuse
+  other languages, or support them. `png/` is never opened (3.6 MB).
+- lmd.cpp's Pfile_LoadRsdTexture hidden-pointer prototype works only because GCC returns the pointer in r0.
+- In md1_1, near Barret, Cloud walks off the top of the screen. Compare with the PC.
+- Placeholder DA entries in the battle animation banks read past their 4-byte body (on the PC too).
 
 ## Performance track (main)
 
