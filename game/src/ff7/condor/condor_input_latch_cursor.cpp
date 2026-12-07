@@ -1,8 +1,8 @@
 // src/ff7/condor/condor_input_latch_cursor.cpp
 // Original: unknown (no retail __FILE__ path names this TU)
 // Contents: Handles input for the Fort Condor minigame: latches button presses, tests held and
-//   pressed buttons through alternate keyboard bindings, and tracks cursor position and motion with
-//   history and clamping.
+//   pressed buttons, and tracks cursor position and motion with history and clamping. (The PC's
+//   alternate keyboard bindings and mouse buttons are removed on the 3DS.)
 
 /* C++ TU (retail .cpp); extern "C" keeps C symbol linkage. */
 #include "ff7/types/condor.h"
@@ -13,6 +13,7 @@
 #include "lib/api/graphics.h"
 #include "lib/api/file.h"
 #include "lib/enums/file.h"
+#include "platform.h"
 extern "C" {
 
 #pragma intrinsic(strcpy)
@@ -23,16 +24,9 @@ extern "C" {
 
 #pragma intrinsic(abs)
 
-// clang-format off
-// Alternate keyboard bindings: 14 three-dword records (DIK scan code, secondary key, action code).
-// GLOBAL: FF7 0x00905480
-int g_CondorAltKeyBindings[14][3] = {
-    {0xcb, 0, 0xe5}, {0xd0, 0, 0xe4}, {0xcd, 0, 0xe6}, {0xc8, 0, 0xe3},
-    {0x44, 0, 0xeb}, {0x3f, 0, 0xec}, {0x3c, 0, 0xed}, {0x36, 0, 0xee},
-    {0x39, 0, 0xef}, {0x3e, 0, 0xf0}, {0x40, 0, 0xf1}, {0x41, 0, 0xf2},
-    {0x42, 0, 0xf3}, {0x43, 0, 0xf4}
-};
-// clang-format on
+/* PORT(input): g_CondorAltKeyBindings (FF7 0x00905480), the 14 alternate PC keyboard bindings (DIK scan
+ * codes), and Input_ApplyAltKeyboardBindings_A that installed them (never called) are deleted: the 3DS has
+ * no keyboard; the buttons come from the native 3DS action map. */
 
 /*
  * Clears all 14 latched button input flags.
@@ -54,21 +48,6 @@ void __cdecl Input_ClearLatchedFlags(void)
     g_CondorInputL2 = 0;
     g_CondorInputStart = 0;
     g_CondorInputSelect = 0;
-}
-
-/*
- * Applies alternate keyboard bindings for 14 buttons.
- */
-// FUNCTION: FF7 0x005fac01
-void __cdecl Input_ApplyAltKeyboardBindings_A(void)
-{
-    int mask;
-    int buttonIndex;
-
-    for (buttonIndex = 0; buttonIndex < 0xE; buttonIndex++) {
-        mask = Input_AltBindingIndexToMask(buttonIndex);
-        Input_SetBinding(0, mask, g_CondorAltKeyBindings[buttonIndex][0]);
-    }
 }
 
 /*
@@ -315,12 +294,15 @@ void __cdecl Input_LatchButtonFlags(void)
     if (Input_IsPressed(INPUT_START) != 0) {
         g_CondorInputStart = 1;
     }
+    /* PORT-STUB(input): Fort Condor's cursor mode followed the PC mouse (left button Circle, right button
+     * Cross, motion through ctx->cursorX/Y). The 3DS has no mouse and nothing turns the mode on (the F12
+     * toggle in Mini_CondorKeyboard is gone), so this stays dormant until a touch-screen cursor drives
+     * ctx->cursorX/Y; the mouse-button lines are removed. */
     if (g_CondorCursorMode != 0) {
-        if (Input_IsMouseButtonDown(INPUT_SOURCE_MOUSE_BUTTON_0) != 0) {
-            g_CondorInputCircle = 1;
-        }
-        if (Input_IsMouseButtonDown(INPUT_SOURCE_MOUSE_BUTTON_1) != 0) {
-            g_CondorInputCross = 1;
+        static int s_cursorStubLogged = 0;
+        if (s_cursorStubLogged == 0) {
+            s_cursorStubLogged = 1;
+            plat_log("PORT-STUB(input): Fort Condor cursor mode has no touch cursor; the cursor does not move");
         }
         if (g_CondorPhase == 1 || g_CondorPhase == 2) {
             if (g_CondorCursorResetFlag != 0) {

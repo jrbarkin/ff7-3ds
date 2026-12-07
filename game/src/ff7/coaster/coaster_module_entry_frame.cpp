@@ -332,26 +332,15 @@ void __cdecl Mini_CoasterMouse(void)
 }
 
 /*
- * The ride's installed keyboard callback. It has no effect: on WM_KEYDOWN (0x100) it switches on
- * the key with only an empty default case, and on WM_CHAR (0x102) it copies the character into
- * a local nothing reads. The ride's controls come from `Mini_CoasterPollInput`.
+ * The ride's installed keyboard callback. On the PC it had no effect: on a key-down message it switched
+ * on the key with only an empty default case, and on a character message it copied the character into
+ * a local nothing read. The ride's controls come from `Mini_CoasterPollInput`.
+ *
+ * PORT(input): empty. The 3DS has no keyboard and no window messages; the symbol stays because the module
+ * table installs it.
  */
 // FUNCTION: FF7 0x005e910d
 void __cdecl Mini_CoasterKeyboard(int message, int key)
 {
-    int keyCode;
-    char charCode;
-    switch (message) {
-    case WM_KEYDOWN:
-        keyCode = key;
-        switch (keyCode) {
-        default:
-            break;
-        }
-        break;
-    case WM_CHAR:
-        charCode = (char)key;
-        break;
-    }
 }
 } /* extern "C" */

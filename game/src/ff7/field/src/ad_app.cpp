@@ -920,24 +920,15 @@ int __cdecl Field_ModuleCatchUpFrame(struct GfxEngineContext *ctx)
 }
 
 /*
- * The field module's mouse callback: stores the cursor position, packed as two shorts in `lparam`,
+ * The field module's mouse callback: the PC stored the cursor position, packed as two shorts in `lparam`,
  * in the engine context's cursorX/cursorY.
  *
- * Codegen: `junk` is spelled so that it lands in its original stack slot;
- * nothing reads it.
+ * PORT(input): empty. The 3DS has no mouse and no window messages; the symbol stays because the module
+ * table installs it.
  */
 // FUNCTION: FF7 0x0060ed31
 void __cdecl Field_ModuleMouse(int message, int wparam, unsigned int lparam, struct GfxEngineContext *ctx)
 {
-    int curX;
-    int junk;
-    int cursorY;
-
-    curX = lparam & 0xffff;
-    cursorY = (unsigned short)((lparam >> 16) & 0xffff);
-    ctx->cursorX = curX;
-    ctx->cursorY = cursorY;
-    junk = message;
 }
 
 /*

@@ -528,7 +528,6 @@ void __cdecl Battle_ModuleExit(struct GfxEngineContext *ctx);
 void __cdecl Battle_FrameLimiterWait(struct GfxEngineContext *ctx);
 void __cdecl Battle_ModuleFrame(struct GfxEngineContext *ctx);
 void __cdecl Battle_ClearWorkRam(void);
-void __cdecl Battle_HandleDebugKeyMessage(int message, int key);
 void __cdecl Battle_EmptyHook(void);
 
 /* amptoanm.cpp */

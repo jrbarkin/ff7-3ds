@@ -173,7 +173,6 @@ extern unsigned int g_ChocoboPackedInputLatches;
 extern int g_ChocoboViewedRacer;
 extern struct ChocoboRacerEntity *g_pChocoboSoundCommand;
 void __cdecl Mini_ChocoboClearInputLatches(void);
-void __cdecl Input_ApplyAltKeyboardBindings_B(void);
 int __cdecl Mini_ChocoboGetBindingInputMask(int index);
 void __cdecl Mini_ChocoboPollInputLatches(void);
 int __cdecl Mini_ChocoboIsInputPressed(int mask);

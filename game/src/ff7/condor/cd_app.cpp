@@ -809,41 +809,16 @@ void __cdecl Mini_CondorMouse(void)
     // The original is empty (five code bytes plus any alignment padding).
 }
 /*
- * Fort Condor's installed keyboard callback; only WM_KEYDOWN (0x100) does anything:
- * - F11 (0x7A) toggles g_CondorAppFlag, which no other code reads;
- * - F12 (0x7B) toggles the cursor mode g_CondorCursorMode; turning it on also resets the cursor
- *   tracking. With the cursor mode on, the mouse buttons act as Circle and Cross and the mouse
- *   moves the cursor; with it off, the cursor scrolls the camera at the screen edges.
- * Shift (0x10) has an empty case.
+ * Fort Condor's installed keyboard callback. On the PC only WM_KEYDOWN did anything: F11 toggled
+ * g_CondorAppFlag, which no other code reads, and F12 toggled the mouse cursor mode g_CondorCursorMode
+ * (turning it on also reset the cursor tracking).
+ *
+ * PORT(input): empty. The 3DS has no keyboard and no window messages; the symbol stays because the module
+ * table installs it. The cursor mode is a PORT-STUB(input) in condor_input_latch_cursor.cpp.
  */
 // FUNCTION: FF7 0x005f4ac1
 void __cdecl Mini_CondorKeyboard(int message, int key)
 {
-    int val;
-    switch (message) {
-    case WM_KEYDOWN:
-        val = key;
-        switch (val) {
-        case VK_SHIFT:
-            break;
-        case VK_F11:
-            if (g_CondorAppFlag != 0) {
-                g_CondorAppFlag = 0;
-            } else {
-                g_CondorAppFlag = 1;
-            }
-            break;
-        case VK_F12:
-            if (g_CondorCursorMode != 0) {
-                g_CondorCursorMode = 0;
-            } else {
-                g_CondorCursorMode = 1;
-                Input_ResetCursorStateKeepMode();
-            }
-            break;
-        }
-        break;
-    }
 }
 /*
  * Creates and initializes the 3D graphics engine context and configuration for Fort Condor.

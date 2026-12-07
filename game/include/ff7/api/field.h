@@ -636,7 +636,6 @@ extern struct FieldFxParams *g_pFieldFx;
 void __cdecl Input_ClearButtonLatches(void);
 int __cdecl Input_TestHeld(int buttonMask);
 int __cdecl Input_TestPressed(int buttonMask);
-int __cdecl Input_IsCtrlF2Down(void);
 void __cdecl Input_UpdateButtonLatches(void);
 int __cdecl Field_ReadInput(short *scrollX, short *scrollY);
 
