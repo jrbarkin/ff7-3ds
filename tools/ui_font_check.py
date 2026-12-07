@@ -90,8 +90,15 @@ def check_font(bottom, top):
     tm = crop(bm, bb)
     tmpl = [r[:TEMPLATE_W] for r in tm]
     # the top HUD name row of slot 1: game x 14, y 174 (battle_hud_lists.cpp:633), searched with slack
-    rx0, ry0, rw, rh = TOP_X0 + 8, 168, 52, 26
-    region = mask(top, rx0, ry0, rw, rh)
+    rx0, ry0, rw, rh = TOP_X0 + 8, 168, 44, 26
+    # the active actor's name blinks between white (230) and grey (106): the ink threshold follows the commonest
+    # bright neutral value of the row (the window behind is blue)
+    neutral = [min(top.getpixel((x, y))) for y in range(ry0, ry0 + rh) for x in range(rx0, rx0 + rw)
+               if max(top.getpixel((x, y))) - min(top.getpixel((x, y))) <= 24]
+    bright = [v for v in neutral if v >= 90]
+    cut = 0.75 * max(set(bright), key=bright.count) if bright else INK  # the commonest bright neutral value is the ink
+    region = [[1.0 if (min(top.getpixel((x, y))) >= cut and max(top.getpixel((x, y))) - min(top.getpixel((x, y))) <= 24)
+               else 0.0 for x in range(rx0, rx0 + rw)] for y in range(ry0, ry0 + rh)]
     corr, s, pos = best_match(tmpl, region, rx0, ry0)
     ok = corr >= MIN_CORR
     print("font: bottom name box %s, top best correlation %.3f at scale %s pos %s (min %.2f) %s"
