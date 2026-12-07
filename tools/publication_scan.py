@@ -43,6 +43,9 @@ ALLOW_PATHS = set()                  # exact repo-relative paths exempt from eve
 # Third-party license texts legitimately name their authors' addresses.
 ALLOW_EMAIL_PREFIXES = ("LICENSES/",)
 ALLOW_EMAIL = re.compile(r"(noreply@|no-reply@|@example\.(com|org|net)$|@users\.noreply\.github\.com)", re.I)
+# The maintainer's public commit identity, which the owner chose to publish (applies to --history only:
+# commit authors and committers, not file contents).
+ALLOW_COMMIT_IDENTITY = {"jrbarkin1@gmail.com"}
 
 RULES = [
     ("home path", re.compile(r"(?<![A-Za-z0-9_.-])/home/[A-Za-z_][A-Za-z0-9_.-]*/|/Users/[A-Za-z_][A-Za-z0-9_.-]*/"
@@ -126,7 +129,10 @@ def scan_history(root):
         if not rec:
             continue
         sha, author, committer, body = (rec.split("\x1f", 3) + [""] * 4)[:4]
-        scan_text(f"commit {sha[:10]} author/committer", author + "\n" + committer, findings)
+        ident = author + "\n" + committer
+        for allowed in ALLOW_COMMIT_IDENTITY:
+            ident = ident.replace(allowed, "maintainer@example.com")
+        scan_text(f"commit {sha[:10]} author/committer", ident, findings)
         scan_text(f"commit {sha[:10]} message", body, findings)
     return findings
 
