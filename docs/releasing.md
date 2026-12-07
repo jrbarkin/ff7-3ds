@@ -108,7 +108,8 @@ What was verified for `v0.1.0-alpha.1`, on the file `make cia` produced:
   question as a player would) and plays `tools/scenarios/to_first_field.json` on the installed title: credits, title,
   NEW GAME, the opening movie and the first field, 28 of 28 steps. The game's log shows the New 3DS 804 MHz mode
   being enabled. This needs the game data, so it runs only on the owner's machine.
-- Not done: installing it on a real console.
+- On hardware: the alpha.2 CIA was installed with FBI and played on a New 3DS (2026-12-06), which found the crashes
+  that alpha.3 fixes.
 
 ## Installing the CIA
 

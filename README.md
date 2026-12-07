@@ -24,7 +24,9 @@
 </p>
 
 > **Alpha.** Verified in the Azahar emulator from the title screen through the opening movie, the first field and
-> the first battle, and back. **Not yet run on a real 3DS.** Expect crashes and missing features past that point.
+> the first battle, and back. On a real New 3DS it has run from boot through the opening movie, Cloud's naming and
+> the first battle; `0.1.0-alpha.3` fixes the crashes those runs found. Expect crashes and missing features past
+> that point.
 > See [Features and status](#features-and-status).
 
 ## Contents
@@ -92,7 +94,8 @@ The same dialogue box in the same field, on the Steam PC game (left) and on this
 
 ## Features and status
 
-Everything below was **observed in the Azahar emulator**. Nothing has been run on a real console yet.
+Everything below was **observed in the Azahar emulator**. On a real New 3DS (CIA installed with FBI) the game has run
+from boot through the first battle: the opening movie plays at its full 15 fps, and fields run at about 28 fps.
 
 | Area | State |
 | --- | --- |
@@ -141,7 +144,7 @@ From the [Releases page](https://github.com/jrbarkin/ff7-3ds/releases):
 | --- | --- |
 | `ff7-3ds-builder-<version>-linux-x64.zip`, `ff7-3ds-builder-<version>-windows-x64.zip` | The **builder** for your computer: a single program with Python and FFmpeg inside that turns your Steam copy into the SD card data. Nothing to install. (Windows build not yet tested by the author.) |
 | `ff7-3ds.3dsx` | The program for the Homebrew Launcher |
-| `ff7-3ds.cia` | The same program as an installable title: install it with FBI and start it from the HOME Menu (only installed in Azahar so far, untested on hardware) |
+| `ff7-3ds.cia` | The same program as an installable title: install it with FBI and start it from the HOME Menu (installed and played on a New 3DS) |
 | `ff7-3ds-builder-<version>.zip` | Advanced: `prepare_sd.py` and `movie_convert.py` only (needs Python 3.10+ and FFmpeg) |
 | `SHA256SUMS` | Checksums of all the files (`sha256sum -c SHA256SUMS`) |
 
@@ -343,13 +346,13 @@ data.
 
 **Does it run on an Old 3DS?**
 Probably not well. The Old 3DS family is untested and supported only on paper: it has a 268 MHz CPU without the New
-3DS's extra core, cache and memory. The New 3DS, New 3DS XL and New 2DS XL are the target. Nothing has been run on
-real hardware yet.
+3DS's extra core, cache and memory. The New 3DS, New 3DS XL and New 2DS XL are the target. So far it has run on a
+New 3DS only.
 
 **Why is it called alpha?**
-Because it has only been verified through the first battle, in an emulator, and the port has had no human code
-review (see below). The rest of the game, the world map and the minigames are untested, and speed and memory on a
-real console are unknown. Version `0.1.0-alpha.1` is the first public preview.
+Because it has only been verified through the first battle (in the emulator, and on a New 3DS), and the port has
+had no human code review (see below). The rest of the game, the world map and the minigames are untested, and speed
+on a real console has only been measured up to the first battle. Version `0.1.0-alpha.1` is the first public preview.
 
 **What do the release downloads contain?**
 The program (`ff7-3ds.3dsx` and `ff7-3ds.cia`), the builder for Linux and Windows

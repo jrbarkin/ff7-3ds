@@ -6,11 +6,15 @@ All notable changes to this project are documented here. The format follows
 
 ## [Unreleased]
 
-First runs on a real New 3DS (alpha.2 installed as a CIA).
+## [0.1.0-alpha.3] - 2026-12-06 - First hardware fixes
+
+The first release tested on a real console. alpha.2, installed as a CIA on a New 3DS, crashed at boot, at the start
+of a battle and on Braver; this release fixes all three. The boot and battle-start fixes were verified on the console;
+the Braver fix only in the emulator.
 
 ### Fixed
 
-- Boot crash on hardware: the system rebooted with a kernel panic in the file-system module while the game wrote
+- Boot crash on hardware: the console crashed with a kernel panic in the file-system module while the game wrote
   its mesh files. The game writes 4 bytes from a NULL pointer there; the port now writes zeros, which matches the
   PC game's own files.
 - Crashes on hardware at the start of a battle and on Cloud's Braver: misaligned loads in the GTE math helpers
@@ -102,5 +106,7 @@ console**. Releases ship the program and the builder, never game data.
 - The port has not had a human line-by-line code review (see the README's AI disclosure). See
   [docs/backlog.md](docs/backlog.md).
 
-[Unreleased]: https://github.com/jrbarkin/ff7-3ds/compare/v0.1.0-alpha.1...HEAD
+[Unreleased]: https://github.com/jrbarkin/ff7-3ds/compare/v0.1.0-alpha.3...HEAD
+[0.1.0-alpha.3]: https://github.com/jrbarkin/ff7-3ds/releases/tag/v0.1.0-alpha.3
+[0.1.0-alpha.2]: https://github.com/jrbarkin/ff7-3ds/releases/tag/v0.1.0-alpha.2
 [0.1.0-alpha.1]: https://github.com/jrbarkin/ff7-3ds/releases/tag/v0.1.0-alpha.1
