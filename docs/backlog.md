@@ -54,6 +54,24 @@ Open:
 - `first_battle.json` is timing-sensitive when several emulators share the CPU: the battle isn't always won before
   the 60 s wait for the field. Wait on battle-end log lines rather than a fixed number of A presses.
 
+## Owner requests (2026-12-07)
+
+- **Companion UI window gradient.** Recreate the game's menu-window gradient in the bottom-screen UI, running
+  left to right instead of top to bottom, with the game's colours.
+  - Today `port/3ds/ui_draw.c` draws a top-to-bottom gradient in the Android companion's colours (0xFF2B4BA8 to
+    0xFF0B1A4E).
+  - The game keeps its window colours as four RGB corners in the savemap (`windowColors[0xc]`, savemap.h +0x48),
+    which the player can change in the Config menu. Read them live and pass left/right colours to
+    `C2D_DrawRectangle` (tl, tr, bl, br = L, R, L, R), so the UI follows the player's setting.
+  - Check: sample the panel's left and right edge pixels against the savemap corners.
+- **"Machine Gun": the M touches the a** in the battle message window. Visible in the README's
+  docs/media/3ds-battle.png (alpha.1) and still in the fix3 build (runs/fix3b-battle/top-battle-start.png).
+  The 2026-12-05 text fix narrowed M/W/m/w and matched the PC's menu advance rounding; the battle message path
+  probably advances M by less than its drawn width. Compare against a PC capture of the same window.
+  - Check: a glyph-gap test that fails when adjacent glyph boxes touch in a rendered line (extend
+    text_glyph_check).
+  - After the fix, refresh the README picture (tools/readme_media.py).
+
 ## Performance track (main)
 
 Graphics currently go decomp D3D5 renderer → port/3ds/gfx_com.cpp (native implementations of the decomp's DirectDraw/Direct3D interfaces) → gfx_c3d.cpp (Citro3D) → PICA200. Native, but a translation layer. In priority order once hardware numbers exist; items 1-3 pay off regardless of measurements:
