@@ -1,0 +1,15 @@
+{"steps": [
+  {"wait_log": "START OF CREDITS", "timeout": 90},
+  {"wait": 4},
+  {"press": "START", "seconds": 0.1},
+  {"wait_log": "prompt: atlas 256x128", "timeout": 60},
+  {"wait_log": "prompt: probe cue default", "timeout": 60},
+  {"wait": 0.5},
+  {"screenshot": "probe-default"},
+  {"wait_log": "prompt: probe cue swapped", "timeout": 30},
+  {"wait": 0.5},
+  {"screenshot": "probe-swapped"},
+  {"wait_log": "prompt: probe cue unbound", "timeout": 30},
+  {"wait": 0.5},
+  {"screenshot": "probe-unbound"}
+]}
