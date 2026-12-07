@@ -174,6 +174,16 @@ def _list(b):
     return list(b)
 
 
+def _glyphs(b):
+    """FF7 name glyphs (ASCII - 0x20, 0xFF ends the name) to text."""
+    out = ""
+    for v in b:
+        if v == 0xFF:
+            break
+        out += chr(v + 0x20) if v <= 0x5E else "?"
+    return out
+
+
 R = {}  # name -> (doc, symbol, offset, nbytes, decoder, deref)
 
 
@@ -195,6 +205,11 @@ reader("menu_module_id", "g_MenuModuleId", "g_MenuModuleId", 0, 4, _s(4))
 reader("menu_module_active", "g_MenuModuleActive", "g_MenuModuleActive", 0, 4, _s(4))
 reader("menu_top_level_active", "g_MenuTopLevelActive", "g_MenuTopLevelActive", 0, 4, _s(4))
 reader("menu_overlay_active", "g_MenuOverlayActive", "g_MenuOverlayActive", 0, 4, _s(4))
+for _i in range(9):  # gSavemap.chars[i].name: +0x54 + i*0x84 + 0x10
+    reader("char_name_%d" % _i, "gSavemap.chars[%d].name (+0x%x, 12 glyph bytes)" % (_i, 0x64 + _i * 0x84),
+           "gSavemap", 0x64 + _i * 0x84, 12, _glyphs)
+reader("chocobo_name", "gSavemap.chocoboName (+0xda4, 6 glyph bytes)", "gSavemap", 0xDA4, 6, _glyphs)
+reader("name_entry_active", "g_MenuNameEntryActive", "g_MenuNameEntryActive", 0, 4, _s(4))
 reader("menu_cursor", "g_MenuMainCursorIndex", "g_MenuMainCursorIndex", 0, 1, _u(1))
 reader("menu_new_game_chosen", "g_MenuTitleNewGameChosen", "g_MenuTitleNewGameChosen", 0, 4, _s(4))
 reader("menu_exit_requested", "g_MenuExitRequested", "g_MenuExitRequested", 0, 4, _s(4))
@@ -213,6 +228,7 @@ GROUPS = {
     "module_frame": ["module_frame_fn"],
     "menu": ["menu_module_id", "menu_module_active", "menu_top_level_active", "menu_overlay_active",
              "menu_cursor", "menu_new_game_chosen", "menu_exit_requested"],
+    "names": ["char_name_%d" % i for i in range(9)] + ["chocobo_name", "name_entry_active"],
     "input": ["input_held", "input_pressed"],
     "frames": ["frame_field", "frame_menu", "frame_battle"],
     "save": ["party", "gil", "play_seconds", "play_clock", "location_id", "story_progress"],

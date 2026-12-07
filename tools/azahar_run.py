@@ -187,6 +187,10 @@ class XInput:
         t.XTestFakeKeyEvent.argtypes = t.XTestFakeButtonEvent.argtypes = [
             C.c_void_p, C.c_uint, C.c_int, C.c_ulong]
         t.XTestFakeMotionEvent.argtypes = [C.c_void_p, C.c_int, C.c_int, C.c_int, C.c_ulong]
+        # A window can vanish between XQueryTree and a later call: ignore X errors (default aborts).
+        self._on_error = C.CFUNCTYPE(C.c_int, C.c_void_p, C.c_void_p)(lambda d, e: 0)
+        x.XSetErrorHandler.argtypes = [C.c_void_p]
+        x.XSetErrorHandler(self._on_error)
         self.h = x.XOpenDisplay(display.encode())
         if not self.h:
             raise RuntimeError("cannot open X display " + display)
@@ -213,6 +217,109 @@ class XInput:
     def move(self, px, py):
         self.t.XTestFakeMotionEvent(self.h, -1, px, py, 0)
         self.x.XFlush(self.h)
+
+    # --- window helpers (no window manager on Xvfb: raise and focus by hand) ---------------------
+    def _wname(self, win):
+        """Window title: _NET_WM_NAME (Qt sets this one) or the legacy WM_NAME."""
+        x = self.x
+        x.XInternAtom.argtypes = [C.c_void_p, C.c_char_p, C.c_int]
+        x.XInternAtom.restype = C.c_ulong
+        x.XGetWindowProperty.argtypes = [
+            C.c_void_p, C.c_ulong, C.c_ulong, C.c_long, C.c_long, C.c_int, C.c_ulong,
+            C.POINTER(C.c_ulong), C.POINTER(C.c_int), C.POINTER(C.c_ulong), C.POINTER(C.c_ulong),
+            C.POINTER(C.POINTER(C.c_ubyte))]
+        atype, fmt, n, after = C.c_ulong(), C.c_int(), C.c_ulong(), C.c_ulong()
+        data = C.POINTER(C.c_ubyte)()
+        prop = x.XInternAtom(self.h, b"_NET_WM_NAME", 0)
+        utf8 = x.XInternAtom(self.h, b"UTF8_STRING", 0)
+        if x.XGetWindowProperty(self.h, win, prop, 0, 256, 0, utf8, C.byref(atype), C.byref(fmt),
+                                C.byref(n), C.byref(after), C.byref(data)) == 0 and data and n.value:
+            name = C.string_at(data, n.value).decode(errors="replace")
+            x.XFree(data)
+            return name
+        name = C.c_char_p()
+        if x.XFetchName(self.h, win, C.byref(name)) and name.value:
+            out = name.value.decode(errors="replace")
+            x.XFree(name)
+            return out
+        return None
+
+    class _Attrs(C.Structure):
+        _fields_ = [("x", C.c_int), ("y", C.c_int), ("width", C.c_int), ("height", C.c_int),
+                    ("border_width", C.c_int), ("depth", C.c_int), ("visual", C.c_void_p),
+                    ("root", C.c_ulong), ("klass", C.c_int), ("bit_gravity", C.c_int),
+                    ("win_gravity", C.c_int), ("backing_store", C.c_int),
+                    ("backing_planes", C.c_ulong), ("backing_pixel", C.c_ulong),
+                    ("save_under", C.c_int), ("colormap", C.c_ulong), ("map_installed", C.c_int),
+                    ("map_state", C.c_int), ("all_event_masks", C.c_long),
+                    ("your_event_mask", C.c_long), ("do_not_propagate_mask", C.c_long),
+                    ("override_redirect", C.c_int), ("screen", C.c_void_p)]
+
+    def geometry(self, win):
+        """(x, y, w, h, viewable) of a window."""
+        a = self._Attrs()
+        self.x.XGetWindowAttributes.argtypes = [C.c_void_p, C.c_ulong, C.POINTER(self._Attrs)]
+        if not self.x.XGetWindowAttributes(self.h, win, C.byref(a)):
+            return None
+        self.x.XSync.argtypes = [C.c_void_p, C.c_int]
+        return (a.x, a.y, a.width, a.height, a.map_state == 2)
+
+    def top_windows(self, depth=2):
+        """[(window id, name)] of the named windows under the root (Qt may reparent: depth 2)."""
+        x = self.x
+        x.XDefaultRootWindow.argtypes = [C.c_void_p]
+        x.XDefaultRootWindow.restype = C.c_ulong
+        x.XQueryTree.argtypes = [C.c_void_p, C.c_ulong, C.POINTER(C.c_ulong), C.POINTER(C.c_ulong),
+                                 C.POINTER(C.POINTER(C.c_ulong)), C.POINTER(C.c_uint)]
+        x.XFree.argtypes = [C.c_void_p]
+        out = []
+
+        def walk(win, d):
+            root, parent = C.c_ulong(), C.c_ulong()
+            kids, n = C.POINTER(C.c_ulong)(), C.c_uint()
+            if not x.XQueryTree(self.h, win, C.byref(root), C.byref(parent), C.byref(kids), C.byref(n)):
+                return
+            ids = [kids[i] for i in range(n.value)]
+            if kids:
+                x.XFree(kids)
+            for k in ids:
+                name = self._wname(k)
+                if name:
+                    out.append((k, name))
+                if d > 1:
+                    walk(k, d - 1)
+
+        walk(x.XDefaultRootWindow(self.h), depth)
+        return out
+
+    def focus(self, win):
+        x = self.x
+        x.XRaiseWindow.argtypes = [C.c_void_p, C.c_ulong]
+        x.XSetInputFocus.argtypes = [C.c_void_p, C.c_ulong, C.c_int, C.c_ulong]
+        x.XRaiseWindow(self.h, win)
+        x.XSetInputFocus(self.h, win, 1, 0)  # RevertToPointerRoot, CurrentTime
+        x.XFlush(self.h)
+
+    def type_text(self, text, delay=0.03):
+        """Type ASCII text: keysym = character code, Shift when the unshifted keycode differs."""
+        x = self.x
+        x.XKeycodeToKeysym.argtypes = [C.c_void_p, C.c_ubyte, C.c_int]
+        x.XKeycodeToKeysym.restype = C.c_ulong
+        shift = self._code("Shift_L")
+        for ch in text:
+            sym = ord(ch)
+            code = x.XKeysymToKeycode(self.h, sym)
+            if not code:
+                raise ValueError("no X keycode for %r" % ch)
+            need_shift = x.XKeycodeToKeysym(self.h, code, 0) != sym
+            if need_shift:
+                self.t.XTestFakeKeyEvent(self.h, shift, 1, 0)
+            self.t.XTestFakeKeyEvent(self.h, code, 1, 0)
+            self.t.XTestFakeKeyEvent(self.h, code, 0, 0)
+            if need_shift:
+                self.t.XTestFakeKeyEvent(self.h, shift, 0, 0)
+            x.XFlush(self.h)
+            time.sleep(delay)
 
     def mouse(self, down):
         self.t.XTestFakeButtonEvent(self.h, 1, 1 if down else 0, 0)
@@ -454,6 +561,107 @@ class AzaharRun:
                 return None
             time.sleep(poll)
 
+    # --- 3DS keyboard applet (Azahar's HLE software keyboard dialog) --------------------------------
+    SWKBD_TITLE = "Software Keyboard"
+    SWKBD_LOG = re.compile(r"SWKBD input dialog finished, text=(.*?), button=(\d+)")
+
+    def emu_log_text(self):
+        try:
+            return self.emu_log.read_text(errors="replace")
+        except OSError:
+            return ""
+
+    def swkbd(self, text, button="ok", timeout=60.0, default_keys=None):
+        """Fill the keyboard dialog and close it with OK (Return) or Default (the left button).
+        Waits for the dialog to close and for its azahar_log line. Fails (raises) on timeout, on an
+        unexpected extra window (a validation message box) and when the log shows another text/button.
+        Returns the record stored in the report."""
+        if button not in ("ok", "default"):
+            raise ValueError("swkbd button must be 'ok' or 'default'")
+        seen = len(self.SWKBD_LOG.findall(self.emu_log_text()))
+        end = time.monotonic() + timeout
+        win = None
+        while win is None:
+            cands = self.swkbd_windows()
+            win = cands[0][0] if cands else None
+            if win is None:
+                if time.monotonic() >= end or not self.alive():
+                    raise TimeoutError("no keyboard dialog within %ss; windows: %s" % (
+                        timeout, [(w, n, self.input.geometry(w)) for w, n in self.input.top_windows(3)]))
+                time.sleep(0.2)
+        # every other visible window now (the emulator's own) must stay the only ones
+        baseline = {w for w, _ in self.input.top_windows(3) if (self.input.geometry(w) or (0, 0, 0, 0, 0))[4]}
+        time.sleep(1.0)  # let Qt finish laying the dialog out
+        self.input.focus(win)
+        time.sleep(0.3)
+        self.swkbd_n = getattr(self, "swkbd_n", 0) + 1
+        self.dialog_shot("swkbd%d-open" % self.swkbd_n, win)
+        if text is not None:
+            self.input.keys_down(["Control_L", "a"])
+            self.input.keys_up(["Control_L", "a"])
+            time.sleep(0.1)
+            self.input.type_text(text)
+        time.sleep(0.3)
+        if button == "ok":
+            self.input.keys_down(["Return"])
+            self.input.keys_up(["Return"])
+        else:
+            for k, combo in enumerate(default_keys or self.SWKBD_DEFAULT_KEYS):
+                self.input.keys_down(combo)
+                self.input.keys_up(combo)
+                time.sleep(0.3)
+                self.dialog_shot("swkbd%d-default%d" % (self.swkbd_n, k), win)
+        # wait for the dialog to go away and for the log line
+        extra = None
+        extra_polls = 0
+        closed_once = False
+        line = None
+        while True:
+            now = {w: n for w, n in self.input.top_windows(3)
+                   if (self.input.geometry(w) or (0, 0, 0, 0, 0))[4]}
+            extra = next((n for w, n in now.items() if w not in baseline), None)
+            extra_polls = extra_polls + 1 if extra else 0
+            if extra_polls >= 5 and not (closed_once and len(self.SWKBD_LOG.findall(self.emu_log_text())) > seen):
+                raise RuntimeError("unexpected extra window %r (validation message?)" % extra)
+            found = self.SWKBD_LOG.findall(self.emu_log_text())
+            closed = win not in now
+            closed_once = closed_once or closed
+            if closed and len(found) > seen:
+                line = found[seen]
+                break
+            if time.monotonic() >= end or not self.alive():
+                raise TimeoutError("swkbd did not finish (closed=%s, log lines %d>%d)" %
+                                   (closed, len(found), seen))
+            time.sleep(0.2)
+        rec = {"text": line[0], "button": int(line[1]), "typed": text, "requested_button": button}
+        if text is not None and button == "ok" and rec["text"] != text:
+            raise RuntimeError("swkbd text %r, typed %r" % (rec["text"], text))
+        return rec
+
+    def dialog_shot(self, name, win):
+        """Crop of the dialog window from the X screen, saved as <name>.png (debug record)."""
+        try:
+            g = self.input.geometry(win)
+            # window origin is relative to its parent; the dialog is a root child
+            img = Image.open(io.BytesIO(self.grab())).convert("RGB")
+            img.crop((g[0], g[1], g[0] + g[2], g[1] + g[3])).save(self.out / (name + ".png"))
+        except Exception as e:
+            print("dialog_shot: %s" % e, file=sys.stderr)
+
+    def swkbd_windows(self):
+        """Visible dialog-sized windows named like the keyboard dialog: Azahar's QtKeyboardDialog is
+        titled 'Software Keyboard' in its source but shows up as 'Azahar' on Xvfb (no window manager)."""
+        out = []
+        for w, n in self.input.top_windows(3):
+            g = self.input.geometry(w)
+            if g and g[4] and n in (self.SWKBD_TITLE, "Azahar") and g[2] >= 100 and g[3] >= 60 \
+                    and g[2] * g[3] < 400 * 300:
+                out.append((w, n))
+        return out
+
+    # keystrokes tried, in order, to press the dialog's left (Default) button
+    SWKBD_DEFAULT_KEYS = [["Tab"], ["space"]]
+
     # --- screens ---------------------------------------------------------------------------
     def grab(self):
         """Whole X screen as PNG bytes."""
@@ -527,6 +735,9 @@ def run_scenario(run, steps, report):
       {"press": "A" | ["A","UP"], "seconds": 0.25}  (alias "hold")
       {"tap": [x, y], "seconds": 0.25}
       {"screenshot": "name"}                        optional "full": true
+      {"swkbd": {"text": "Zack", "button": "ok"|"default", "timeout": 60}}   fill the 3DS keyboard dialog
+                                                    (Azahar's 'Software Keyboard' window) and close it;
+                                                    the dialog's text/button are stored in the record
       {"read_state": ["module", "field_id", ...]}   decomp globals via the GDB stub (azahar_state.py);
                                                     the values are stored in the step's report record
       {"wait_state": {"module": "field"}, "timeout": 60}   poll until every reader has the value
@@ -549,6 +760,10 @@ def run_scenario(run, steps, report):
                 run.press(step.get("press", step.get("hold")), float(step.get("seconds", 0.25)))
             elif "tap" in step:
                 run.tap(step["tap"][0], step["tap"][1], float(step.get("seconds", 0.25)))
+            elif "swkbd" in step:
+                sw = step["swkbd"]
+                rec["swkbd"] = run.swkbd(sw.get("text"), sw.get("button", "ok"),
+                                         float(sw.get("timeout", 60)))
             elif "read_state" in step:
                 rec["state"] = run.state_reader().read(step["read_state"])
             elif "wait_state" in step:

@@ -67,6 +67,7 @@ JSON: `{"steps": [...]}`, one operation per step, run in order, stopping at the 
 | `{"screenshot": "name", "full": true}` | `top-name.png`, `bottom-name.png` (and `full-name.png`) |
 | `{"read_state": ["module", "field_id"]}` | read decomp globals through the GDB stub; the values go into the step's `state` in `report.json` (see Game state) |
 | `{"wait_state": {"module": "field"}, "timeout": 60}` | poll until every named reader has the value (string case-insensitive, ints/hex numeric, a list means any of); fails on timeout with the last values |
+| `{"swkbd": {"text": "Zack", "button": "ok", "timeout": 60}}` | fill the 3DS keyboard dialog (Azahar's HLE software keyboard) and close it: finds the dialog window, raises and focuses it (Xvfb has no window manager), Ctrl+A, types `text` with XTest (omit `text` to leave it), then Return for `"ok"` or Tab+Space for `"default"` (the left button); waits for the window to close and for `SWKBD input dialog finished` in `azahar_log.txt`. The log's text and button go into the step's `swkbd` record. Fails on timeout, on a second window (a validation message) and when the typed and logged text differ. Take screenshots after it, not while the dialog is open. See [text-entry.md](text-entry.md) |
 
 `report.json` has per-step `ok`, `error`, `match`, `files`, `t_start` and `duration`. Exit status is
 non-zero if a step failed. Without `--scenario` the CLI runs for `--seconds` and takes a screenshot
@@ -92,7 +93,7 @@ callback address and symbol, e.g. `Menu_ModuleFrame`), `prev_module_id`, `field_
 `menu_top_level_active`, `menu_overlay_active`, `menu_cursor` (g_MenuMainCursorIndex, not the title
 menu cursor), `menu_new_game_chosen`, `menu_exit_requested`, `input_held`, `input_pressed`
 (g_InputHeldMask/g_InputPressedMask), `frame_field`, `frame_menu`, `frame_battle`. Groups: `module`,
-`menu`, `input`, `frames`, `save`, `field`, `all`. To add one, add a `reader(...)` line (symbol,
+`menu`, `input`, `frames`, `save`, `field`, `names`, `all`. Name readers: `char_name_0`..`char_name_8` (12 glyph bytes of `gSavemap.chars[i].name`, decoded glyph+0x20, stopped by 0xFF), `chocobo_name` (6 bytes at +0xda4) and `name_entry_active`. To add one, add a `reader(...)` line (symbol,
 offset, size, decoder).
 
 Observed on this build (runs `state-2`): at the credits `module` is `credits`
