@@ -222,6 +222,7 @@ class XInput:
     def _wname(self, win):
         """Window title: _NET_WM_NAME (Qt sets this one) or the legacy WM_NAME."""
         x = self.x
+        x.XFetchName.argtypes = [C.c_void_p, C.c_ulong, C.POINTER(C.c_char_p)]
         x.XInternAtom.argtypes = [C.c_void_p, C.c_char_p, C.c_int]
         x.XInternAtom.restype = C.c_ulong
         x.XGetWindowProperty.argtypes = [
