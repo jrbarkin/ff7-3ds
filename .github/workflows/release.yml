@@ -71,7 +71,7 @@ jobs:
           python3 tools/ci_release.py builder-zip "${{ steps.version.outputs.version }}" \
             "dist/ff7-3ds-builder-${{ steps.version.outputs.version }}.zip"
           cp release-notes.md release-title.txt dist/
-      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
           name: release-dist
           path: dist/
@@ -118,7 +118,7 @@ jobs:
           chmod +x "$exe"
           "$exe" --help
           rm -rf x
-      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
           name: builder-${{ matrix.platform }}
           path: dist/ff7-3ds-builder-*.zip
@@ -171,7 +171,7 @@ jobs:
             "ff7-3ds-builder-$VERSION.zip" "ff7-3ds-builder-$VERSION-linux-x64.zip" \
             "ff7-3ds-builder-$VERSION-windows-x64.zip" "ff7-3ds-$VERSION-cia-qr.png"
           cat SHA256SUMS
-      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
           name: release-final
           path: dist/
