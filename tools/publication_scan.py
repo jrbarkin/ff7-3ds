@@ -13,6 +13,7 @@ Prints one line per finding and exits 1 if there is any, 0 otherwise.
 Findings can be silenced only by editing the ALLOW_* values below, which is itself reviewed.
 """
 import os
+import hashlib
 import re
 import subprocess
 import sys
@@ -43,6 +44,10 @@ ALLOW_PATHS = set()                  # exact repo-relative paths exempt from eve
 # Third-party license texts legitimately name their authors' addresses.
 ALLOW_EMAIL_PREFIXES = ("LICENSES/",)
 ALLOW_EMAIL = re.compile(r"(noreply@|no-reply@|@example\.(com|org|net)$|@users\.noreply\.github\.com)", re.I)
+# The maintainer's public commit identity, which the owner chose to publish. Stored as the SHA-256 of the
+# address so the address itself never appears in a file; applies to --history only (commit authors and
+# committers, and the attribution lines of commit messages), not to file contents.
+ALLOW_COMMIT_IDENTITY_SHA256 = {"b987d5ca48099629e22ed6bb5df766ccb956e3cc8777efe89a7caf8e72fefe89"}
 
 RULES = [
     ("home path", re.compile(r"(?<![A-Za-z0-9_.-])/home/[A-Za-z_][A-Za-z0-9_.-]*/|/Users/[A-Za-z_][A-Za-z0-9_.-]*/"
@@ -117,6 +122,14 @@ def scan_tree(root):
     return findings
 
 
+def _mask_identity(text):
+    """Replace the maintainer's allowed address (matched by hash) with a neutral placeholder."""
+    def sub(m):
+        addr = m.group(0)
+        return "maintainer@example.com" if hashlib.sha256(addr.lower().encode()).hexdigest() in ALLOW_COMMIT_IDENTITY_SHA256 else addr
+    return re.sub(r"[A-Za-z0-9._%+-]+@[A-Za-z0-9.-]+\.[A-Za-z]{2,}", sub, text)
+
+
 def scan_history(root):
     findings = []
     out = subprocess.run(["git", "-C", root, "log", "--format=%H%x1f%an <%ae>%x1f%cn <%ce>%x1f%B%x1e"],
@@ -126,8 +139,8 @@ def scan_history(root):
         if not rec:
             continue
         sha, author, committer, body = (rec.split("\x1f", 3) + [""] * 4)[:4]
-        scan_text(f"commit {sha[:10]} author/committer", author + "\n" + committer, findings)
-        scan_text(f"commit {sha[:10]} message", body, findings)
+        scan_text(f"commit {sha[:10]} author/committer", _mask_identity(author + "\n" + committer), findings)
+        scan_text(f"commit {sha[:10]} message", _mask_identity(body), findings)
     return findings
 
 
