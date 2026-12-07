@@ -10,11 +10,6 @@
 extern "C" {
 #endif
 
-/* input.cpp. TRANSITIONAL(textentry): inert, referenced only by menu_name_entry_screen.cpp until the
- * text-entry area replaces its keyboard typing with the 3DS system keyboard; then they are deleted. */
-unsigned char *__cdecl DI_KeyboardGetState(void);
-int __cdecl DI_KeyboardGetNextEvent(void);
-int __cdecl DI_KeyboardFlushBuffer(void);
 
 #ifdef __cplusplus
 }

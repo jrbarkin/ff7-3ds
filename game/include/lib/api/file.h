@@ -60,8 +60,6 @@ extern int g_InputPressedMask;
 extern int DAT_009a85e4;
 #define g_InputRepeatInterval DAT_009a85e4
 /* TRANSITIONAL(textentry): the PC binding table, unused; menu_name_entry_screen.cpp still copies it. */
-extern int DAT_009a85e8[3][25];
-#define g_InputBindings DAT_009a85e8
 extern int g_InputRepeatNextThreshold;
 extern int g_InputTimeGetTimeSample;
 extern int g_InputLastTickSample;

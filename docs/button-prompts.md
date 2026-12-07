@@ -7,7 +7,7 @@ records how FF7 encodes those references, what the PC build drew, the art, and t
 
 Code: [`port/3ds/prompt_glyphs.h`](../port/3ds/prompt_glyphs.h) (interface), `prompt_glyphs.c` (art, decoder,
 trace), `prompt_render.cpp` (texture, render object, quads), `prompt_probe.cpp` (test screen),
-`prompt_input.h` and `prompt_input_fallback.c` (the input contract, see below); in the decomp,
+`prompt_input.h` (which includes the input area's contract, see below); in the decomp,
 `message_window_draw.cpp` (the two text renderers and the batch flush) and
 `menu_render_objects_portraits.cpp` (creation and release).
 
@@ -159,11 +159,7 @@ takes this path on purpose.
 
 ## The input contract
 
-The prompts call the input area's contract (the header input_native.h, owned by the input area). Until it is
-merged, `prompt_input.h` carries a verbatim copy of the enums and prototypes used, and
-`prompt_input_fallback.c` defines them as weak symbols over a mutable copy of the default map (New/Old 3DS from
-`APT_CheckNew3DS`). The input area's strong definitions replace them at link, and `prompt_input.h` includes
-input_native.h when it exists; the lead deletes the fallback file at integration.
+The prompts call the input area's contract, `port/3ds/input_native.h`, through `prompt_input.h`, so the glyph shown for each game button always follows the live mapping, including after a remap.
 
 ## Checks
 

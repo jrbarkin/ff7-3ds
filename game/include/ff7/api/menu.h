@@ -686,19 +686,9 @@ void __cdecl Menu_BuildLoadPreviewQuad1x(void);
 void __cdecl Menu_PickSavePreviewFrameGfx(void);
 
 /* menu_input_config.cpp */
-extern char *g_MenuKeyNamePointers[245];
-extern int g_MenuKeyConfigSlotPos[2];
-extern int g_MenuKeyConfigSlotMasks[42];
-extern int g_MenuKeyConfigJoystickSlotMasks[40];
 extern struct EnglishWindowFrame g_MenuKeyConfigWindowRects2x[2];
 extern struct EnglishWindowFrame g_MenuKeyConfigWindowRects1x[2];
-extern char g_MenuKeyNamesBuffer[];
-extern char g_MenuKeyNameNone[];
 extern struct MenuCursor g_MenuKeyConfigCursor;
-extern struct MenuInputBindingTable g_MenuKeyConfigSavedInputBuffer;
-extern int g_MenuKeyConfigEditHeaderWord;
-extern int g_MenuKeyConfigEditBindingsRow0[25];
-extern int g_MenuKeyConfigEditBindingsRow1;
 #define g_MenuKeyConfigEditBindingsRow1Words (&g_MenuKeyConfigEditBindingsRow1)
 extern int g_MenuKeyConfigEditState;
 extern int g_MenuKeyConfigFlashTimer;

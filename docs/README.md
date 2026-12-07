@@ -8,6 +8,9 @@ Start with the [project README](../README.md) for what FF7-3DS is and how to ins
 - [movies.md](movies.md): the movie format (Theora and Vorbis in Ogg), the converter and playback limits.
 - [performance-logging.md](performance-logging.md): the on-device frame-time log and how to read it.
 - [text-legibility.md](text-legibility.md): how text is drawn at 320x240 and how it is checked.
+- [input.md](input.md): native 3DS controls, the default mapping and the remap screen.
+- [text-entry.md](text-entry.md): naming characters with the 3DS system keyboard.
+- [button-prompts.md](button-prompts.md): how FF7's button references are drawn as 3DS button glyphs.
 
 ## Understanding it
 

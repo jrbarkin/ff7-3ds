@@ -176,6 +176,9 @@ def main():
         # publication_scan has its own self-test.
         r = run("publication_scan.py", "--self-test")
         check("publication_scan --self-test", r.returncode == 0, r.stdout + r.stderr)
+        for tool in ("input_check.py", "name_check.py", "prompt_check.py"):
+            r = run(tool, "--selftest")
+            check(tool + " --selftest", r.returncode == 0, r.stdout + r.stderr)
         r = run("doc_check.py", "--self-test")
         check("doc_check --self-test", r.returncode == 0, r.stdout + r.stderr)
 

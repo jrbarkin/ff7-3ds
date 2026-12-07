@@ -1,5 +1,3 @@
 # Area input: decomp files the 3DS build leaves out (one path per line; see the Makefile).
-# game/src/lib/src/input/input.cpp only keeps the three inert TRANSITIONAL(textentry) DI_Keyboard calls that
-# menu_name_entry_screen.cpp still makes. Once the text-entry area's system keyboard lands, the lead deletes
-# them and uncomments the next line.
-# game/src/lib/src/input/input.cpp
+# DirectInput keyboard/mouse/joystick layer: replaced by the native 3DS input (port/3ds/input_*, docs/input.md).
+game/src/lib/src/input/input.cpp

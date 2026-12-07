@@ -122,8 +122,16 @@ $(BUILD)/$(TARGET).smdh: $(ART)/icon.png
 	@mkdir -p $(@D)
 	$(TOOLS)/smdhtool --create "FF7-3DS" "Native 3DS port of the FF7 PC source" "ff7-3ds" $< $@
 
-$(TARGET).3dsx: $(BUILD)/$(TARGET).elf $(BUILD)/$(TARGET).smdh
+# The 3dsx is made inside the variant's build directory and copied to the root on every make, so the root
+# file always matches the variant just built (a release make after a debug make can't leave the debug binary).
+$(BUILD)/$(TARGET).3dsx: $(BUILD)/$(TARGET).elf $(BUILD)/$(TARGET).smdh
 	$(TOOLS)/3dsxtool $< $@ --smdh=$(BUILD)/$(TARGET).smdh
+
+$(TARGET).3dsx: $(BUILD)/$(TARGET).3dsx FORCE
+	@cp $< $@
+
+.PHONY: FORCE
+FORCE:
 
 # The CIA: the same program as an installable title (no RomFS: the data is read from the SD card, as the .3dsx does).
 $(BUILD)/$(TARGET).bnr: $(ART)/banner.png $(ART)/banner.wav

@@ -35,8 +35,7 @@ int g_InputPressedMask = 0;
 int DAT_009a85e4 = 0;
 // TRANSITIONAL(textentry): the PC binding table (3 devices x 25 actions). Nothing reads it; only
 // menu_name_entry_screen.cpp still copies it until its system-keyboard rewrite lands.
-// GLOBAL: FF7 0x009a85e8
-int DAT_009a85e8[3][25] = {0};
+/* PORT(input): the PC binding table (DAT_009a85e8 / g_InputBindings) is gone; the native 3DS map lives in port/3ds/input_*. */
 // GLOBAL: FF7 0x009a8714
 int g_InputRepeatNextThreshold = 0;
 // GLOBAL: FF7 0x009a8718

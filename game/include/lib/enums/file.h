@@ -41,17 +41,6 @@ enum MouseDir {
     MOUSE_DIR_LEFT = 8
 };
 
-/* TRANSITIONAL(textentry): the DX5 SDK keyboard scan codes that the name entry screen's typed keys still
- * test (Menu_DebugHotkeyPoll, menu_name_entry_screen.cpp) until the 3DS system keyboard replaces them. */
-enum NameEntryKeyCode {
-    DIK_EQUALS = 0x0D,
-    DIK_BACK = 0x0E,
-    DIK_SEMICOLON = 0x27,
-    DIK_LSHIFT = 0x2A,
-    DIK_RSHIFT = 0x36,
-    DIK_SPACE = 0x39
-};
-
 /* Text groups of Kernel_LookupUiText, mapped to kernel2.bin banks by g_KernelUiTextGroupBankMap */
 enum KernelTextGroup {
     KERNEL_TEXT_MAGIC = 0x00,
