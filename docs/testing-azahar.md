@@ -256,8 +256,16 @@ that crashed the first hardware runs (2026-12-06):
   `port/3ds/ui_gamegfx.c`: the font is `usfont_l.tex`, with advances from `g_pTextSpacing` and the palette colours.
   - Font: slides the bottom screen's party name over the top-screen battle HUD's name row at five scales and needs a
     zero-mean correlation of at least 0.80 (game font about 0.92, the system font about 0.40).
-  - Gauges and frame: samples the HP/MP fills against the decomp's colours, and looks for the frame bevel.
+  - Gauges: checks the HP/MP underline gauges (Menu_DrawResourceGauge1x) and compares the boxed LMT gauge with the
+    battle HUD's LIMIT box pixel for pixel.
+  - Frame: compares the four frame corners, drawn from the player's `btl_win` tiles, with the tiles and with the top
+    screen's windows. The tiles are read from `--data` or `FF7_3DS_DATA`, default `~/.local/share/ff7-3ds/sd-data`.
   - `--font-only`, `--gauge-only` and `--frame-only` run one part.
+- **`tools/ui_polish_check.py RUN_DIR`** checks:
+  - glyph gaps in MP, LMT, Menu, Mark and Materia;
+  - the text inset inside panels (at least the game's 6 px, measured on the top-screen command window);
+  - that no glyph is drawn scaled (a static check of the text path plus the run log's "not scaled" lines).
+  `text_glyph_check.py --gaps --box L,T,R,B` checks any bottom-screen text area.
 - **`tools/ui_gradient_check.py`** checks the window corner colours.
 - **`tools/ui_layouts_check.py`** and **`tools/ui_text_check.py`** check layouts and legibility.
 

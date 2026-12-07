@@ -63,10 +63,15 @@ Open:
 
 - Done: the companion UI uses the game's menu font, palette colours, hand cursor and gauge colours (ui_gamegfx.c,
   `tools/ui_font_check.py`).
-- Open: match the PC's bar styles (HP/MP thin underlines under current/max values; LMT the boxed gauge, blinking when
-  full); the M/W/m/w advance (the same narrowing as the game's text path); the game's 2 px frame from the atlas
-  tiles; inner padding as in the game's 1x windows; no horizontal squashing of wide labels; the title page repeats
-  "Opening".
+- Done (39368a7): the PC's bar styles (HP/MP underlines with current/max; LMT boxed gauge, 0 of 156 pixels different
+  from the HUD's LIMIT box), the M/W/m/w advance, frames from the btl_win tiles, the game's 6 px inset, no squeezed
+  text, and the title page naming the game once.
+  - Open: the hand cursor is dropped on tabs whose label doesn't fit beside it (e.g. "Items").
+  - Open: not yet seen in a capture: the blinking full-limit box, the world-map panel, Old 3DS L2/R2 buttons.
+  - Idea: an option to move the battle HUD to the bottom screen (the owner, 2026-12-07). ff9-3ds and the Android FF7
+    recomp both moved it; Chrono Trigger DS made it an option. Keep the target hand and damage numbers on top;
+    touch must never be the only path. A read-only Opus design spike first: route the game's own HUD draws vs
+    rebuild natively.
 
 ## From the pre-hardware sweep (2026-12-07)
 

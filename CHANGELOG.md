@@ -18,8 +18,10 @@ All notable changes to this project are documented here. The format follows
 ### Changed
 
 - The bottom-screen windows use the game's own window colours and shading.
-- The bottom-screen UI draws with the game's own menu font, text colours, hand cursor and gauge colours, read at run
-  time from the player's game data. If the font can't be read, it falls back to the system font.
+- The bottom-screen UI draws with the game's own menu font, text colours, window frames, hand cursor and gauges, read
+  at run time from the player's game data, and it falls back to the system font if they can't be read. As in the PC
+  game, HP and MP show current/max with a thin underline gauge, and the limit is a boxed gauge that blinks when full.
+  Panels use the game's text inset, text is never squeezed, and M, W, m and w no longer crowd the next letter.
 - The builder copies only the archives the game reads, so the SD data is about 0.55 GB smaller.
 
 ### Added

@@ -18,7 +18,7 @@ Usage: tools/ui_font_check.py RUN_DIR [NAME]    (RUN_DIR/bottom-NAME.png and top
 (d) Window frame. The frame of a bottom panel (outside in 148, 222, 74 along the top edge) is compared with the one
     on the top screen's battle windows, and each of the four corners of a bottom panel is compared pixel for pixel
     with the same corner of a top-screen game window (the opaque texels of the btl_win frame corner tiles, read from
-    the player's menu_us.lgp: --data DIR or FF7_3DS_DATA, default ~/.local/share/ff7-3ds/sdprep-test/data).
+    the player's menu_us.lgp: --data DIR or FF7_3DS_DATA, default ~/.local/share/ff7-3ds/sd-data).
 Exit status 0 only when every check passes.  --font-only / --gauge-only / --frame-only run one check."""
 import os
 import sys
@@ -32,7 +32,7 @@ TEMPLATE_W = 34        # px of the name's left part used (the command window cov
 TOP_X0 = 40            # the 320x240 game picture sits at x 40..360 of the 400x240 top crop
 INK = 170              # white glyph ink is 230 in the game palette, the shadow and the window are darker
 GAUGE_TOL = 26
-DATA = os.environ.get("FF7_3DS_DATA", os.path.expanduser("~/.local/share/ff7-3ds/sdprep-test/data"))
+DATA = os.environ.get("FF7_3DS_DATA", os.path.expanduser("~/.local/share/ff7-3ds/sd-data"))
 
 
 def ink(img, x, y):
