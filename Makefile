@@ -20,7 +20,7 @@ TARGET  := ff7-3ds
 # e.g. MEMDEBUG=1 EXTRA_DEFS="-DINPUT_TRACE" builds in build/target-memdebug-INPUT_TRACE.
 empty   :=
 space   := $(empty) $(empty)
-VARIANT := $(strip $(if $(filter 1,$(MEMDEBUG)),memdebug) $(if $(filter 1,$(ALIGNCHECK)),aligncheck) $(subst -D,,$(EXTRA_DEFS)))
+VARIANT := $(strip $(if $(filter 1,$(MEMDEBUG)),memdebug) $(if $(filter 1,$(ALIGNCHECK)),aligncheck) $(if $(filter 1,$(SEMCHECK)),semcheck) $(subst -D,,$(EXTRA_DEFS)))
 BUILD   := build/target$(if $(VARIANT),-$(subst =,_,$(subst $(space),-,$(VARIANT))))
 TOOLS   := $(DEVKITPRO)/tools/bin
 
@@ -61,6 +61,17 @@ endif
 # site to the release build's instructions and fails on the ones that would fault on hardware.
 ifeq ($(ALIGNCHECK),1)
 COMMON  += -DFF7_3DS_ALIGNCHECK -fsanitize=alignment
+endif
+# make SEMCHECK=1: GCC's -fsanitize=float-cast-overflow,shift-exponent,integer-divide-by-zero (and nothing else;
+# -fwrapv defines signed overflow). The PC build's x86 code and ARM differ silently on these: MSVC's _ftol wraps an
+# out-of-range float modulo 2^32 where ARM VFP saturates (an unsigned conversion of a negative float gives 0), x86
+# masks a shift count to 5 bits where ARM uses 8, and x86 traps on a division by zero where ARM returns a value.
+# port/3ds/sem_check.c holds the handlers and logs each site once ("SEMCHECK <kind> file:line:col ..." in ff7.log);
+# tools/semcheck_report.py groups the lines. The same file's DIV0 hook (a log line per caller of a division by
+# zero, behaviour unchanged) is in every build.
+ifeq ($(SEMCHECK),1)
+COMMON  += -DFF7_3DS_SEMCHECK -fsanitize=float-cast-overflow,shift-exponent,integer-divide-by-zero \
+           -fsanitize-recover=float-cast-overflow,shift-exponent,integer-divide-by-zero
 endif
 INCLUDE := -Iport/include -Iport/3ds -Igame/include -Igame/include/ff7 -Igame/include/lib \
            -Igame/include/decomp -I$(CTRULIB)/include -I$(DEVKITPRO)/portlibs/3ds/include \

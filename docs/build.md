@@ -8,6 +8,7 @@ tools/dkp make -j6                                   # ff7-3ds.3dsx in the repos
 tools/dkp make cia                                   # ff7-3ds.cia, the installable title (needs the container's makerom)
 tools/dkp make -j6 MEMDEBUG=1                        # memory-debugging variant
 tools/dkp make -j6 ALIGNCHECK=1                      # misaligned-access detector (docs/testing-azahar.md)
+tools/dkp make -j6 SEMCHECK=1                        # float-cast, shift and divide-by-zero detector (tools/semcheck_report.py)
 tools/dkp make -j6 EXTRA_DEFS="-DGFX_TRACE -DINPUT_TRACE"   # trace variants
 tools/dkp make -k -j6 compile                        # compile every object, no link
 tools/dkp make objs FILES="game/src/lib/src/file/file.cpp"
@@ -50,7 +51,7 @@ emulator and against the PC game; see [testing-azahar.md](testing-azahar.md) and
 ## CI
 
 `.github/workflows/ci.yml` builds the container from the Dockerfile, then builds in it (release, `make cia`,
-`MEMDEBUG=1`, `EXTRA_DEFS=-DPERF_OFF`, `ALIGNCHECK=1`) and runs `tools/ci_repro.sh`, which builds twice from clean (with `SOURCE_DATE_EPOCH` fixed, because the performance
+`MEMDEBUG=1`, `EXTRA_DEFS=-DPERF_OFF`, `ALIGNCHECK=1`, `SEMCHECK=1`) and runs `tools/ci_repro.sh`, which builds twice from clean (with `SOURCE_DATE_EPOCH` fixed, because the performance
 log embeds `__DATE__`/`__TIME__`) and requires the same sha256 for `ff7-3ds.3dsx`. A second job needs no game
 data: `py_compile` of every tool, `tools/publication_scan.py` and its `--self-test`, `tools/doc_check.py` (the
 Markdown files match the tree) and `tools/ci_selftests.py` (the frame and glyph checkers on synthetic images).
