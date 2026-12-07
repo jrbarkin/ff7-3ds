@@ -42,7 +42,7 @@ already owns.
    matrix: `tools/builder/build.py` downloads the pinned ffmpeg, checks its sha256, runs PyInstaller and zips the
    result, then starts the unpacked program once); makes the per-version QR code with segno and appends an
    install section with it to the release notes, and writes `SHA256SUMS` over everything (job `package`); and
-   publishes a GitHub Release (marked pre-release when the version has a `-` suffix) with all the assets. It uses
+   publishes a GitHub Release, marked latest, with all the assets. Alpha and beta versions are deliberately not marked pre-release: GitHub's `/releases/latest/` URLs, which the README's FBI QR code uses, skip pre-releases. The version and the notes say alpha. It uses
    the `contents: write` permission only in its last job. The QR image is referenced by its release download URL,
    which exists once the release is published.
 6. Open the release page and check the assets and notes. To rehearse without publishing, run the workflow by hand

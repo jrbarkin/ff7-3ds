@@ -196,11 +196,11 @@ jobs:
           GH_TOKEN: ${{ github.token }}
           VERSION: ${{ needs.build.outputs.version }}
         run: |
-          prerelease=""
-          case "$VERSION" in *-*) prerelease="--prerelease" ;; esac
+          # Alpha and beta releases are published as regular releases marked latest: GitHub's
+          # /releases/latest/ URLs (the README's FBI QR code) skip pre-releases. The version and notes say alpha.
           cd dist
           gh release create "$GITHUB_REF_NAME" --repo "$GITHUB_REPOSITORY" \
-            --title "$(cat release-title.txt)" --notes-file release-notes.md --verify-tag $prerelease \
+            --title "$(cat release-title.txt)" --notes-file release-notes.md --verify-tag --latest \
             ff7-3ds.3dsx ff7-3ds.cia "ff7-3ds-builder-${VERSION}-linux-x64.zip" \
             "ff7-3ds-builder-${VERSION}-windows-x64.zip" "ff7-3ds-builder-${VERSION}.zip" \
             "ff7-3ds-${VERSION}-cia-qr.png" SHA256SUMS
