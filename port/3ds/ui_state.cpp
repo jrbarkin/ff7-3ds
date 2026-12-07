@@ -47,6 +47,28 @@ void ui_state_read(UiSnapshot *s)
     int i;
     memset(s, 0, sizeof(*s));
     s->gameMode = gm;
+    /* The game's menu and battle windows draw from g_MenuCornerColor* (BGR + alpha: new-game defaults, a load, the
+     * Config menu; the savemap's windowColors were all zero in a new-game run until a save, so they are no source).
+     * The decomp's names are swapped on the vertical edge: the vertex at the bottom-left takes g_MenuCornerColorTR
+     * and the one at the top-right takes g_MenuCornerColorBL (message_window_draw.cpp). */
+    {
+        const unsigned char *c[4] = { g_MenuCornerColorTL, g_MenuCornerColorBL, g_MenuCornerColorTR, g_MenuCornerColorBR };
+        for (i = 0; i < 4; i++) { /* winColor order: tl, tr (pos), bl (pos), br */
+            s->winColor[i][0] = c[i][2];
+            s->winColor[i][1] = c[i][1];
+            s->winColor[i][2] = c[i][0];
+        }
+    }
+    {
+        static unsigned char last[4][3];
+        if (memcmp(last, s->winColor, sizeof last)) {
+            memcpy(last, s->winColor, sizeof last);
+            plat_log("ui: window colours tl %d,%d,%d tr %d,%d,%d bl %d,%d,%d br %d,%d,%d",
+                     s->winColor[0][0], s->winColor[0][1], s->winColor[0][2], s->winColor[1][0], s->winColor[1][1],
+                     s->winColor[1][2], s->winColor[2][0], s->winColor[2][1], s->winColor[2][2], s->winColor[3][0],
+                     s->winColor[3][1], s->winColor[3][2]);
+        }
+    }
     switch (gm) {
     case GAME_MODE_FIELD: s->mode = UI_MODE_FIELD; break;
     case GAME_MODE_BATTLE: s->mode = UI_MODE_BATTLE; break;
