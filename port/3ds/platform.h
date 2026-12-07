@@ -46,13 +46,9 @@ char *plat_map_path(const char *game_path, char *out, unsigned cap);
 
 /* ---- input (game/src/lib/src/input) ------------------------------------- */
 
-/* Read the hardware once per frame. The shell calls it before each game frame. */
+/* Read the hardware once per frame. The shell calls it before each game frame. The rest of the
+ * native input contract (action map, touch, controls.cfg) is port/3ds/input_native.h. */
 void plat_input_poll(void);
-/* Replacement for GetAsyncKeyState/GetKeyState at call sites outside the input
- * area: bit 15 (0x8000) set while the 3DS control mapped to Windows virtual key
- * `vk` is held, bit 0 set if it was pressed since the previous call; 0 for keys
- * with no 3DS mapping. */
-short plat_key_state(int vk);
 
 /* ---- graphics (game/src/lib/src/graphics, port/3ds/gfx_*) --------------- */
 

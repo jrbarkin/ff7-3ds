@@ -3,32 +3,9 @@
 #ifndef LIB_ENUMS_FILE_H
 #define LIB_ENUMS_FILE_H
 
-/* The source codes of the input binding table (g_InputBindings) above the DirectInput keyboard scan
- * codes: Input_Update reads a code below INPUT_SOURCE_KEY_END as a key of the keyboard state, the
- * three mouse buttons from the mouse state and the rest from Joystick_Poll's JoystickOutput (the
- * directions, then buttons[0..9] from 0xEB); Input_CaptureAnySource returns them. */
-enum InputSourceCode {
-    INPUT_SOURCE_KEY_END = 0xDE,
-    INPUT_SOURCE_MOUSE_BUTTON_0 = 0xDF,
-    INPUT_SOURCE_MOUSE_BUTTON_1 = 0xE0,
-    INPUT_SOURCE_MOUSE_BUTTON_2 = 0xE1,
-    INPUT_SOURCE_JOY_UP = 0xE3,
-    INPUT_SOURCE_JOY_DOWN = 0xE4,
-    INPUT_SOURCE_JOY_LEFT = 0xE5,
-    INPUT_SOURCE_JOY_RIGHT = 0xE6,
-    INPUT_SOURCE_JOY_BUTTON_0 = 0xEB,
-    INPUT_SOURCE_JOY_BUTTON_1 = 0xEC,
-    INPUT_SOURCE_JOY_BUTTON_2 = 0xED,
-    INPUT_SOURCE_JOY_BUTTON_3 = 0xEE,
-    INPUT_SOURCE_JOY_BUTTON_4 = 0xEF,
-    INPUT_SOURCE_JOY_BUTTON_5 = 0xF0,
-    INPUT_SOURCE_JOY_BUTTON_6 = 0xF1,
-    INPUT_SOURCE_JOY_BUTTON_7 = 0xF2,
-    INPUT_SOURCE_JOY_BUTTON_8 = 0xF3,
-    INPUT_SOURCE_JOY_BUTTON_9 = 0xF4
-};
-
-/* Button masks of the pressed/held input words (PSX pad bits plus fixed PC bits); Input_GetPressed */
+/* Button masks of the pressed/held input words (PSX pad bits plus fixed PC bits); Input_GetPressed.
+ * On the 3DS each action of the native map sets its pad bit plus the fixed extras the PC bindings added
+ * (port/3ds/input_3ds.c, docs/input.md). */
 enum InputButton {
     INPUT_ANY = -1,
     INPUT_L2 = 0x01,
@@ -49,14 +26,14 @@ enum InputButton {
     INPUT_CURSOR_DOWN = 0x40000,
     INPUT_CURSOR_LEFT = 0x80000,
     INPUT_CURSOR_RIGHT = 0x100000,
-    INPUT_JOY_BUTTON_1 = 0x800000, /* fixed binding, INPUT_SOURCE_JOY_BUTTON_0 (0xEB) */
-    INPUT_JOY_BUTTON_3 = 0x1000000, /* fixed binding, INPUT_SOURCE_JOY_BUTTON_2 (0xED) */
+    INPUT_JOY_BUTTON_1 = 0x800000, /* PC fixed binding to joystick button 1; on the 3DS set with Square */
+    INPUT_JOY_BUTTON_3 = 0x1000000, /* PC fixed binding to joystick button 3; on the 3DS set with Circle */
     INPUT_DPAD_MASK = 0xF000,
     INPUT_ANY_BUTTON = 0xFFFF
 };
 
-/* Mouse direction bits of Input_GetMouseDirMask and Input_GetMouseRepeatMask, which the menu
- * cursor reads beside the pad's direction buttons. */
+/* Mouse direction bits that the menu cursor readers (MenuCursor_Read*) take beside the pad's direction
+ * buttons. PORT(input): the 3DS has no mouse, so the readers ignore them; the call sites keep passing them. */
 enum MouseDir {
     MOUSE_DIR_UP = 1,
     MOUSE_DIR_DOWN = 2,
@@ -64,58 +41,16 @@ enum MouseDir {
     MOUSE_DIR_LEFT = 8
 };
 
-/* The other bits of the same mask (Input_PollMouseBuffered): a buffered press of a mouse button
- * during this poll. */
-enum MouseButtonPress {
-    MOUSE_BUTTON_0_PRESSED = 0x10,
-    MOUSE_BUTTON_1_PRESSED = 0x20,
-    MOUSE_BUTTON_2_PRESSED = 0x40
-};
-
-#ifndef __DINPUT_INCLUDED__
-/* The DX5 SDK's DIMOFS_* offsets (<dinput.h>): the DIDEVICEOBJECTDATA.dwOfs of a buffered mouse
- * event, which Input_PollMouseBuffered dispatches on; a TU with <dinput.h> in scope has the SDK's
- * macros instead. */
-enum DirectInputMouseOffset {
-    DIMOFS_X = 0x0,
-    DIMOFS_Y = 0x4,
-    DIMOFS_BUTTON0 = 0xC,
-    DIMOFS_BUTTON1 = 0xD,
-    DIMOFS_BUTTON2 = 0xE
-};
-
-/* The DX5 SDK's DIK_* keyboard scan codes (<dinput.h>) that the default input bindings
- * (Input_LoadKeyboardDefaults, Input_LoadAllDefaults) bind, and those the name entry screen's
- * typed keys test (Menu_DebugHotkeyPoll). */
-enum DirectInputKey {
-    DIK_ESCAPE = 0x01,
+/* TRANSITIONAL(textentry): the DX5 SDK keyboard scan codes that the name entry screen's typed keys still
+ * test (Menu_DebugHotkeyPoll, menu_name_entry_screen.cpp) until the 3DS system keyboard replaces them. */
+enum NameEntryKeyCode {
     DIK_EQUALS = 0x0D,
     DIK_BACK = 0x0E,
-    DIK_RETURN = 0x1C,
     DIK_SEMICOLON = 0x27,
     DIK_LSHIFT = 0x2A,
     DIK_RSHIFT = 0x36,
-    DIK_SPACE = 0x39,
-    DIK_NUMPAD7 = 0x47,
-    DIK_NUMPAD8 = 0x48,
-    DIK_NUMPAD9 = 0x49,
-    DIK_SUBTRACT = 0x4A,
-    DIK_NUMPAD4 = 0x4B,
-    DIK_NUMPAD5 = 0x4C,
-    DIK_NUMPAD6 = 0x4D,
-    DIK_ADD = 0x4E,
-    DIK_NUMPAD1 = 0x4F,
-    DIK_NUMPAD2 = 0x50,
-    DIK_NUMPAD3 = 0x51,
-    DIK_NUMPAD0 = 0x52,
-    DIK_DECIMAL = 0x53,
-    DIK_NUMPADENTER = 0x9C,
-    DIK_UP = 0xC8,
-    DIK_LEFT = 0xCB,
-    DIK_RIGHT = 0xCD,
-    DIK_DOWN = 0xD0
+    DIK_SPACE = 0x39
 };
-#endif /* __DINPUT_INCLUDED__ */
 
 /* Text groups of Kernel_LookupUiText, mapped to kernel2.bin banks by g_KernelUiTextGroupBankMap */
 enum KernelTextGroup {

@@ -1,8 +1,8 @@
 // src/ff7/chocobo/chocobo_input_latches.cpp
 // Original: unknown (no retail __FILE__ path names this TU)
 // Contents: Input handling for the chocobo race: maps the minigame's input bindings to input bits,
-//   installs the alternate keyboard bindings, polls and clears the input latches, and tests or
-//   packs their states.
+//   polls and clears the input latches, and tests or packs their states. (The PC's alternate keyboard
+//   bindings are removed on the 3DS.)
 /* C++ TU (retail .cpp); extern "C" keeps C symbol linkage. */
 #include "lib/types/graphics.h"
 #include "lib/api/graphics.h"
@@ -13,8 +13,9 @@
 extern "C" {
 
 // clang-format off
-// GLOBAL: FF7 0x0096e518
-int g_ChocoboKeyboardBindings[14][3] = {203, 0, 229, 208, 0, 228, 205, 0, 230, 200, 0, 227, 68, 0, 235, 63, 0, 236, 60, 0, 237, 54, 0, 238, 57, 0, 239, 62, 0, 240, 64, 0, 241, 65, 0, 242, 66, 0, 243, 67, 0, 244};
+// PORT(input): g_ChocoboKeyboardBindings (FF7 0x0096e518), the 14 alternate PC keyboard bindings (DIK scan
+// codes), and Input_ApplyAltKeyboardBindings_B that installed them (never called) are deleted: the 3DS has
+// no keyboard; the buttons come from the native 3DS action map.
 // GLOBAL: FF7 0x00e71628
 int g_ChocoboInputLatchLeft = 0;
 // GLOBAL: FF7 0x00e7162c
@@ -67,20 +68,7 @@ void __cdecl Mini_ChocoboClearInputLatches(void)
     g_ChocoboInputState = 0;
 }
 /*
- * Installs the fourteen alternate keyboard bindings.
- */
-// FUNCTION: FF7 0x0076de81
-void __cdecl Input_ApplyAltKeyboardBindings_B(void)
-{
-    int mask;
-    int i;
-    for (i = 0; i < 14; i++) {
-        mask = Mini_ChocoboGetBindingInputMask(i);
-        Input_SetBinding(0, mask, g_ChocoboKeyboardBindings[i][0]);
-    }
-}
-/*
- * Maps binding index 0..13 (the rows of g_ChocoboKeyboardBindings) to the input buttons Left, Down,
+ * Maps binding index 0..13 (the rows of the PC's alternate keyboard bindings) to the input buttons Left, Down,
  * Right, Up, Start, Select, Square, Cross, Circle, Triangle, R1, R2, L1 and L2. Returns decimal 200
  * for any other index.
  */

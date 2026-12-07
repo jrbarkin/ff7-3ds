@@ -1,15 +1,12 @@
 // src/ff7/field/src/field_input_buttons.cpp
 // Original: unknown (no retail __FILE__ path names this TU)
 // Contents: Tracks field button input: clears and updates the button latches, tests held and
-//   pressed buttons, detects Ctrl+F2, and packs the controller state each frame.
+//   pressed buttons, and packs the controller state each frame. (The PC's Ctrl+F2 test is gone.)
 
 /* C++ TU (retail .cpp); extern "C" keeps C symbol linkage. */
 #include "lib/types/graphics.h"
-#include "lib/enums/win32.h"
 #include <math.h>
 #include <stdlib.h>
-#include "platform.h"
-#include "win32/base.h"
 #include <string.h>
 #include "ff7/types/field.h"
 #include "ff7/api/field.h"
@@ -113,23 +110,8 @@ int __cdecl Input_TestPressed(int buttonMask)
     }
 }
 
-/*
- * Tests whether the Ctrl+F2 key combination is pressed.
- */
-// FUNCTION: FF7 0x0064983d
-int __cdecl Input_IsCtrlF2Down(void)
-{
-    short val;
-
-    val = plat_key_state(VK_CONTROL);
-    if (val < 0) {
-        val = plat_key_state(VK_F2);
-        if (val < 0) {
-            return 1;
-        }
-    }
-    return 0;
-}
+/* PORT(input): Input_IsCtrlF2Down (FF7 0x0064983d), the PC's Ctrl+F2 keyboard test, is deleted: it had
+ * no caller and the 3DS has no keyboard. */
 
 /*
  * Updates input device state and sets latch flags for all active buttons.

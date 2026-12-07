@@ -213,34 +213,26 @@ void __cdecl MenuCursor_Update(MenuCursor *cursor)
 }
 
 /*
- * Returns true when the pad button is held or the mouse direction mask intersects mouseMask.
+ * Returns true when the pad button is held.
+ * PORT(input): the PC also accepted the mouse direction mask intersecting mouseMask; the 3DS has no mouse,
+ * so mouseMask is ignored (the call sites keep passing their MOUSE_DIR_* bits).
  */
 // FUNCTION: FF7 0x006f5317
 int __cdecl MenuCursor_ReadHeld(unsigned int padMask,
                                 unsigned int mouseMask)
 {
-    int mouse;
-    int ok;
-
-    mouse = Input_GetMouseDirMask();
-    ok = Input_GetHeld(padMask) != 0 || (mouse & mouseMask) != 0;
-    return ok;
+    return Input_GetHeld(padMask) != 0;
 }
 
 /*
- * Returns true when the pad button has a pressed event or the current mouse direction mask
- * intersects mouseMask; otherwise false.
+ * Returns true when the pad button has a pressed event; otherwise false.
+ * PORT(input): mouseMask is ignored (no mouse).
  */
 // FUNCTION: FF7 0x006f535c
 int __cdecl MenuCursor_ReadPressed(unsigned int padMask,
                                    unsigned int mouseMask)
 {
-    int mouse;
-    int ok;
-
-    mouse = Input_GetMouseDirMask();
-    ok = Input_GetPressed(padMask) != 0 || (mouse & mouseMask) != 0;
-    return ok;
+    return Input_GetPressed(padMask) != 0;
 }
 
 /*
@@ -253,16 +245,14 @@ void __cdecl MenuCursor_ForwardPadPressed(int value)
 }
 
 /*
- * Returns true when the pad button repeats or the mouse repeat mask intersects mouseMask.
+ * Returns true when the pad button repeats.
+ * PORT(input): mouseMask is ignored (no mouse).
  */
 // FUNCTION: FF7 0x006f53b2
 int __cdecl MenuCursor_ReadRepeat(unsigned int padMask,
                                   unsigned int mouseMask)
 {
-    int mouse;
-
-    mouse = Input_GetMouseRepeatMask();
-    return Input_GetRepeat(padMask) != 0 || (mouse & mouseMask) != 0;
+    return Input_GetRepeat(padMask) != 0;
 }
 
 /*
@@ -275,23 +265,16 @@ int __cdecl BtlMenu_GetInputRepeat(int value)
 }
 
 /*
- * Pad or mouse, pressed or repeating: one answer for both devices, with `repeat` choosing which
- * pair of readers to use.
+ * Pad pressed or repeating, with `repeat` choosing which reader to use.
+ * PORT(input): the PC answered for the pad or the mouse; mouseMask is ignored (no mouse).
  */
 // FUNCTION: FF7 0x006f5402
 int __cdecl MenuCursor_ReadPressedOrRepeat(unsigned int padMask, unsigned int mouseMask,
                                            int repeat)
 {
-    int mouse;
-    int ok;
-
     if (repeat == 0) {
-        mouse = Input_GetMouseDirMask();
-        ok = Input_GetPressed(padMask) != 0 || (mouse & mouseMask) != 0;
-    } else {
-        mouse = Input_GetMouseRepeatMask();
-        ok = Input_GetRepeat(padMask) != 0 || (mouse & mouseMask) != 0;
+        return Input_GetPressed(padMask) != 0;
     }
-    return ok;
+    return Input_GetRepeat(padMask) != 0;
 }
 } /* extern "C" */

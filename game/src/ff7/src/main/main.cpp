@@ -1106,97 +1106,27 @@ int __cdecl App_AllowCtrlQQuit(void)
 }
 
 /*
- * Stores the unsigned low and high 16-bit halves of lParam in the engine context's cursorX and
- * cursorY; the `unused` parameter is ignored and msgCode only copied to a local.
+ * The PC's mouse message handler stored the unsigned low and high 16-bit halves of lParam in the engine
+ * context's cursorX and cursorY.
+ *
+ * PORT(input): empty. The 3DS has no mouse and no window messages; the symbol stays because the module
+ * callbacks point at it.
  */
 // FUNCTION: FF7 0x00409df1
 void __cdecl App_OnMouseMessage(int msgCode, int unused, int lParam, GfxEngineContext *ctx)
 {
-    int mouseX;
-    int mouseY;
-    int savedArg;
-
-    mouseX = lParam & 0xFFFF;
-    mouseY = (unsigned int)lParam >> 0x10 & 0xFFFF & 0xFFFF;
-    ctx->cursorX = mouseX;
-    ctx->cursorY = mouseY;
-    savedArg = msgCode;
 }
 
 /*
- * Handles key-down/up and character messages using the input-state block (g_Main_AppContext). Key-down
- * sets ctrlDown/shiftDown; F1 toggles f1DebugToggle when Shift was already down, otherwise reports the
- * F1 KEYPRESS event.
- * Enter does nothing. Key-up clears Control or Shift. Character q, after narrowing key to char,
- * sets mode nineteen only while Control is set; other messages/keys do nothing. unused is not
- * read.
+ * The PC's key message handler tracked Control and Shift in the input-state block (g_Main_AppContext),
+ * reported or toggled F1, and quit on Ctrl+Q.
+ *
+ * PORT(input): empty. The 3DS has no keyboard and no window messages; quitting is the shell's START+SELECT
+ * chord. The symbol stays because the module callbacks point at it.
  */
 // FUNCTION: FF7 0x00409e39
 void __cdecl App_OnKeyMessage(int message, int key, int unused, GfxEngineContext *ctx)
 {
-    // Three named locals followed by five compiler-created switch slots.
-    int downKey;
-    int upKey;
-    char charCode;
-    switch (message) {
-    case WM_KEYDOWN:
-        downKey = key;
-        if (g_Main_AppContext.inputState->shiftDown != 0) {
-            switch (downKey) {
-            case VK_CONTROL:
-                g_Main_AppContext.inputState->ctrlDown = 1;
-                break;
-            case VK_SHIFT:
-                g_Main_AppContext.inputState->shiftDown = 1;
-                break;
-            case VK_RETURN:
-                break;
-            case VK_F1:
-                g_Main_AppContext.inputState->f1DebugToggle = g_Main_AppContext.inputState->f1DebugToggle ^ 1;
-                break;
-            }
-        } else {
-            switch (downKey) {
-            case VK_CONTROL:
-                g_Main_AppContext.inputState->ctrlDown = 1;
-                break;
-            case VK_SHIFT:
-                g_Main_AppContext.inputState->shiftDown = 1;
-                break;
-            case VK_RETURN:
-                break;
-            case VK_F1:
-                ReportEngineError(ctx,
-                                  // STRING: FF7 0x007bade0
-                                  "F1",
-                                  // STRING: FF7 0x007badd4
-                                  "KEYPRESS", 0);
-                break;
-            }
-        }
-        break;
-    case WM_KEYUP:
-        upKey = key;
-        switch (upKey) {
-        case VK_CONTROL:
-            g_Main_AppContext.inputState->ctrlDown = 0;
-            break;
-        case VK_SHIFT:
-            g_Main_AppContext.inputState->shiftDown = 0;
-            break;
-        }
-        break;
-    case WM_CHAR:
-        charCode = key;
-        switch (charCode) {
-        case 'q':
-            if (g_Main_AppContext.inputState->ctrlDown != 0) {
-                g_EngineGameMode = GAME_MODE_QUIT;
-            }
-            break;
-        }
-        break;
-    }
 }
 
 /*

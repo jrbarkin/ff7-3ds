@@ -1,17 +1,23 @@
 // src/ff7/src/menu/english/menu_input_config.cpp
 // Original: unknown (no retail __FILE__ path names this TU)
-// Contents: The input configuration screen: the keyboard and joystick binding editor with its edit
-//   buffer, commit and revert, saving and loading ff7input.cfg, and the controller flag sync. It
-//   also holds a helper that converts ASCII into the game's text encoding.
+// Contents: The input configuration screen: the button binding editor with its edit buffer, commit and
+//   revert, saving and loading the configuration, and the controller flag sync. It also holds a helper
+//   that converts ASCII into the game's text encoding.
+//
+// PORT(input): the PC screen edited a KEYBOARD and a JOYSTICK column of DirectInput scan codes and joystick
+// buttons and saved them to ff7input.cfg. On the 3DS it is one "3DS" column: the ten button actions are
+// bound to 3DS buttons (captured with plat_input_capture, swapped like the PC editor), the four directions
+// are always the D-pad and the Circle Pad, and the map is saved to controls.cfg (port/3ds/input_3ds.c,
+// docs/input.md). The function names and signatures are the retail ones.
 
 /* C++ TU (retail .cpp); extern "C" keeps C symbol linkage. */
+#include <string.h>
 #include "ff7/types/menu.h"
 #include "lib/types/graphics.h"
 #include "ff7/api/main.h"
 #include "ff7/api/menu.h"
 #include "lib/api/file.h"
 #include "lib/api/graphics.h"
-#include "lib/api/input.h"
 #include "lib/api/sound.h"
 #include "lib/crt.h"
 #include "lib/enums/file.h"
@@ -20,30 +26,27 @@
 #include "lib/types/file.h"
 #include "lib/codegen.h"
 #include "ff7/savemap.h"
-#include "lib/types/input.h"
+#include "input_native.h"
 extern "C" {
-
-// clang-format off
-
-// clang-format on
 
 struct EnglishWindowFrame;
 // clang-format off
-// Text: "Press [CANCEL] to end." "Press [OK] to configure a key." "Now press the new key." "[OK]"
+// Text: "Press [CANCEL] to end." "Press [OK] to configure a button." "Now press the new button." "[OK]"
 //       "[CANCEL]" "[MENU]" "[SWITCH]" "[PAGEUP]" "[PAGEDOWN]" "[CAMERA]" "[TARGET]" "[ASSIST]"
-//       "[START]" "[UP]" "[DOWN]" "[LEFT]" "[RIGHT]" "KEYBOARD" "JOYSTICK"
-// Text rows of 50 bytes: 0 "Press [CANCEL] to end.", 1 "Press [OK] to configure a key.",
-// 2 "Now press the new key.", 3..16 the fourteen action labels, 17 "KEYBOARD"; then "JOYSTICK".
+//       "[START]" "[UP]" "[DOWN]" "[LEFT]" "[RIGHT]" "3DS"
+// Text rows of 50 bytes: 0 "Press [CANCEL] to end.", 1 "Press [OK] to configure a button.",
+// 2 "Now press the new button.", 3..16 the fourteen action labels (PlatAction order), 17 the column title.
+// PORT(input): rows 1, 2 and 17 say "button" and "3DS" instead of the PC's "key" and "KEYBOARD"; the
+// "JOYSTICK" title is gone.
 typedef struct {
     unsigned char rows[18][50];
-    unsigned char joystickTitle[49];
 } MenuKeyConfigText;
 // GLOBAL: FF7 0x0091acb0
 MenuKeyConfigText g_MenuKeyConfigPromptLabels = {
     {
         {0x30, 0x52, 0x45, 0x53, 0x53, 0x00, 0x3b, 0x23, 0x21, 0x2e, 0x23, 0x25, 0x2c, 0x3d, 0x00, 0x54, 0x4f, 0x00, 0x45, 0x4e, 0x44, 0x0e, 0xff},
-        {0x30, 0x52, 0x45, 0x53, 0x53, 0x00, 0x3b, 0x2f, 0x2b, 0x3d, 0x00, 0x54, 0x4f, 0x00, 0x43, 0x4f, 0x4e, 0x46, 0x49, 0x47, 0x55, 0x52, 0x45, 0x00, 0x41, 0x00, 0x4b, 0x45, 0x59, 0x0e, 0xff},
-        {0x2e, 0x4f, 0x57, 0x00, 0x50, 0x52, 0x45, 0x53, 0x53, 0x00, 0x54, 0x48, 0x45, 0x00, 0x4e, 0x45, 0x57, 0x00, 0x4b, 0x45, 0x59, 0x0e, 0xff},
+        {0x30, 0x52, 0x45, 0x53, 0x53, 0x00, 0x3b, 0x2f, 0x2b, 0x3d, 0x00, 0x54, 0x4f, 0x00, 0x43, 0x4f, 0x4e, 0x46, 0x49, 0x47, 0x55, 0x52, 0x45, 0x00, 0x41, 0x00, 0x42, 0x55, 0x54, 0x54, 0x4f, 0x4e, 0x0e, 0xff},
+        {0x2e, 0x4f, 0x57, 0x00, 0x50, 0x52, 0x45, 0x53, 0x53, 0x00, 0x54, 0x48, 0x45, 0x00, 0x4e, 0x45, 0x57, 0x00, 0x42, 0x55, 0x54, 0x54, 0x4f, 0x4e, 0x0e, 0xff},
         {0x3b, 0x2f, 0x2b, 0x3d, 0xff},
         {0x3b, 0x23, 0x21, 0x2e, 0x23, 0x25, 0x2c, 0x3d, 0xff},
         {0x3b, 0x2d, 0x25, 0x2e, 0x35, 0x3d, 0xff},
@@ -58,48 +61,20 @@ MenuKeyConfigText g_MenuKeyConfigPromptLabels = {
         {0x3b, 0x24, 0x2f, 0x37, 0x2e, 0x3d, 0xff},
         {0x3b, 0x2c, 0x25, 0x26, 0x34, 0x3d, 0xff},
         {0x3b, 0x32, 0x29, 0x27, 0x28, 0x34, 0x3d, 0xff},
-        {0x2b, 0x25, 0x39, 0x22, 0x2f, 0x21, 0x32, 0x24, 0xff},
-    },
-    {0x2a, 0x2f, 0x39, 0x33, 0x34, 0x29, 0x23, 0x2b, 0xff}
+        {0x13, 0x24, 0x33, 0xff},
+    }
 };
-// GLOBAL: FF7 0x0091b068
-char *g_MenuKeyNamePointers[245] = {g_MenuKeyNamesBuffer, g_MenuKeyNamesBuffer + 0x8, g_MenuKeyNamesBuffer + 0x10, g_MenuKeyNamesBuffer + 0x14, g_MenuKeyNamesBuffer + 0x18, g_MenuKeyNamesBuffer + 0x1c, g_MenuKeyNamesBuffer + 0x20, g_MenuKeyNamesBuffer + 0x24, g_MenuKeyNamesBuffer + 0x28, g_MenuKeyNamesBuffer + 0x2c, g_MenuKeyNamesBuffer + 0x30, g_MenuKeyNamesBuffer + 0x34, g_MenuKeyNamesBuffer + 0x38, g_MenuKeyNamesBuffer + 0x40, g_MenuKeyNamesBuffer + 0x48, g_MenuKeyNamesBuffer + 0x54, g_MenuKeyNamesBuffer + 0x58, g_MenuKeyNamesBuffer + 0x5c, g_MenuKeyNamesBuffer + 0x60, g_MenuKeyNamesBuffer + 0x64, g_MenuKeyNamesBuffer + 0x68, g_MenuKeyNamesBuffer + 0x6c, g_MenuKeyNamesBuffer + 0x70, g_MenuKeyNamesBuffer + 0x74, g_MenuKeyNamesBuffer + 0x78, g_MenuKeyNamesBuffer + 0x7c, g_MenuKeyNamesBuffer + 0x80, g_MenuKeyNamesBuffer + 0x90, g_MenuKeyNamesBuffer + 0xa0, g_MenuKeyNamesBuffer + 0xa8, g_MenuKeyNamesBuffer + 0xb8, g_MenuKeyNamesBuffer + 0xbc, g_MenuKeyNamesBuffer + 0xc0, g_MenuKeyNamesBuffer + 0xc4, g_MenuKeyNamesBuffer + 0xc8, g_MenuKeyNamesBuffer + 0xcc, g_MenuKeyNamesBuffer + 0xd0, g_MenuKeyNamesBuffer + 0xd4, g_MenuKeyNamesBuffer + 0xd8, g_MenuKeyNamesBuffer + 0xdc, g_MenuKeyNamesBuffer + 0xe8, g_MenuKeyNamesBuffer + 0xf4, g_MenuKeyNamesBuffer + 0xfc, g_MenuKeyNamesBuffer + 0x108, g_MenuKeyNamesBuffer + 0x114, g_MenuKeyNamesBuffer + 0x118, g_MenuKeyNamesBuffer + 0x11c, g_MenuKeyNamesBuffer + 0x120, g_MenuKeyNamesBuffer + 0x124, g_MenuKeyNamesBuffer + 0x128, g_MenuKeyNamesBuffer + 0x12c, g_MenuKeyNamesBuffer + 0x130, g_MenuKeyNamesBuffer + 0x138, g_MenuKeyNamesBuffer + 0x140, g_MenuKeyNamesBuffer + 0x148, g_MenuKeyNamesBuffer + 0x154, g_MenuKeyNamesBuffer + 0x160, g_MenuKeyNamesBuffer + 0x16c, g_MenuKeyNamesBuffer + 0x174, g_MenuKeyNamesBuffer + 0x180, g_MenuKeyNamesBuffer + 0x184, g_MenuKeyNamesBuffer + 0x188, g_MenuKeyNamesBuffer + 0x18c, g_MenuKeyNamesBuffer + 0x190, g_MenuKeyNamesBuffer + 0x194, g_MenuKeyNamesBuffer + 0x198, g_MenuKeyNamesBuffer + 0x19c, g_MenuKeyNamesBuffer + 0x1a0, g_MenuKeyNamesBuffer + 0x1a4, g_MenuKeyNamesBuffer + 0x1a8, g_MenuKeyNamesBuffer + 0x1b0, g_MenuKeyNamesBuffer + 0x1b8, g_MenuKeyNamesBuffer + 0x1c0, g_MenuKeyNamesBuffer + 0x1c8, g_MenuKeyNamesBuffer + 0x1d0, g_MenuKeyNamesBuffer + 0x1dc, g_MenuKeyNamesBuffer + 0x1e4, g_MenuKeyNamesBuffer + 0x1ec, g_MenuKeyNamesBuffer + 0x1f4, g_MenuKeyNamesBuffer + 0x1f8, g_MenuKeyNamesBuffer + 0x200, g_MenuKeyNamesBuffer + 0x208, g_MenuKeyNamesBuffer + 0x210, g_MenuKeyNamesBuffer + 0x218, g_MenuKeyNamesBuffer + 0x220, g_MenuKeyNamesBuffer + 0x228, g_MenuKeyNamesBuffer + 0x230, g_MenuKeyNamesBuffer + 0x238, g_MenuKeyNamesBuffer + 0x23c, g_MenuKeyNamesBuffer + 0x240, g_MenuKeyNamesBuffer + 0x248, g_MenuKeyNamesBuffer + 0x250, g_MenuKeyNamesBuffer + 0x258, g_MenuKeyNamesBuffer + 0x260, g_MenuKeyNamesBuffer + 0x268, g_MenuKeyNamesBuffer + 0x270, g_MenuKeyNamesBuffer + 0x278, g_MenuKeyNamesBuffer + 0x280, g_MenuKeyNamesBuffer + 0x288, g_MenuKeyNamesBuffer + 0x290, g_MenuKeyNamesBuffer + 0x298, g_MenuKeyNamesBuffer + 0x29c, g_MenuKeyNamesBuffer + 0x2a0, g_MenuKeyNamesBuffer + 0x2a4, g_MenuKeyNamesBuffer + 0x2ac, g_MenuKeyNamesBuffer + 0x2b4, g_MenuKeyNamesBuffer + 0x2bc, g_MenuKeyNamesBuffer + 0x2c4, g_MenuKeyNamesBuffer + 0x2cc, g_MenuKeyNamesBuffer + 0x2d4, g_MenuKeyNamesBuffer + 0x2dc, g_MenuKeyNamesBuffer + 0x2e4, g_MenuKeyNamesBuffer + 0x2ec, g_MenuKeyNamesBuffer + 0x2f4, g_MenuKeyNamesBuffer + 0x2fc, g_MenuKeyNamesBuffer + 0x304, g_MenuKeyNamesBuffer + 0x30c, g_MenuKeyNamesBuffer + 0x314, g_MenuKeyNamesBuffer + 0x31c, g_MenuKeyNamesBuffer + 0x324, g_MenuKeyNamesBuffer + 0x32c, g_MenuKeyNamesBuffer + 0x334, g_MenuKeyNamesBuffer + 0x33c, g_MenuKeyNamesBuffer + 0x344, g_MenuKeyNamesBuffer + 0x350, g_MenuKeyNamesBuffer + 0x358, g_MenuKeyNamesBuffer + 0x35c, g_MenuKeyNamesBuffer + 0x364, g_MenuKeyNamesBuffer + 0x36c, g_MenuKeyNamesBuffer + 0x374, g_MenuKeyNamesBuffer + 0x37c, g_MenuKeyNamesBuffer + 0x384, g_MenuKeyNamesBuffer + 0x38c, g_MenuKeyNamesBuffer + 0x394, g_MenuKeyNamesBuffer + 0x39c, g_MenuKeyNamesBuffer + 0x3a4, g_MenuKeyNamesBuffer + 0x3ac, g_MenuKeyNamesBuffer + 0x3b4, g_MenuKeyNamesBuffer + 0x3bc, g_MenuKeyNamesBuffer + 0x3c4, g_MenuKeyNamesBuffer + 0x3cc, g_MenuKeyNamesBuffer + 0x3d4, g_MenuKeyNamesBuffer + 0x3e4, g_MenuKeyNamesBuffer + 0x3ec, g_MenuKeyNamesBuffer + 0x3f4, g_MenuKeyNamesBuffer + 0x400, g_MenuKeyNamesBuffer + 0x404, g_MenuKeyNamesBuffer + 0x40c, g_MenuKeyNamesBuffer + 0x418, g_MenuKeyNamesBuffer + 0x420, g_MenuKeyNamesBuffer + 0x428, g_MenuKeyNamesBuffer + 0x42c, g_MenuKeyNamesBuffer + 0x438, g_MenuKeyNamesBuffer + 0x440, g_MenuKeyNamesBuffer + 0x448, g_MenuKeyNamesBuffer + 0x450, g_MenuKeyNamesBuffer + 0x458, g_MenuKeyNamesBuffer + 0x464, g_MenuKeyNamesBuffer + 0x474, g_MenuKeyNamesBuffer + 0x47c, g_MenuKeyNamesBuffer + 0x484, g_MenuKeyNamesBuffer + 0x48c, g_MenuKeyNamesBuffer + 0x494, g_MenuKeyNamesBuffer + 0x49c, g_MenuKeyNamesBuffer + 0x4a4, g_MenuKeyNamesBuffer + 0x4ac, g_MenuKeyNamesBuffer + 0x4b4, g_MenuKeyNamesBuffer + 0x4bc, g_MenuKeyNamesBuffer + 0x4c4, g_MenuKeyNamesBuffer + 0x4cc, g_MenuKeyNamesBuffer + 0x4d4, g_MenuKeyNamesBuffer + 0x4dc, g_MenuKeyNamesBuffer + 0x4e4, g_MenuKeyNamesBuffer + 0x4ec, g_MenuKeyNamesBuffer + 0x4f4, g_MenuKeyNamesBuffer + 0x4fc, g_MenuKeyNamesBuffer + 0x504, g_MenuKeyNamesBuffer + 0x50c, g_MenuKeyNamesBuffer + 0x514, g_MenuKeyNamesBuffer + 0x51c, g_MenuKeyNamesBuffer + 0x528, g_MenuKeyNamesBuffer + 0x530, g_MenuKeyNamesBuffer + 0x538, g_MenuKeyNamesBuffer + 0x540, g_MenuKeyNamesBuffer + 0x548, g_MenuKeyNamesBuffer + 0x554, g_MenuKeyNamesBuffer + 0x55c, g_MenuKeyNamesBuffer + 0x564, g_MenuKeyNamesBuffer + 0x56c, g_MenuKeyNamesBuffer + 0x574, g_MenuKeyNamesBuffer + 0x57c, g_MenuKeyNamesBuffer + 0x584, g_MenuKeyNamesBuffer + 0x58c, g_MenuKeyNamesBuffer + 0x594, g_MenuKeyNamesBuffer + 0x59c, g_MenuKeyNamesBuffer + 0x5a4, g_MenuKeyNamesBuffer + 0x5ac, g_MenuKeyNamesBuffer + 0x5b4, g_MenuKeyNamesBuffer + 0x5bc, g_MenuKeyNamesBuffer + 0x5c4, g_MenuKeyNamesBuffer + 0x5cc, g_MenuKeyNamesBuffer + 0x5d0, g_MenuKeyNamesBuffer + 0x5d8, g_MenuKeyNamesBuffer + 0x5e0, g_MenuKeyNamesBuffer + 0x5e8, g_MenuKeyNamesBuffer + 0x5f0, g_MenuKeyNamesBuffer + 0x5f8, g_MenuKeyNamesBuffer + 0x600, g_MenuKeyNamesBuffer + 0x604, g_MenuKeyNamesBuffer + 0x60c, g_MenuKeyNamesBuffer + 0x618, g_MenuKeyNamesBuffer + 0x620, g_MenuKeyNamesBuffer + 0x628, g_MenuKeyNamesBuffer + 0x630, g_MenuKeyNamesBuffer + 0x638, g_MenuKeyNamesBuffer + 0x640, g_MenuKeyNamesBuffer + 0x648, g_MenuKeyNamesBuffer + 0x650, g_MenuKeyNamesBuffer + 0x658, g_MenuKeyNamesBuffer + 0x660, g_MenuKeyNamesBuffer + 0x66c, g_MenuKeyNamesBuffer + 0x678, g_MenuKeyNamesBuffer + 0x680, g_MenuKeyNamesBuffer + 0x688, g_MenuKeyNamesBuffer + 0x694, g_MenuKeyNamesBuffer + 0x6a0, g_MenuKeyNamesBuffer + 0x6ac, g_MenuKeyNamesBuffer + 0x6b4, g_MenuKeyNamesBuffer + 0x6b8, g_MenuKeyNamesBuffer + 0x6c0, g_MenuKeyNamesBuffer + 0x6c8, g_MenuKeyNamesBuffer + 0x6d0, g_MenuKeyNamesBuffer + 0x6d8, g_MenuKeyNamesBuffer + 0x6e0, g_MenuKeyNamesBuffer + 0x6e8, g_MenuKeyNamesBuffer + 0x6f0, g_MenuKeyNamesBuffer + 0x6fc, g_MenuKeyNamesBuffer + 0x708, g_MenuKeyNamesBuffer + 0x714, g_MenuKeyNamesBuffer + 0x720, g_MenuKeyNamesBuffer + 0x72c, g_MenuKeyNamesBuffer + 0x738, g_MenuKeyNamesBuffer + 0x744, g_MenuKeyNamesBuffer + 0x750, g_MenuKeyNamesBuffer + 0x75c};
-char *g_MenuKeyNameNonePointer[1] = {
-    g_MenuKeyNameNone
-};
-/* The binding slots: 2 columns (keyboard, joystick) of 14 action rows, each slot {x, y, action
- * mask} (12 bytes, 0xA8 per column), the actions in the label order of
- * g_MenuKeyConfigPromptLabels.rows[3..16]. The screen reads slot [column][row]'s x at
- * g_MenuKeyConfigSlotPos + column * 0xA8 + row * 0xC and its mask at g_MenuKeyConfigSlotMasks plus
- * the same offset. The table is three definitions, so each one starts inside a slot. */
-// GLOBAL: FF7 0x0091b440
-int g_MenuKeyConfigSlotPos[2] = {200, 75};
-// GLOBAL: FF7 0x0091b448
-int g_MenuKeyConfigSlotMasks[42] = {INPUT_CIRCLE, 200, 100, INPUT_CROSS, 200, 125, INPUT_TRIANGLE, 200, 150, INPUT_SQUARE, 200, 175, INPUT_L1, 200, 200, INPUT_R1, 200, 225, INPUT_L2, 200, 250, INPUT_R2, 200, 275, INPUT_SELECT, 200, 300, INPUT_START, 200, 325, INPUT_UP, 200, 350, INPUT_DOWN, 200, 375, INPUT_LEFT, 200, 400, INPUT_RIGHT, 400, 75};
-// GLOBAL: FF7 0x0091b4f0
-int g_MenuKeyConfigJoystickSlotMasks[40] = {INPUT_CIRCLE, 400, 100, INPUT_CROSS, 400, 125, INPUT_TRIANGLE, 400, 150, INPUT_SQUARE, 400, 175, INPUT_L1, 400, 200, INPUT_R1, 400, 225, INPUT_L2, 400, 250, INPUT_R2, 400, 275, INPUT_SELECT, 400, 300, INPUT_START, 400, 325, INPUT_UP, 400, 350, INPUT_DOWN, 400, 375, INPUT_LEFT, 400, 400, INPUT_RIGHT};
-unsigned char g_rawData_0091b590[40] = {0x07, 0x07, 0x05, 0x07, 0x06, 0x07, 0x04, 0x07, 0x03, 0x07, 0x00, 0x07, 0x01, 0x07, 0x02, 0x07, 0x08, 0x07, 0x00, 0x00, 0x00, 0x00, 0x09, 0x07, 0x05, 0x06, 0x04, 0x07, 0x02, 0x03, 0x00, 0x01, 0x08, 0x0b, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00};
 // GLOBAL: FF7 0x0091b5b8
 struct EnglishWindowFrame g_MenuKeyConfigWindowRects2x[2] = {{0, 0, 640, 51}, {0, 51, 640, 429}};
 // GLOBAL: FF7 0x0091b5c8
 struct EnglishWindowFrame g_MenuKeyConfigWindowRects1x[2] = {{0, 0, 320, 26}, {0, 26, 320, 214}};
-// GLOBAL: FF7 0x0091b5d8
-char g_MenuKeyNamesBuffer[1894] = {0x4e, 0x4f, 0x4e, 0x45, 0x00, 0x00, 0x00, 0x00, 0x45, 0x53, 0x43, 0x41, 0x50, 0x45, 0x00, 0x00, 0x31, 0x00, 0x00, 0x00, 0x32, 0x00, 0x00, 0x00, 0x33, 0x00, 0x00, 0x00, 0x34, 0x00, 0x00, 0x00, 0x35, 0x00, 0x00, 0x00, 0x36, 0x00, 0x00, 0x00, 0x37, 0x00, 0x00, 0x00, 0x38, 0x00, 0x00, 0x00, 0x39, 0x00, 0x00, 0x00, 0x30, 0x00, 0x00, 0x00, 0x4d, 0x49, 0x4e, 0x55, 0x53, 0x00, 0x00, 0x00, 0x45, 0x51, 0x55, 0x41, 0x4c, 0x53, 0x00, 0x00, 0x42, 0x41, 0x43, 0x4b, 0x20, 0x53, 0x50, 0x41, 0x43, 0x45, 0x00, 0x00, 0x54, 0x41, 0x42, 0x00, 0x51, 0x00, 0x00, 0x00, 0x57, 0x00, 0x00, 0x00, 0x45, 0x00, 0x00, 0x00, 0x52, 0x00, 0x00, 0x00, 0x54, 0x00, 0x00, 0x00, 0x59, 0x00, 0x00, 0x00, 0x55, 0x00, 0x00, 0x00, 0x49, 0x00, 0x00, 0x00, 0x4f, 0x00, 0x00, 0x00, 0x50, 0x00, 0x00, 0x00, 0x4c, 0x45, 0x46, 0x54, 0x20, 0x42, 0x52, 0x41, 0x43, 0x4b, 0x45, 0x54, 0x00, 0x00, 0x00, 0x00, 0x52, 0x49, 0x47, 0x48, 0x54, 0x20, 0x42, 0x52, 0x41, 0x43, 0x4b, 0x45, 0x54, 0x00, 0x00, 0x00, 0x52, 0x45, 0x54, 0x55, 0x52, 0x4e, 0x00, 0x00, 0x4c, 0x45, 0x46, 0x54, 0x20, 0x43, 0x4f, 0x4e, 0x54, 0x52, 0x4f, 0x4c, 0x00, 0x00, 0x00, 0x00, 0x41, 0x00, 0x00, 0x00, 0x53, 0x00, 0x00, 0x00, 0x44, 0x00, 0x00, 0x00, 0x46, 0x00, 0x00, 0x00, 0x47, 0x00, 0x00, 0x00, 0x48, 0x00, 0x00, 0x00, 0x4a, 0x00, 0x00, 0x00, 0x4b, 0x00, 0x00, 0x00, 0x4c, 0x00, 0x00, 0x00, 0x53, 0x45, 0x4d, 0x49, 0x43, 0x4f, 0x4c, 0x4f, 0x4e, 0x00, 0x00, 0x00, 0x41, 0x50, 0x4f, 0x53, 0x54, 0x52, 0x4f, 0x50, 0x48, 0x45, 0x00, 0x00, 0x47, 0x52, 0x41, 0x56, 0x45, 0x00, 0x00, 0x00, 0x4c, 0x45, 0x46, 0x54, 0x20, 0x53, 0x48, 0x49, 0x46, 0x54, 0x00, 0x00, 0x42, 0x41, 0x43, 0x4b, 0x20, 0x53, 0x4c, 0x41, 0x53, 0x48, 0x00, 0x00, 0x5a, 0x00, 0x00, 0x00, 0x58, 0x00, 0x00, 0x00, 0x43, 0x00, 0x00, 0x00, 0x56, 0x00, 0x00, 0x00, 0x42, 0x00, 0x00, 0x00, 0x4e, 0x00, 0x00, 0x00, 0x4d, 0x00, 0x00, 0x00, 0x43, 0x4f, 0x4d, 0x4d, 0x41, 0x00, 0x00, 0x00, 0x50, 0x45, 0x52, 0x49, 0x4f, 0x44, 0x00, 0x00, 0x53, 0x4c, 0x41, 0x53, 0x48, 0x00, 0x00, 0x00, 0x52, 0x49, 0x47, 0x48, 0x54, 0x20, 0x53, 0x48, 0x49, 0x46, 0x54, 0x00, 0x4d, 0x55, 0x4c, 0x54, 0x49, 0x50, 0x4c, 0x59, 0x00, 0x00, 0x00, 0x00, 0x4c, 0x45, 0x46, 0x54, 0x20, 0x41, 0x4c, 0x54, 0x00, 0x00, 0x00, 0x00, 0x53, 0x50, 0x41, 0x43, 0x45, 0x00, 0x00, 0x00, 0x43, 0x41, 0x50, 0x53, 0x20, 0x4c, 0x4f, 0x43, 0x4b, 0x00, 0x00, 0x00, 0x46, 0x31, 0x00, 0x00, 0x46, 0x32, 0x00, 0x00, 0x46, 0x33, 0x00, 0x00, 0x46, 0x34, 0x00, 0x00, 0x46, 0x35, 0x00, 0x00, 0x46, 0x36, 0x00, 0x00, 0x46, 0x37, 0x00, 0x00, 0x46, 0x38, 0x00, 0x00, 0x46, 0x39, 0x00, 0x00, 0x46, 0x31, 0x30, 0x00, 0x4e, 0x55, 0x4d, 0x4c, 0x4f, 0x43, 0x4b, 0x00, 0x53, 0x43, 0x52, 0x4f, 0x4c, 0x4c, 0x00, 0x00, 0x4e, 0x55, 0x4d, 0x50, 0x41, 0x44, 0x37, 0x00, 0x4e, 0x55, 0x4d, 0x50, 0x41, 0x44, 0x38, 0x00, 0x4e, 0x55, 0x4d, 0x50, 0x41, 0x44, 0x39, 0x00, 0x53, 0x55, 0x42, 0x54, 0x52, 0x41, 0x43, 0x54, 0x00, 0x00, 0x00, 0x00, 0x4e, 0x55, 0x4d, 0x50, 0x41, 0x44, 0x34, 0x00, 0x4e, 0x55, 0x4d, 0x50, 0x41, 0x44, 0x35, 0x00, 0x4e, 0x55, 0x4d, 0x50, 0x41, 0x44, 0x36, 0x00, 0x41, 0x44, 0x44, 0x00, 0x4e, 0x55, 0x4d, 0x50, 0x41, 0x44, 0x31, 0x00, 0x4e, 0x55, 0x4d, 0x50, 0x41, 0x44, 0x32, 0x00, 0x4e, 0x55, 0x4d, 0x50, 0x41, 0x44, 0x33, 0x00, 0x4e, 0x55, 0x4d, 0x50, 0x41, 0x44, 0x30, 0x00, 0x44, 0x45, 0x43, 0x49, 0x4d, 0x41, 0x4c, 0x00, 0x4e, 0x4f, 0x4e, 0x45, 0x00, 0x00, 0x00, 0x00, 0x4e, 0x4f, 0x4e, 0x45, 0x00, 0x00, 0x00, 0x00, 0x4e, 0x4f, 0x4e, 0x45, 0x00, 0x00, 0x00, 0x00, 0x46, 0x31, 0x31, 0x00, 0x46, 0x31, 0x32, 0x00, 0x4e, 0x4f, 0x4e, 0x45, 0x00, 0x00, 0x00, 0x00, 0x4e, 0x4f, 0x4e, 0x45, 0x00, 0x00, 0x00, 0x00, 0x4e, 0x4f, 0x4e, 0x45, 0x00, 0x00, 0x00, 0x00, 0x4e, 0x4f, 0x4e, 0x45, 0x00, 0x00, 0x00, 0x00, 0x4e, 0x4f, 0x4e, 0x45, 0x00, 0x00, 0x00, 0x00, 0x4e, 0x4f, 0x4e, 0x45, 0x00, 0x00, 0x00, 0x00, 0x4e, 0x4f, 0x4e, 0x45, 0x00, 0x00, 0x00, 0x00, 0x4e, 0x4f, 0x4e, 0x45, 0x00, 0x00, 0x00, 0x00, 0x4e, 0x4f, 0x4e, 0x45, 0x00, 0x00, 0x00, 0x00, 0x4e, 0x4f, 0x4e, 0x45, 0x00, 0x00, 0x00, 0x00, 0x4e, 0x4f, 0x4e, 0x45, 0x00, 0x00, 0x00, 0x00, 0x46, 0x31, 0x33, 0x00, 0x46, 0x31, 0x34, 0x00, 0x46, 0x31, 0x35, 0x00, 0x4e, 0x4f, 0x4e, 0x45, 0x00, 0x00, 0x00, 0x00, 0x4e, 0x4f, 0x4e, 0x45, 0x00, 0x00, 0x00, 0x00, 0x4e, 0x4f, 0x4e, 0x45, 0x00, 0x00, 0x00, 0x00, 0x4e, 0x4f, 0x4e, 0x45, 0x00, 0x00, 0x00, 0x00, 0x4e, 0x4f, 0x4e, 0x45, 0x00, 0x00, 0x00, 0x00, 0x4e, 0x4f, 0x4e, 0x45, 0x00, 0x00, 0x00, 0x00, 0x4e, 0x4f, 0x4e, 0x45, 0x00, 0x00, 0x00, 0x00, 0x4e, 0x4f, 0x4e, 0x45, 0x00, 0x00, 0x00, 0x00, 0x4e, 0x4f, 0x4e, 0x45, 0x00, 0x00, 0x00, 0x00, 0x4b, 0x41, 0x4e, 0x41, 0x00, 0x00, 0x00, 0x00, 0x4e, 0x4f, 0x4e, 0x45, 0x00, 0x00, 0x00, 0x00, 0x4e, 0x4f, 0x4e, 0x45, 0x00, 0x00, 0x00, 0x00, 0x4e, 0x4f, 0x4e, 0x45, 0x00, 0x00, 0x00, 0x00, 0x4e, 0x4f, 0x4e, 0x45, 0x00, 0x00, 0x00, 0x00, 0x4e, 0x4f, 0x4e, 0x45, 0x00, 0x00, 0x00, 0x00, 0x4e, 0x4f, 0x4e, 0x45, 0x00, 0x00, 0x00, 0x00, 0x4e, 0x4f, 0x4e, 0x45, 0x00, 0x00, 0x00, 0x00, 0x4e, 0x4f, 0x4e, 0x45, 0x00, 0x00, 0x00, 0x00, 0x43, 0x4f, 0x4e, 0x56, 0x45, 0x52, 0x54, 0x00, 0x4e, 0x4f, 0x4e, 0x45, 0x00, 0x00, 0x00, 0x00, 0x4e, 0x4f, 0x43, 0x4f, 0x4e, 0x56, 0x45, 0x52, 0x54, 0x00, 0x00, 0x00, 0x4e, 0x4f, 0x4e, 0x45, 0x00, 0x00, 0x00, 0x00, 0x59, 0x45, 0x4e, 0x00, 0x4e, 0x4f, 0x4e, 0x45, 0x00, 0x00, 0x00, 0x00, 0x4e, 0x4f, 0x4e, 0x45, 0x00, 0x00, 0x00, 0x00, 0x4e, 0x4f, 0x4e, 0x45, 0x00, 0x00, 0x00, 0x00, 0x4e, 0x4f, 0x4e, 0x45, 0x00, 0x00, 0x00, 0x00, 0x4e, 0x4f, 0x4e, 0x45, 0x00, 0x00, 0x00, 0x00, 0x4e, 0x4f, 0x4e, 0x45, 0x00, 0x00, 0x00, 0x00, 0x4e, 0x4f, 0x4e, 0x45, 0x00, 0x00, 0x00, 0x00, 0x4e, 0x4f, 0x4e, 0x45, 0x00, 0x00, 0x00, 0x00, 0x4e, 0x4f, 0x4e, 0x45, 0x00, 0x00, 0x00, 0x00, 0x4e, 0x4f, 0x4e, 0x45, 0x00, 0x00, 0x00, 0x00, 0x4e, 0x4f, 0x4e, 0x45, 0x00, 0x00, 0x00, 0x00, 0x4e, 0x4f, 0x4e, 0x45, 0x00, 0x00, 0x00, 0x00, 0x4e, 0x4f, 0x4e, 0x45, 0x00, 0x00, 0x00, 0x00, 0x4e, 0x4f, 0x4e, 0x45, 0x00, 0x00, 0x00, 0x00, 0x4e, 0x4f, 0x4e, 0x45, 0x00, 0x00, 0x00, 0x00, 0x4e, 0x55, 0x4d, 0x50, 0x41, 0x44, 0x45, 0x51, 0x55, 0x41, 0x4c, 0x53, 0x00, 0x00, 0x00, 0x00, 0x4e, 0x4f, 0x4e, 0x45, 0x00, 0x00, 0x00, 0x00, 0x4e, 0x4f, 0x4e, 0x45, 0x00, 0x00, 0x00, 0x00, 0x43, 0x49, 0x52, 0x43, 0x55, 0x4d, 0x46, 0x4c, 0x45, 0x58, 0x00, 0x00, 0x41, 0x54, 0x00, 0x00, 0x43, 0x4f, 0x4c, 0x4f, 0x4e, 0x00, 0x00, 0x00, 0x55, 0x4e, 0x44, 0x45, 0x52, 0x4c, 0x49, 0x4e, 0x45, 0x00, 0x00, 0x00, 0x4b, 0x41, 0x4e, 0x4a, 0x49, 0x00, 0x00, 0x00, 0x53, 0x54, 0x4f, 0x50, 0x00, 0x00, 0x00, 0x00, 0x41, 0x58, 0x00, 0x00, 0x55, 0x4e, 0x4c, 0x41, 0x42, 0x45, 0x4c, 0x45, 0x44, 0x00, 0x00, 0x00, 0x4e, 0x4f, 0x4e, 0x45, 0x00, 0x00, 0x00, 0x00, 0x4e, 0x4f, 0x4e, 0x45, 0x00, 0x00, 0x00, 0x00, 0x4e, 0x4f, 0x4e, 0x45, 0x00, 0x00, 0x00, 0x00, 0x4e, 0x4f, 0x4e, 0x45, 0x00, 0x00, 0x00, 0x00, 0x4e, 0x55, 0x4d, 0x50, 0x41, 0x44, 0x45, 0x4e, 0x54, 0x45, 0x52, 0x00, 0x52, 0x49, 0x47, 0x48, 0x54, 0x20, 0x43, 0x4f, 0x4e, 0x54, 0x52, 0x4f, 0x4c, 0x00, 0x00, 0x00, 0x4e, 0x4f, 0x4e, 0x45, 0x00, 0x00, 0x00, 0x00, 0x4e, 0x4f, 0x4e, 0x45, 0x00, 0x00, 0x00, 0x00, 0x4e, 0x4f, 0x4e, 0x45, 0x00, 0x00, 0x00, 0x00, 0x4e, 0x4f, 0x4e, 0x45, 0x00, 0x00, 0x00, 0x00, 0x4e, 0x4f, 0x4e, 0x45, 0x00, 0x00, 0x00, 0x00, 0x4e, 0x4f, 0x4e, 0x45, 0x00, 0x00, 0x00, 0x00, 0x4e, 0x4f, 0x4e, 0x45, 0x00, 0x00, 0x00, 0x00, 0x4e, 0x4f, 0x4e, 0x45, 0x00, 0x00, 0x00, 0x00, 0x4e, 0x4f, 0x4e, 0x45, 0x00, 0x00, 0x00, 0x00, 0x4e, 0x4f, 0x4e, 0x45, 0x00, 0x00, 0x00, 0x00, 0x4e, 0x4f, 0x4e, 0x45, 0x00, 0x00, 0x00, 0x00, 0x4e, 0x4f, 0x4e, 0x45, 0x00, 0x00, 0x00, 0x00, 0x4e, 0x4f, 0x4e, 0x45, 0x00, 0x00, 0x00, 0x00, 0x4e, 0x4f, 0x4e, 0x45, 0x00, 0x00, 0x00, 0x00, 0x4e, 0x4f, 0x4e, 0x45, 0x00, 0x00, 0x00, 0x00, 0x4e, 0x4f, 0x4e, 0x45, 0x00, 0x00, 0x00, 0x00, 0x4e, 0x4f, 0x4e, 0x45, 0x00, 0x00, 0x00, 0x00, 0x4e, 0x4f, 0x4e, 0x45, 0x00, 0x00, 0x00, 0x00, 0x4e, 0x4f, 0x4e, 0x45, 0x00, 0x00, 0x00, 0x00, 0x4e, 0x4f, 0x4e, 0x45, 0x00, 0x00, 0x00, 0x00, 0x4e, 0x4f, 0x4e, 0x45, 0x00, 0x00, 0x00, 0x00, 0x4e, 0x55, 0x4d, 0x50, 0x41, 0x44, 0x43, 0x4f, 0x4d, 0x4d, 0x41, 0x00, 0x4e, 0x4f, 0x4e, 0x45, 0x00, 0x00, 0x00, 0x00, 0x44, 0x49, 0x56, 0x49, 0x44, 0x45, 0x00, 0x00, 0x4e, 0x4f, 0x4e, 0x45, 0x00, 0x00, 0x00, 0x00, 0x53, 0x59, 0x53, 0x52, 0x51, 0x00, 0x00, 0x00, 0x52, 0x49, 0x47, 0x48, 0x54, 0x20, 0x41, 0x4c, 0x54, 0x00, 0x00, 0x00, 0x4e, 0x4f, 0x4e, 0x45, 0x00, 0x00, 0x00, 0x00, 0x4e, 0x4f, 0x4e, 0x45, 0x00, 0x00, 0x00, 0x00, 0x4e, 0x4f, 0x4e, 0x45, 0x00, 0x00, 0x00, 0x00, 0x4e, 0x4f, 0x4e, 0x45, 0x00, 0x00, 0x00, 0x00, 0x4e, 0x4f, 0x4e, 0x45, 0x00, 0x00, 0x00, 0x00, 0x4e, 0x4f, 0x4e, 0x45, 0x00, 0x00, 0x00, 0x00, 0x4e, 0x4f, 0x4e, 0x45, 0x00, 0x00, 0x00, 0x00, 0x4e, 0x4f, 0x4e, 0x45, 0x00, 0x00, 0x00, 0x00, 0x4e, 0x4f, 0x4e, 0x45, 0x00, 0x00, 0x00, 0x00, 0x4e, 0x4f, 0x4e, 0x45, 0x00, 0x00, 0x00, 0x00, 0x4e, 0x4f, 0x4e, 0x45, 0x00, 0x00, 0x00, 0x00, 0x4e, 0x4f, 0x4e, 0x45, 0x00, 0x00, 0x00, 0x00, 0x4e, 0x4f, 0x4e, 0x45, 0x00, 0x00, 0x00, 0x00, 0x4e, 0x4f, 0x4e, 0x45, 0x00, 0x00, 0x00, 0x00, 0x48, 0x4f, 0x4d, 0x45, 0x00, 0x00, 0x00, 0x00, 0x55, 0x50, 0x00, 0x00, 0x50, 0x41, 0x47, 0x45, 0x20, 0x55, 0x50, 0x00, 0x4e, 0x4f, 0x4e, 0x45, 0x00, 0x00, 0x00, 0x00, 0x4c, 0x45, 0x46, 0x54, 0x00, 0x00, 0x00, 0x00, 0x4e, 0x4f, 0x4e, 0x45, 0x00, 0x00, 0x00, 0x00, 0x52, 0x49, 0x47, 0x48, 0x54, 0x00, 0x00, 0x00, 0x4e, 0x4f, 0x4e, 0x45, 0x00, 0x00, 0x00, 0x00, 0x45, 0x4e, 0x44, 0x00, 0x44, 0x4f, 0x57, 0x4e, 0x00, 0x00, 0x00, 0x00, 0x50, 0x41, 0x47, 0x45, 0x20, 0x44, 0x4f, 0x57, 0x4e, 0x00, 0x00, 0x00, 0x49, 0x4e, 0x53, 0x45, 0x52, 0x54, 0x00, 0x00, 0x44, 0x45, 0x4c, 0x45, 0x54, 0x45, 0x00, 0x00, 0x4e, 0x4f, 0x4e, 0x45, 0x00, 0x00, 0x00, 0x00, 0x4e, 0x4f, 0x4e, 0x45, 0x00, 0x00, 0x00, 0x00, 0x4e, 0x4f, 0x4e, 0x45, 0x00, 0x00, 0x00, 0x00, 0x4e, 0x4f, 0x4e, 0x45, 0x00, 0x00, 0x00, 0x00, 0x4e, 0x4f, 0x4e, 0x45, 0x00, 0x00, 0x00, 0x00, 0x4e, 0x4f, 0x4e, 0x45, 0x00, 0x00, 0x00, 0x00, 0x4e, 0x4f, 0x4e, 0x45, 0x00, 0x00, 0x00, 0x00, 0x4c, 0x45, 0x46, 0x54, 0x20, 0x57, 0x49, 0x4e, 0x00, 0x00, 0x00, 0x00, 0x52, 0x49, 0x47, 0x48, 0x54, 0x20, 0x57, 0x49, 0x4e, 0x00, 0x00, 0x00, 0x41, 0x50, 0x50, 0x53, 0x00, 0x00, 0x00, 0x00, 0x4e, 0x4f, 0x4e, 0x45, 0x00, 0x00, 0x00, 0x00, 0x4d, 0x4f, 0x55, 0x53, 0x45, 0x5f, 0x42, 0x31, 0x00, 0x00, 0x00, 0x00, 0x4d, 0x4f, 0x55, 0x53, 0x45, 0x5f, 0x42, 0x32, 0x00, 0x00, 0x00, 0x00, 0x4d, 0x4f, 0x55, 0x53, 0x45, 0x5f, 0x42, 0x33, 0x00, 0x00, 0x00, 0x00, 0x4e, 0x4f, 0x4e, 0x45, 0x00, 0x00, 0x00, 0x00, 0x55, 0x50, 0x00, 0x00, 0x44, 0x4f, 0x57, 0x4e, 0x00, 0x00, 0x00, 0x00, 0x4c, 0x45, 0x46, 0x54, 0x00, 0x00, 0x00, 0x00, 0x52, 0x49, 0x47, 0x48, 0x54, 0x00, 0x00, 0x00, 0x4e, 0x4f, 0x4e, 0x45, 0x00, 0x00, 0x00, 0x00, 0x4e, 0x4f, 0x4e, 0x45, 0x00, 0x00, 0x00, 0x00, 0x4e, 0x4f, 0x4e, 0x45, 0x00, 0x00, 0x00, 0x00, 0x4e, 0x4f, 0x4e, 0x45, 0x00, 0x00, 0x00, 0x00, 0x42, 0x55, 0x54, 0x54, 0x4f, 0x4e, 0x20, 0x31, 0x00, 0x00, 0x00, 0x00, 0x42, 0x55, 0x54, 0x54, 0x4f, 0x4e, 0x20, 0x32, 0x00, 0x00, 0x00, 0x00, 0x42, 0x55, 0x54, 0x54, 0x4f, 0x4e, 0x20, 0x33, 0x00, 0x00, 0x00, 0x00, 0x42, 0x55, 0x54, 0x54, 0x4f, 0x4e, 0x20, 0x34, 0x00, 0x00, 0x00, 0x00, 0x42, 0x55, 0x54, 0x54, 0x4f, 0x4e, 0x20, 0x35, 0x00, 0x00, 0x00, 0x00, 0x42, 0x55, 0x54, 0x54, 0x4f, 0x4e, 0x20, 0x36, 0x00, 0x00, 0x00, 0x00, 0x42, 0x55, 0x54, 0x54, 0x4f, 0x4e, 0x20, 0x37, 0x00, 0x00, 0x00, 0x00, 0x42, 0x55, 0x54, 0x54, 0x4f, 0x4e, 0x20, 0x38, 0x00, 0x00, 0x00, 0x00, 0x42, 0x55, 0x54, 0x54, 0x4f, 0x4e, 0x20, 0x39, 0x00, 0x00, 0x00, 0x00, 0x42, 0x55, 0x54, 0x54, 0x4f, 0x4e, 0x20, 0x31, 0x30, 0x00};
-char g_MenuKeyNameNone[8] = "NONE";
 // GLOBAL: FF7 0x00dc1350
 MenuCursor g_MenuKeyConfigCursor = {0};
-// GLOBAL: FF7 0x00dc1388
-MenuInputBindingTable g_MenuKeyConfigSavedInputBuffer = {0};
-unsigned char g_bssPad_00dc14b4[4] = {0};
-unsigned char g_bssPad_00dc14b8[204] = {0};
-// The input configuration edit block: a word, then the 300-byte edit buffer (3 rows of 25 bindings)
-// that InputConfig_BeginEdit and InputConfig_CommitEdit copy whole. Because g_MenuKeyConfigEditBindingsRow1
-// starts at 4 mod 8 inside the buffer (where VC5 would 8-byte-align an array >= 8 bytes), the
-// buffer is declared as four contiguous globals matching the retail layout.
-int g_MenuKeyConfigEditHeaderWord = 0;
-int g_MenuKeyConfigEditBindingsRow0[25] = {0};
-int g_MenuKeyConfigEditBindingsRow1 = 0;
-unsigned char g_bssPad_00dc15f0[196] = {0};
+// PORT(input): the 300-byte PC binding tables (live, edit, saved) become two 14-byte action maps (PlatAction
+// order, PlatControl values): the edit copy this screen changes and the saved custom map that Config's
+// Customize restores and controls.cfg stores.
+unsigned char g_MenuKeyConfigEditMap[PLAT_ACT_COUNT] = {0};
+unsigned char g_MenuKeyConfigSavedMap[PLAT_ACT_COUNT] = {0};
 // GLOBAL: FF7 0x00dc16b4
 int g_MenuKeyConfigEditState = 0;
 // GLOBAL: FF7 0x00dc16b8
@@ -108,9 +83,19 @@ int g_MenuKeyConfigFlashTimer = 0;
 int g_MenuKeyConfigAssignTarget = 0;
 // GLOBAL: FF7 0x00dc16c0
 int g_MenuKeyConfigWaitTimer = 0;
-unsigned char g_bssPad_00dc16c4[4] = {0};
-unsigned char g_bssPad_00dc16c8[16] = {0};
 // clang-format on
+
+/* PORT(input): 3DS control names (PlatControl order) for the binding column, in ASCII for
+ * InputConfig_AsciiToFF7Text; the PC's key and joystick button name table is gone. */
+static char *const k_MenuKeyConfigControlNames[PLAT_CTL_COUNT] = {
+    (char *)"NONE", (char *)"A", (char *)"B", (char *)"X", (char *)"Y", (char *)"L", (char *)"R",
+    (char *)"ZL", (char *)"ZR", (char *)"START", (char *)"SELECT",
+    (char *)"D-PAD UP", (char *)"D-PAD DOWN", (char *)"D-PAD LEFT", (char *)"D-PAD RIGHT",
+    (char *)"C-STICK UP", (char *)"C-STICK DOWN", (char *)"C-STICK LEFT", (char *)"C-STICK RIGHT",
+};
+/* The four direction rows are fixed: the D-pad, and the Circle Pad when no D-pad arm is held. */
+static char k_MenuKeyConfigDirectionName[] = "D-PAD / CIRCLE PAD";
+#define MENU_KEY_CONFIG_BUTTON_ROWS (PLAT_ACT_START + 1) /* rows 0..9 are remappable */
 
 /*
  * Copies a NUL-terminated byte string to the destination while subtracting 0x20
@@ -131,182 +116,103 @@ void __cdecl InputConfig_AsciiToFF7Text(char *dst, char *src)
 }
 
 /*
- * Copies the live input configuration (the 300 bytes of g_InputBindings) into the edit
- * buffer g_MenuKeyConfigEditBindingsRow0.
+ * Copies the live input configuration into the edit buffer.
+ * PORT(input): the live 3DS action map into g_MenuKeyConfigEditMap.
  */
 // FUNCTION: FF7 0x006cdc65
 void __cdecl InputConfig_BeginEdit(void)
 {
-    *(MenuInputBindingTable *)&g_MenuKeyConfigEditBindingsRow0 = *(MenuInputBindingTable *)g_InputBindings;
+    plat_input_get_map(g_MenuKeyConfigEditMap);
 }
 
 /*
- * Commits the edit buffer g_MenuKeyConfigEditBindingsRow0 to the live input configuration and to the
- * saved copy g_MenuKeyConfigSavedInputBuffer.
+ * Commits the edit buffer to the live input configuration and to the saved copy.
+ * PORT(input): the edit map becomes the live map and the saved custom map.
  */
 // FUNCTION: FF7 0x006cdc7f
 void __cdecl InputConfig_CommitEdit(void)
 {
-    *(MenuInputBindingTable *)g_InputBindings = *(MenuInputBindingTable *)&g_MenuKeyConfigEditBindingsRow0;
-    g_MenuKeyConfigSavedInputBuffer = *(MenuInputBindingTable *)&g_MenuKeyConfigEditBindingsRow0;
+    plat_input_set_map(g_MenuKeyConfigEditMap);
+    memcpy(g_MenuKeyConfigSavedMap, g_MenuKeyConfigEditMap, sizeof(g_MenuKeyConfigSavedMap));
 }
 
 /*
- * Capture one pending keyboard event or joystick binding code. Keep the pending-
- * count call in the for test: the original queries it each time.
+ * Captures the source for a binding being edited: returns its code, or 0 while nothing new was pressed.
+ * PORT(input): the PC read a keyboard event or a joystick button for the column being edited; the 3DS has
+ * one column, and the code is the bindable 3DS control (PlatControl) newly pressed this frame.
  */
 // FUNCTION: FF7 0x006cdcaa
 int __cdecl InputConfig_CaptureSource(int source)
 {
-    int *eventPtr;
-    int eventIndex;
-    JoystickOutput *pJoyPoll;
-
-    switch (source) {
-    case MENU_KEY_CONFIG_CAPTURE_KEYBOARD:
-        for (eventIndex = 0; eventIndex < DI_KeyboardGetPendingCount(); eventIndex++) {
-            eventPtr = (int *)DI_KeyboardGetNextEvent();
-            if (eventPtr && (eventPtr[1] & 0x80)) {
-                return *eventPtr;
-            }
-        }
-        break;
-    case MENU_KEY_CONFIG_CAPTURE_JOYSTICK:
-        pJoyPoll = Joystick_Poll();
-        if (Input_GetPressed(INPUT_JOY_BUTTON_1)) {
-            return INPUT_SOURCE_JOY_BUTTON_0;
-        }
-        if (Input_GetPressed(INPUT_JOY_BUTTON_3)) {
-            return INPUT_SOURCE_JOY_BUTTON_2;
-        }
-        if (pJoyPoll) {
-            if (pJoyPoll->up) {
-                return INPUT_SOURCE_JOY_UP;
-            }
-            if (pJoyPoll->down) {
-                return INPUT_SOURCE_JOY_DOWN;
-            }
-            if (pJoyPoll->left) {
-                return INPUT_SOURCE_JOY_LEFT;
-            }
-            if (pJoyPoll->right) {
-                return INPUT_SOURCE_JOY_RIGHT;
-            }
-            if (pJoyPoll->buttons[1]) {
-                return INPUT_SOURCE_JOY_BUTTON_1;
-            }
-            if (pJoyPoll->buttons[3]) {
-                return INPUT_SOURCE_JOY_BUTTON_3;
-            }
-            if (pJoyPoll->buttons[4]) {
-                return INPUT_SOURCE_JOY_BUTTON_4;
-            }
-            if (pJoyPoll->buttons[5]) {
-                return INPUT_SOURCE_JOY_BUTTON_5;
-            }
-            if (pJoyPoll->buttons[6]) {
-                return INPUT_SOURCE_JOY_BUTTON_6;
-            }
-            if (pJoyPoll->buttons[7]) {
-                return INPUT_SOURCE_JOY_BUTTON_7;
-            }
-            if (pJoyPoll->buttons[8]) {
-                return INPUT_SOURCE_JOY_BUTTON_8;
-            }
-            if (pJoyPoll->buttons[9]) {
-                return INPUT_SOURCE_JOY_BUTTON_9;
-            }
-        }
-        break;
+    if (source != MENU_KEY_CONFIG_BROWSE) {
+        return plat_input_capture();
     }
     return 0;
 }
 
 /*
- * Enters the input configuration screen: a cursor over the 2 x 14 binding slots in
- * g_MenuKeyConfigCursor, the edit state and flash timer cleared, and the edit buffer
- * loaded.
+ * Enters the input configuration screen: a cursor over the binding rows in g_MenuKeyConfigCursor, the edit
+ * state and flash timer cleared, and the edit buffer loaded.
+ * PORT(input): one column of 14 rows instead of the PC's 2 x 14.
  */
 // FUNCTION: FF7 0x006cde2b
 void __cdecl InputConfig_ScreenEnter(void)
 {
-    MenuCursor_Init(&g_MenuKeyConfigCursor, 0, 0, 2, 14, 0, 0, 2, 14, 0, 0, 0, 1, 0, 0);
+    MenuCursor_Init(&g_MenuKeyConfigCursor, 0, 0, 1, PLAT_ACT_COUNT, 0, 0, 1, PLAT_ACT_COUNT, 0, 0, 0, 1, 0, 0);
     g_MenuKeyConfigEditState = MENU_KEY_CONFIG_BROWSE;
     g_MenuKeyConfigFlashTimer = 0;
     InputConfig_BeginEdit();
 }
 
+/* The binding text for one row, in the game's encoding. */
+static void InputConfig_RowName(int row, char *encoded)
+{
+    if (row >= MENU_KEY_CONFIG_BUTTON_ROWS) {
+        InputConfig_AsciiToFF7Text(encoded, k_MenuKeyConfigDirectionName);
+    } else {
+        int ctl = g_MenuKeyConfigEditMap[row];
+        InputConfig_AsciiToFF7Text(encoded, k_MenuKeyConfigControlNames[ctl < PLAT_CTL_COUNT ? ctl : 0]);
+    }
+}
+
 /*
- * Draws the input configuration screen in the selected scale, including two
- * binding columns, fourteen action rows, selected-binding highlight, cursor and
- * capture/help text. In browsing state updates the cursor, begins keyboard or
- * joystick capture on confirmation, or commits edits and sets the caller exit
- * flag on cancellation. In a capture state, a new binding replaces the slot's code
- * and swaps it with any other action that held the captured code.
- *
- * bindSlot counts the bits of the slot's action mask, one past the action's bit
- * index; the draw loops read the edit buffer from the word before it (g_MenuKeyConfigEditHeaderWord),
- * the capture code decrements bindSlot first and reads from g_MenuKeyConfigEditBindingsRow0.
+ * Draws the input configuration screen in the selected scale: the "3DS" column, the fourteen action rows
+ * with their 3DS controls, the highlight of the row waiting for a button, the cursor and the help text.
+ * In the browsing state it moves the cursor, starts a capture on [OK] (the button rows only: the direction
+ * rows play the invalid sound), or commits the edits and sets the caller's exit flag on [CANCEL]. In the
+ * capture state a newly pressed 3DS button is bound to the row, and swapped with the action that held it,
+ * as the PC editor did; the new map is live at once, so Input_Update(0) right after it leaves no pressed
+ * edge for the next frame.
  */
 // FUNCTION: FF7 0x006cde72
 void __cdecl InputConfig_ScreenFrame(int *exitFlag)
 {
-#pragma pack(push, 1)
-    /* Locals by stack slot: see FRAME UNION in lib/codegen.h. */
-    union {
-        unsigned char storage[92];
-        int actionRow;
-        struct { unsigned char pad_to_4[0x4]; int bitIndex; };
-        struct { unsigned char pad_to_8[0x8]; int row1x; };
-        struct { unsigned char pad_to_C[0xC]; int labelRow1x; };
-        struct { unsigned char pad_to_10[0x10]; int column1x; };
-        struct { unsigned char pad_to_14[0x14]; int row2x; };
-        struct { unsigned char pad_to_18[0x18]; int labelRow2x; };
-        struct { unsigned char pad_to_1C[0x1C]; int column2x; };
-        struct { unsigned char pad_to_20[0x20]; int captureSource; };
-        struct { unsigned char pad_to_24[0x24]; int encodedText; };
-        struct { unsigned char pad_to_40[0x40]; int labelX; };
-        struct { unsigned char pad_to_44[0x44]; int bindSlot; };
-        struct { unsigned char pad_to_48[0x48]; int labelStride; };
-        struct { unsigned char pad_to_4C[0x4C]; int textWidth; };
-        struct { unsigned char pad_to_50[0x50]; int windowIndex; };
-        struct { unsigned char pad_to_54[0x54]; short boxX; };
-        struct { unsigned char pad_to_56[0x56]; short boxY; };
-        struct { unsigned char pad_to_58[0x58]; short boxWidth; };
-        struct { unsigned char pad_to_5A[0x5A]; short boxHeight; };
-    } frame;
-#pragma pack(pop)
+    char encoded[32];
+    short box[4];
+    int row;
+    int action;
+    int captured;
+    int color;
 
-    frame.labelX = 50;
-    frame.labelStride = 0x32;
     if (g_MenuIsSmallViewport320x240 != 1) {
-        for (frame.windowIndex = 0; frame.windowIndex < 2; frame.windowIndex++) {
-            Menu_DrawWindowFrame2x(&g_MenuKeyConfigWindowRects2x[frame.windowIndex], 0.2f);
+        for (row = 0; row < 2; row++) {
+            Menu_DrawWindowFrame2x(&g_MenuKeyConfigWindowRects2x[row], 0.2f);
         }
         Menu_DrawEncodedString2x(200, 75, g_MenuKeyConfigPromptLabels.rows[17], 4, 0.1f);
-        Menu_DrawEncodedString2x(400, 75, g_MenuKeyConfigPromptLabels.joystickTitle, 4, 0.1f);
-        for (frame.labelRow2x = 0; frame.labelRow2x < 14; frame.labelRow2x++) {
-            Menu_DrawEncodedString2x(frame.labelX, frame.labelRow2x * 24 + 0x7C, g_MenuKeyConfigPromptLabels.rows[frame.labelRow2x + 3], 3, 0.1f);
-        }
-        for (frame.column2x = 0; frame.column2x < 2; frame.column2x++) {
-            for (frame.row2x = 0; frame.row2x < 14; frame.row2x++) {
-                frame.bindSlot = 0;
-                while (*(int *)((char *)g_MenuKeyConfigSlotMasks + (frame.column2x * 0xA8 + frame.row2x * 0xC)) >> frame.bindSlot != 0) {
-                    frame.bindSlot++;
-                }
-                InputConfig_AsciiToFF7Text((char *)&frame.encodedText, g_MenuKeyNamePointers[*(int *)((char *)&g_MenuKeyConfigEditHeaderWord + (frame.column2x * 0x64 + frame.bindSlot * 4))]);
-                if (frame.column2x == g_MenuKeyConfigCursor.col && frame.row2x == g_MenuKeyConfigCursor.row && g_MenuKeyConfigEditState != MENU_KEY_CONFIG_BROWSE) {
-                    frame.textWidth = Menu_MeasureEncodedString2x((unsigned char *)&frame.encodedText);
-                    frame.boxX = *(int *)((char *)g_MenuKeyConfigSlotPos + (frame.column2x * 0xA8 + frame.row2x * 0xC)) - 4;
-                    frame.boxY = frame.row2x * 24 + 122;
-                    frame.boxWidth = frame.textWidth + 6;
-                    frame.boxHeight = 26;
-                    Menu_DrawRaisedBox2x(&frame.boxX, 0.1f);
-                }
-                Menu_DrawEncodedString2x(*(int *)((char *)g_MenuKeyConfigSlotPos + (frame.column2x * 0xA8 + frame.row2x * 0xC)), frame.row2x * 0x18 + 0x7C, (unsigned char *)&frame.encodedText, 7, 0.1f);
+        for (row = 0; row < PLAT_ACT_COUNT; row++) {
+            Menu_DrawEncodedString2x(50, row * 24 + 0x7C, g_MenuKeyConfigPromptLabels.rows[row + 3], 3, 0.1f);
+            InputConfig_RowName(row, encoded);
+            if (row == g_MenuKeyConfigCursor.row && g_MenuKeyConfigEditState != MENU_KEY_CONFIG_BROWSE) {
+                box[0] = 200 - 4;
+                box[1] = row * 24 + 122;
+                box[2] = Menu_MeasureEncodedString2x((unsigned char *)encoded) + 6;
+                box[3] = 26;
+                Menu_DrawRaisedBox2x(box, 0.1f);
             }
+            color = row < MENU_KEY_CONFIG_BUTTON_ROWS ? 7 : 0;
+            Menu_DrawEncodedString2x(200, row * 0x18 + 0x7C, (unsigned char *)encoded, color, 0.1f);
         }
-        Menu_DrawMoreTextArrow2x(g_MenuKeyConfigCursor.col * 200 + 0x9B, g_MenuKeyConfigCursor.row * 24 + 0x81, 0);
+        Menu_DrawMoreTextArrow2x(0x9B, g_MenuKeyConfigCursor.row * 24 + 0x81, 0);
         switch (g_MenuKeyConfigEditState) {
         case MENU_KEY_CONFIG_BROWSE:
             if ((g_MenuKeyConfigFlashTimer & 0x80) != 0) {
@@ -315,38 +221,28 @@ void __cdecl InputConfig_ScreenFrame(int *exitFlag)
                 Menu_DrawEncodedString2x(26, 13, g_MenuKeyConfigPromptLabels.rows[0], 7, 0.1f);
             }
             break;
-        case MENU_KEY_CONFIG_CAPTURE_KEYBOARD:
-        case MENU_KEY_CONFIG_CAPTURE_JOYSTICK:
+        default:
             Menu_DrawEncodedString2x(26, 13, g_MenuKeyConfigPromptLabels.rows[2], 7, 0.1f);
         }
     } else {
-        for (frame.windowIndex = 0; frame.windowIndex < 2; frame.windowIndex++) {
-            Menu_DrawWindowFrame1x(&g_MenuKeyConfigWindowRects1x[frame.windowIndex], 0.2f);
+        for (row = 0; row < 2; row++) {
+            Menu_DrawWindowFrame1x(&g_MenuKeyConfigWindowRects1x[row], 0.2f);
         }
         Menu_DrawEncodedString1x(100, 38, g_MenuKeyConfigPromptLabels.rows[17], 4, 0.1f);
-        Menu_DrawEncodedString1x(200, 38, g_MenuKeyConfigPromptLabels.joystickTitle, 4, 0.1f);
-        for (frame.labelRow1x = 0; frame.labelRow1x < 14; frame.labelRow1x++) {
-            Menu_DrawEncodedString1x(frame.labelX >> 1, frame.labelRow1x * 12 + 0x3A, g_MenuKeyConfigPromptLabels.rows[frame.labelRow1x + 3], 3, 0.1f);
-        }
-        for (frame.column1x = 0; frame.column1x < 2; frame.column1x++) {
-            for (frame.row1x = 0; frame.row1x < 14; frame.row1x++) {
-                frame.bindSlot = 0;
-                while (*(int *)((char *)g_MenuKeyConfigSlotMasks + (frame.column1x * 0xA8 + frame.row1x * 0xC)) >> frame.bindSlot != 0) {
-                    frame.bindSlot++;
-                }
-                InputConfig_AsciiToFF7Text((char *)&frame.encodedText, g_MenuKeyNamePointers[*(int *)((char *)&g_MenuKeyConfigEditHeaderWord + (frame.column1x * 0x64 + frame.bindSlot * 4))]);
-                if (frame.column1x == g_MenuKeyConfigCursor.col && frame.row1x == g_MenuKeyConfigCursor.row && g_MenuKeyConfigEditState != MENU_KEY_CONFIG_BROWSE) {
-                    frame.textWidth = Menu_MeasureEncodedString1x((unsigned char *)&frame.encodedText);
-                    frame.boxX = (*(int *)((char *)g_MenuKeyConfigSlotPos + (frame.column1x * 0xA8 + frame.row1x * 0xC)) >> 1) - 2;
-                    frame.boxY = frame.row1x * 12 + 57;
-                    frame.boxWidth = frame.textWidth + 3;
-                    frame.boxHeight = 13;
-                    Menu_DrawRaisedBox1x(&frame.boxX, 0.1f);
-                }
-                Menu_DrawEncodedString1x(*(int *)((char *)g_MenuKeyConfigSlotPos + (frame.column1x * 0xA8 + frame.row1x * 0xC)) >> 1, frame.row1x * 0xC + 0x3A, (unsigned char *)&frame.encodedText, 7, 0.1f);
+        for (row = 0; row < PLAT_ACT_COUNT; row++) {
+            Menu_DrawEncodedString1x(25, row * 12 + 0x3A, g_MenuKeyConfigPromptLabels.rows[row + 3], 3, 0.1f);
+            InputConfig_RowName(row, encoded);
+            if (row == g_MenuKeyConfigCursor.row && g_MenuKeyConfigEditState != MENU_KEY_CONFIG_BROWSE) {
+                box[0] = 100 - 2;
+                box[1] = row * 12 + 57;
+                box[2] = Menu_MeasureEncodedString1x((unsigned char *)encoded) + 3;
+                box[3] = 13;
+                Menu_DrawRaisedBox1x(box, 0.1f);
             }
+            color = row < MENU_KEY_CONFIG_BUTTON_ROWS ? 7 : 0;
+            Menu_DrawEncodedString1x(100, row * 0xC + 0x3A, (unsigned char *)encoded, color, 0.1f);
         }
-        Menu_DrawMoreTextArrow1x(g_MenuKeyConfigCursor.col * 100 + 0x4D, g_MenuKeyConfigCursor.row * 12 + 0x3D, 0);
+        Menu_DrawMoreTextArrow1x(0x4D, g_MenuKeyConfigCursor.row * 12 + 0x3D, 0);
         switch (g_MenuKeyConfigEditState) {
         case MENU_KEY_CONFIG_BROWSE:
             if ((g_MenuKeyConfigFlashTimer & 0x80) != 0) {
@@ -355,8 +251,7 @@ void __cdecl InputConfig_ScreenFrame(int *exitFlag)
                 Menu_DrawEncodedString1x(13, 7, g_MenuKeyConfigPromptLabels.rows[0], 7, 0.1f);
             }
             break;
-        case MENU_KEY_CONFIG_CAPTURE_KEYBOARD:
-        case MENU_KEY_CONFIG_CAPTURE_JOYSTICK:
+        default:
             Menu_DrawEncodedString1x(13, 7, g_MenuKeyConfigPromptLabels.rows[2], 7, 0.1f);
         }
     }
@@ -364,55 +259,35 @@ void __cdecl InputConfig_ScreenFrame(int *exitFlag)
     case MENU_KEY_CONFIG_BROWSE:
         MenuCursor_Update(&g_MenuKeyConfigCursor);
         if (Input_GetPressed(INPUT_CIRCLE) != 0) {
-            SfxPreloadAndPlayOnChannel5(SFX_MENU_CURSOR);
-            g_MenuKeyConfigEditState = (g_MenuKeyConfigCursor.col != 0) ? MENU_KEY_CONFIG_CAPTURE_JOYSTICK : MENU_KEY_CONFIG_CAPTURE_KEYBOARD;
-            DI_KeyboardFlushBuffer();
-            Input_Update(0);
-        } else if (Input_GetPressed(INPUT_CIRCLE) != 0) {
-            SfxPreloadAndPlayOnChannel5(SFX_MENU_CURSOR);
-            g_MenuKeyConfigEditState = (g_MenuKeyConfigCursor.col != 0) ? MENU_KEY_CONFIG_CAPTURE_JOYSTICK : MENU_KEY_CONFIG_CAPTURE_KEYBOARD;
-            DI_KeyboardFlushBuffer();
-            Input_Update(0);
-        } else if (Input_GetPressed(INPUT_CROSS) != 0) {
-            if (1 != 0) { /* Constant condition kept for /Od branch layout; see lib/codegen.h. */
-                *exitFlag = 1;
-                SfxPreloadAndPlayOnChannel5(SFX_MENU_CANCEL);
-                InputConfig_CommitEdit();
+            if (g_MenuKeyConfigCursor.row < MENU_KEY_CONFIG_BUTTON_ROWS) {
+                SfxPreloadAndPlayOnChannel5(SFX_MENU_CURSOR);
+                /* PORT(input): one capture state; the enum keeps its PC name. Where the PC flushed its keyboard
+                 * buffer, drop this frame's presses, so the [OK] press that opened the capture (seen again if
+                 * the menu runs a second logical frame on the same scan) is not taken as the new button. */
+                g_MenuKeyConfigEditState = MENU_KEY_CONFIG_CAPTURE_KEYBOARD;
+                plat_input_capture();
                 Input_Update(0);
             } else {
                 SfxPreloadAndPlayOnChannel5(SFX_MENU_INVALID);
             }
+        } else if (Input_GetPressed(INPUT_CROSS) != 0) {
+            *exitFlag = 1;
+            SfxPreloadAndPlayOnChannel5(SFX_MENU_CANCEL);
+            InputConfig_CommitEdit();
+            Input_Update(0);
         }
         break;
-    case MENU_KEY_CONFIG_CAPTURE_KEYBOARD:
-    case MENU_KEY_CONFIG_CAPTURE_JOYSTICK:
-        frame.captureSource = InputConfig_CaptureSource(g_MenuKeyConfigEditState);
-        if (frame.captureSource != 0) {
-            frame.bindSlot = 0;
-            while (*(int *)((char *)g_MenuKeyConfigSlotMasks + (g_MenuKeyConfigCursor.col * 0xA8 + g_MenuKeyConfigCursor.row * 0xC)) >> frame.bindSlot != 0) {
-                frame.bindSlot++;
-            }
-            frame.bindSlot--;
-            for (frame.actionRow = 0; frame.actionRow < 14; frame.actionRow++) {
-                frame.bitIndex = 0;
-                while (*(int *)((char *)g_MenuKeyConfigSlotMasks + frame.actionRow * 0xC) >> frame.bitIndex != 0) {
-                    frame.bitIndex++;
-                }
-                frame.bitIndex--;
-                if (g_MenuKeyConfigEditBindingsRow0[frame.bitIndex] == frame.captureSource) {
-                    g_MenuKeyConfigEditBindingsRow0[frame.bitIndex] = *(int *)((char *)&g_MenuKeyConfigEditBindingsRow0 + (g_MenuKeyConfigCursor.col * 0x64 + frame.bindSlot * 4));
-                }
-                frame.bitIndex = 0;
-                while (*(int *)((char *)g_MenuKeyConfigJoystickSlotMasks + frame.actionRow * 0xC) >> frame.bitIndex != 0) {
-                    frame.bitIndex++;
-                }
-                frame.bitIndex--;
-                if (g_MenuKeyConfigEditBindingsRow1Words[frame.bitIndex] == frame.captureSource) {
-                    g_MenuKeyConfigEditBindingsRow1Words[frame.bitIndex] = *(int *)((char *)&g_MenuKeyConfigEditBindingsRow0 + (g_MenuKeyConfigCursor.col * 0x64 + frame.bindSlot * 4));
+    default:
+        captured = InputConfig_CaptureSource(g_MenuKeyConfigEditState);
+        if (captured != 0) {
+            row = g_MenuKeyConfigCursor.row;
+            for (action = 0; action < MENU_KEY_CONFIG_BUTTON_ROWS; action++) {
+                if (g_MenuKeyConfigEditMap[action] == captured) {
+                    g_MenuKeyConfigEditMap[action] = g_MenuKeyConfigEditMap[row];
                 }
             }
-            *(int *)((char *)&g_MenuKeyConfigEditBindingsRow0 + (g_MenuKeyConfigCursor.col * 0x64 + frame.bindSlot * 4)) = frame.captureSource;
-            DI_KeyboardFlushBuffer();
+            g_MenuKeyConfigEditMap[row] = (unsigned char)captured;
+            plat_input_set_map(g_MenuKeyConfigEditMap);
             Input_Update(0);
             g_MenuKeyConfigEditState = MENU_KEY_CONFIG_BROWSE;
             g_MenuKeyConfigWaitTimer = 1;
@@ -424,66 +299,59 @@ void __cdecl InputConfig_ScreenFrame(int *exitFlag)
 }
 
 /*
- * Reverts the live input configuration to the saved copy
- * g_MenuKeyConfigSavedInputBuffer.
+ * Reverts the live input configuration to the saved copy.
+ * PORT(input): the saved custom map becomes the live map (Config's Customize).
  */
 // FUNCTION: FF7 0x006ce64b
 void __cdecl InputConfig_RevertToSaved(void)
 {
-    *(MenuInputBindingTable *)g_InputBindings = g_MenuKeyConfigSavedInputBuffer;
+    plat_input_set_map(g_MenuKeyConfigSavedMap);
 }
 
 /*
- * Writes ff7input.cfg into the save directory g_InitPath_AppPath: one byte with
- * the input mode (bits 2-3 of gSavemap.options) followed by the
- * 0x12C-byte input configuration.
+ * Saves the input mode (bits 2-3 of gSavemap.options) and the input configuration.
+ * PORT(input): sdmc:/3ds/ff7-3ds/controls.cfg through plat_input_save instead of ff7input.cfg. The file
+ * always holds the saved custom map, so Normal does not lose it, and the mode says which one is used.
+ * g_MenuKeyConfigAssignTarget follows the saved mode, as InputConfig_LoadFromFile would set it from the
+ * file, so InputConfig_SyncCustomFlag keeps the savemap's mode in step with the live map.
  */
 // FUNCTION: FF7 0x006ce665
 void __cdecl InputConfig_SaveToFile(void)
 {
-    int fileHandle;
-    unsigned char inputMode;
+    unsigned char live[PLAT_ACT_COUNT];
+    int customMode;
 
-    fileHandle = 0;
-    inputMode = gSavemap.options >> 2 & 3;
-    // STRING: FF7 0x0091bd48
-    sprintf((char *)g_LoadMenuSlotBuffer, "%sff7input.cfg", g_InitPath_AppPath);
-    fileHandle = OpenFileSimple(FILE_OPEN_CREATE, g_LoadMenuSlotBuffer);
-    if (fileHandle != 0) {
-        WriteFileData(1, &inputMode, (FileHandle *)fileHandle);
-        WriteFileData(300, &g_InputBindings, (FileHandle *)fileHandle);
-        CloseFileEx((FileHandle *)fileHandle);
-    }
+    customMode = (gSavemap.options >> 2 & 3) == MENU_CONFIG_CONTROLLER_CUSTOMIZE;
+    plat_input_get_map(live);
+    plat_input_set_map(g_MenuKeyConfigSavedMap);
+    plat_input_save(customMode);
+    plat_input_set_map(live);
+    g_MenuKeyConfigAssignTarget = customMode;
 }
 
 /*
- * Opens ff7input.cfg under g_InitPath_AppPath. If the first read byte is 1, reads
- * 0x12C configuration bytes and sets g_MenuKeyConfigAssignTarget to 1; other
- * header values or open failure load keyboard defaults.
+ * Loads the input configuration: in Customize mode the stored bindings and g_MenuKeyConfigAssignTarget 1;
+ * otherwise, or without a valid file, the default bindings. The result is also the saved copy.
+ * PORT(input): controls.cfg through plat_input_load, which applies the stored custom map; it is kept as
+ * the saved custom map, and Normal (or a missing or invalid file) then uses the default map.
  */
 // FUNCTION: FF7 0x006ce6ec
 void __cdecl InputConfig_LoadFromFile(void)
 {
-    int fileHandle;
-    int headerByte;
+    unsigned char map[PLAT_ACT_COUNT];
+    int customMode;
 
-    fileHandle = 0;
-    // STRING: FF7 0x0091bd58
-    sprintf((char *)g_LoadMenuSlotBuffer, "%sff7input.cfg", g_InitPath_AppPath);
-    fileHandle = OpenFileSimple(FILE_OPEN_READ, g_LoadMenuSlotBuffer);
-    if (fileHandle != 0) {
-        ReadFileData(1, &headerByte, (FileHandle *)fileHandle);
-        if ((headerByte & 0xFF) == 1) {
-            ReadFileData(300, &g_InputBindings, (FileHandle *)fileHandle);
-            g_MenuKeyConfigAssignTarget = 1;
-        } else {
-            Input_LoadKeyboardDefaults();
-        }
-        CloseFileEx((FileHandle *)fileHandle);
-    } else {
-        Input_LoadKeyboardDefaults();
+    customMode = 0;
+    if (plat_input_load(&customMode) == 0) {
+        customMode = 0;
     }
-    g_MenuKeyConfigSavedInputBuffer = *(MenuInputBindingTable *)g_InputBindings;
+    plat_input_get_map(g_MenuKeyConfigSavedMap);
+    if (customMode == 1) {
+        g_MenuKeyConfigAssignTarget = 1;
+    } else {
+        plat_input_default_map(map);
+        plat_input_set_map(map);
+    }
 }
 
 /*

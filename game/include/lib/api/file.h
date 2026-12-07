@@ -13,8 +13,6 @@ struct FileRecord;
 struct FileDirectoryListing;
 struct FileOpenRequest;
 struct GfxTextureRecord;
-struct InputMouseState2;
-struct JoystickOutput;
 
 /* direct.cpp */
 int __cdecl IsNotDotOrDotDotEntry(char *name);
@@ -53,51 +51,35 @@ void __cdecl StripFileExtension(const char *src, char *dst);
 void __cdecl MakeIndexedAssetName(char extChar, int index, const char *fileName, char *out);
 void __cdecl MakeExtensionAssetName(const char *ext, const char *fileName, char *out);
 
-/* file_input_poll_bindings.cpp */
-extern int g_InputCursorX;
-extern int g_InputCursorY;
+/* file_input_poll_bindings.cpp. PORT(input): the held word comes from the native 3DS action map
+ * (port/3ds/input_native.h); the keyboard, mouse, joystick and cursor state of the PC build is gone. */
 extern int g_InputRepeatFirstDelay;
-extern unsigned char *g_InputKeyboardStateBuffer;
 extern struct GfxEngineContext *g_InputContext;
 extern int g_InputHeldMask;
-extern int g_InputMouseButtonFlags;
-extern struct InputMouseState2 *g_InputMouseStatePointer;
 extern int g_InputPressedMask;
 extern int DAT_009a85e4;
 #define g_InputRepeatInterval DAT_009a85e4
+/* TRANSITIONAL(textentry): the PC binding table, unused; menu_name_entry_screen.cpp still copies it. */
 extern int DAT_009a85e8[3][25];
 #define g_InputBindings DAT_009a85e8
 extern int g_InputRepeatNextThreshold;
 extern int g_InputTimeGetTimeSample;
-extern struct JoystickOutput *g_InputJoystickPollTable;
 extern int g_InputLastTickSample;
-extern int g_InputMouseRepeatMask;
 extern int g_InputRepeatActiveFlag;
 extern int g_InputRepeatElapsedTicks;
 extern int g_InputRepeatStateFlag;
-extern int g_InputMouseDeltaAccumulator;
-extern int g_InputMouseDeltaSecondAccumulator;
 void __cdecl Input_Init(struct GfxEngineContext *context);
 void __cdecl Input_Shutdown(void);
-void __cdecl Input_SetBinding(int device, unsigned int mask, int binding);
 void __cdecl Input_LoadAllDefaults(void);
+/* TRANSITIONAL(textentry): a no-op; menu_name_entry_screen.cpp still calls it. */
 void __cdecl Input_LoadKeyboardDefaults(void);
-void __cdecl Input_LoadJoystickDefaults(void);
 int __cdecl Input_GetHeld(int mask);
 int __cdecl Input_GetPressed(int mask);
-int __cdecl Input_CaptureAnySource(void);
-int __cdecl Input_PollMouseBuffered(void);
-int __cdecl Input_GetMouseDirMask(void);
 int __cdecl Input_GetRepeat(int mask);
-int __cdecl Input_GetMouseRepeatMask(void);
 void __cdecl Input_SetRepeatRates(int first, int repeat);
 void __cdecl Input_GetRepeatRates(int *first, int *repeat);
 void __cdecl Input_TickRepeat(void);
 void __cdecl Input_ResetRepeatState(void);
-int __cdecl Input_IsMouseButtonDown(int button);
-int __cdecl Input_IsKeyDown(unsigned int key);
-int __cdecl Input_GetCursorPos(void);
-void __cdecl Input_SetCursorPos(int x, int y);
 void __cdecl Input_ResetRepeatClock(void);
 
 /* is_lib.cpp */

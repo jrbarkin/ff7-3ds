@@ -1,5 +1,8 @@
 /* include/lib/api/input.h: the functions and objects lib/input defines that other TUs use.
- * One declaration per name. */
+ * One declaration per name.
+ *
+ * PORT(input): the 3DS has no PC keyboard, mouse or joystick; the game's input words come from the native
+ * action map (port/3ds/input_native.h, docs/input.md). The DirectInput and WinMM device calls are gone. */
 #ifndef LIB_API_INPUT_H
 #define LIB_API_INPUT_H
 
@@ -7,29 +10,11 @@
 extern "C" {
 #endif
 
-struct JoystickOutput;
-
-/* input.cpp */
-int __cdecl DI_InputInit(void *context);
-void __cdecl DI_InputShutdown(void);
-int __cdecl DI_MouseCreate(void *context);
-int __cdecl DI_MouseAcquire(void);
-void __cdecl DI_MouseUnacquire(void);
-int __cdecl DI_MouseGetState(void);
-int __cdecl DI_MouseGetNextEvent(void);
-int __cdecl DI_MouseFlushBuffer(void);
-int __cdecl DI_MouseBufferOverflowed(void);
-int __cdecl DI_MouseGetPendingCount(void);
-int __cdecl DI_KeyboardCreate(void *context);
-int __cdecl DI_KeyboardAcquire(void);
-void __cdecl DI_KeyboardUnacquire(void);
+/* input.cpp. TRANSITIONAL(textentry): inert, referenced only by menu_name_entry_screen.cpp until the
+ * text-entry area replaces its keyboard typing with the 3DS system keyboard; then they are deleted. */
 unsigned char *__cdecl DI_KeyboardGetState(void);
 int __cdecl DI_KeyboardGetNextEvent(void);
 int __cdecl DI_KeyboardFlushBuffer(void);
-int __cdecl DI_KeyboardBufferOverflowed(void);
-int __cdecl DI_KeyboardGetPendingCount(void);
-struct JoystickOutput *__cdecl Joystick_Poll(void);
-int __cdecl Joystick_Init(void);
 
 #ifdef __cplusplus
 }

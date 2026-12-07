@@ -134,7 +134,6 @@ void __cdecl Mini_CondorApplyViewportPreset(int state, int presetMode);
 void __cdecl Mini_CondorSetViewportRect(int x, int y, int width, int height);
 
 /* condor_input_latch_cursor.cpp */
-extern int g_CondorAltKeyBindings[14][3];
 extern int g_CondorCursorMode;
 extern int g_CondorCursorTargetX;
 extern int g_CondorCursorTargetY;
@@ -160,7 +159,6 @@ extern int g_CondorInputL2;
 extern int g_CondorInputStart;
 extern int g_CondorInputSelect;
 void __cdecl Input_ClearLatchedFlags(void);
-void __cdecl Input_ApplyAltKeyboardBindings_A(void);
 int __cdecl Input_AltBindingIndexToMask(int bindingIndex);
 int __cdecl Input_GetLatchedCircle_1(void);
 int __cdecl Input_GetLatchedCircle_2(void);

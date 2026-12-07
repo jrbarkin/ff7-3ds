@@ -53,7 +53,7 @@ Everything the PC game took from Windows is answered by `port/3ds/`:
 | --- | --- | --- |
 | shell | `shell_platform.c`, `shell_threads.c`, `shell_registry.c`, `platform.h` | start-up, the frame loop, logging to `ff7.log`, a registry stand-in for the game's settings, threads and timers; `platform.h` is the contract between areas |
 | file | `file_paths.c`, `file_dir.c`, `file_fdcache.c` | maps the PC's path spellings onto the SD card's `data/` tree with a case-insensitive lookup, plus directory listing and a file-handle cache |
-| input | `input_3ds.c`, `input_state.h` | buttons, Circle Pad and touch into the game's input masks |
+| input | `input_3ds.c`, `input_native.h` | native 3DS input: buttons, Circle Pad and touch through a remappable action map straight into the game's held and pressed words (no PC keyboard, joystick or mouse layer), `controls.cfg`; see [input.md](input.md) |
 | sound | `sound_ndsp.c`, `sound_music.c`, `sound_midi.c`, `sound_timer.c` | sound effects on NDSP, music streamed from Ogg, and a silent MIDI output device that keeps the game's sequencer running on time |
 | movie | `movie_player.c` | Theora video and Vorbis audio from `.ogv` files |
 | gfx | `gfx_com.cpp`, `gfx_c3d.cpp`, `shaders/gfx.v.pica` | native objects behind the decomp's Direct3D 5 and DirectDraw call sites, and the Citro3D driver that draws them |

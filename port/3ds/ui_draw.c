@@ -2,8 +2,8 @@
  * Modified for FF7-3DS on 2026-12-05: CompanionView.java / PanelButton.java / WorldMap.java (the Thor's bottom-screen
  * view: blue gradient windows with light borders, party cards with HP/MP/limit bars, tab lists, enemy HP, world map
  * panel, touch button row) reflowed to the 3DS bottom screen (320x240) and redrawn with Citro2D; touch buttons inject
- * 3DS controls through plat_input_inject(). Portraits, the missables/guide panels, save states, speed and booster
- * buttons are not ported.
+ * game actions through plat_input_inject_action() (on an Old 3DS also L2 and R2). Portraits, the missables/guide
+ * panels, save states, speed and booster buttons are not ported.
  *
  * Bottom-screen UI (area: ui). plat_ui_frame runs inside the open Citro3D frame as its last draw. */
 #include <3ds.h>
@@ -11,7 +11,7 @@
 #include <stdio.h>
 #include <string.h>
 #include "platform.h"
-#include "input_state.h"
+#include "input_native.h"
 #include "ui_state.h"
 
 #define READ_EVERY 6 /* frames between snapshot reads */
@@ -34,20 +34,32 @@ static struct {
     int tx, ty;
 } u;
 
-typedef struct { int x, y, w, h; const char *label; u32 hid; int id; } Btn;
-enum { B_MENU, B_OK, B_CANCEL, B_START, B_MARK, B_TAB0, B_TAB1, B_TAB2, B_PREV, B_NEXT, B_COUNT };
+/* Touch buttons are semantic: each injects a PlatAction (input_native.h), so it follows the action, not
+ * whichever 3DS button the player bound to it. act is -1 for buttons that press nothing. */
+typedef struct { int x, y, w, h; const char *label; int act; int id; } Btn;
+enum { B_MENU, B_OK, B_CANCEL, B_START, B_MARK, B_L2, B_R2, B_TAB0, B_TAB1, B_TAB2, B_PREV, B_NEXT, B_COUNT };
 static const Btn k_btn[B_COUNT] = {
-    { 2, 214, 60, 24, "Menu", KEY_X, B_MENU },       /* Triangle opens the main menu */
-    { 66, 214, 60, 24, "OK", KEY_A, B_OK },          /* Circle */
-    { 130, 214, 60, 24, "Cancel", KEY_B, B_CANCEL }, /* Cross */
-    { 194, 214, 60, 24, "Start", KEY_START, B_START },
-    { 258, 214, 60, 24, "Mark", 0, B_MARK },         /* performance log marker: "this felt slow" */
-    { 134, 28, 44, 14, "Items", 0, B_TAB0 },
-    { 180, 28, 44, 14, "Materia", 0, B_TAB1 },
-    { 226, 28, 44, 14, "Key", 0, B_TAB2 },
-    { 274, 28, 20, 14, "<", 0, B_PREV },
-    { 296, 28, 20, 14, ">", 0, B_NEXT },
+    { 2, 214, 60, 24, "Menu", PLAT_ACT_MENU, B_MENU },         /* Triangle opens the main menu */
+    { 66, 214, 60, 24, "OK", PLAT_ACT_OK, B_OK },              /* Circle */
+    { 130, 214, 60, 24, "Cancel", PLAT_ACT_CANCEL, B_CANCEL }, /* Cross */
+    { 194, 214, 60, 24, "Start", PLAT_ACT_START, B_START },
+    { 258, 214, 60, 24, "Mark", -1, B_MARK },                  /* performance log marker: "this felt slow" */
+    { 2, 194, 62, 17, "L2", PLAT_ACT_CAMERA, B_L2 },           /* Old 3DS only: no ZL, CAMERA is unbound */
+    { 68, 194, 62, 17, "R2", PLAT_ACT_TARGET, B_R2 },          /* Old 3DS only: no ZR, TARGET is unbound */
+    { 134, 28, 44, 14, "Items", -1, B_TAB0 },
+    { 180, 28, 44, 14, "Materia", -1, B_TAB1 },
+    { 226, 28, 44, 14, "Key", -1, B_TAB2 },
+    { 274, 28, 20, 14, "<", -1, B_PREV },
+    { 296, 28, 20, 14, ">", -1, B_NEXT },
 };
+#define TOUCH_FRAMES 4 /* polls a touch button holds its action */
+
+/* L2 and R2 show on an Old 3DS only, where CAMERA and TARGET have no shoulder button by default, and only in
+ * game (they sit under the party cards; before the game starts the logo panel is there). */
+static int shown(const Btn *b, const UiSnapshot *s)
+{
+    return (b->id != B_L2 && b->id != B_R2) || (!plat_input_is_new3ds() && s->inGame);
+}
 
 /* ---- primitives ---- */
 
@@ -245,18 +257,23 @@ static void logo_panel(const UiSnapshot *s)
 
 /* ---- touch ---- */
 
+/* Reads the frame's single HID scan (plat_input_poll): the held state for the button highlight, and the
+ * touch-down edge (plat_input_touch_pressed, which ignores a touch still held from a system applet). */
 static void touch(const UiSnapshot *s)
 {
     touchPosition tp;
-    int i;
-    u32 down = hidKeysDown(), held = hidKeysHeld();
-    u.touchDown = (held & KEY_TOUCH) != 0;
+    int i, down, x, y;
+    u.touchDown = (plat_input_hid_held() & KEY_TOUCH) != 0;
     if (u.touchDown) { hidTouchRead(&tp); u.tx = tp.px; u.ty = tp.py; }
-    if (!(down & KEY_TOUCH) || s->layout == UI_LAYOUT_CINEMATIC) return;
+    down = plat_input_touch_pressed(&x, &y);
+    if (!down || s->layout == UI_LAYOUT_CINEMATIC) return;
+    u.touchDown = 1;
+    u.tx = x;
+    u.ty = y;
     for (i = 0; i < B_COUNT; i++) {
         const Btn *b = &k_btn[i];
-        if (!hit(b)) continue;
-        if (b->hid) plat_input_inject(b->hid, 4);
+        if (!shown(b, s) || !hit(b)) continue;
+        if (b->act >= 0) plat_input_inject_action(b->act, TOUCH_FRAMES);
         else if (b->id == B_MARK) plat_perf_marker();
         else if (s->inGame && s->mode != UI_MODE_BATTLE && s->mode != UI_MODE_WORLD) {
             if (b->id >= B_TAB0 && b->id <= B_TAB2) { u.tab = b->id - B_TAB0; u.page = 0; }
@@ -320,6 +337,7 @@ void plat_ui_frame(void *bottom_target)
         else if (s->mode == UI_MODE_WORLD) world_panel(s);
         else tab_panel(s);
     }
-    for (i = B_MENU; i <= B_MARK; i++) button(&k_btn[i], 0);
+    for (i = B_MENU; i <= B_R2; i++)
+        if (shown(&k_btn[i], s)) button(&k_btn[i], 0);
     C2D_Flush();
 }

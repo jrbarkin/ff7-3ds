@@ -352,7 +352,9 @@ void __cdecl Menu_ConfigScreenFrame(int flags)
                         (*(short *)&frame.optionValue)--;
                         gSavemap.options &= (unsigned short)~0xC;
                         gSavemap.options |= (short)((frame.optionValue & 0xFFFF) << 2);
-                        Input_LoadKeyboardDefaults();
+                        /* PORT(input): Normal is the native 3DS default map (the PC reloaded its keyboard
+                         * defaults); Customize below restores the saved custom map. */
+                        Input_LoadAllDefaults();
                     }
                     if (MenuCursor_ReadRepeat(INPUT_RIGHT, MOUSE_DIR_RIGHT) != 0 && (frame.optionValue & 0xFFFF) != MENU_CONFIG_CONTROLLER_CUSTOMIZE) {
                         SfxPreloadAndPlayOnChannel5(SFX_MENU_CURSOR);

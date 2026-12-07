@@ -570,33 +570,8 @@ void __cdecl Submarine_ModuleFrame(struct GfxEngineContext *ctx)
         Input_Update(0);
         SetProjectionOffsetAndRebuild(g_SubmarineScreenShake.projectionOffsetX, g_SubmarineScreenShake.projectionOffsetY);
         if ((g_SubmarineGameRunning) != 0) {
-            if ((g_SubmarineRenderMode) == MAIN_GRAPHICS_MODE_640X480) {
-                if (Input_IsKeyDown(12)) { /* DIK_MINUS: shrink the viewport */
-                    (g_SubmarineViewportShrink)++;
-                    if ((g_SubmarineViewportShrink) > 60)
-                        (g_SubmarineViewportShrink) = 60;
-                    (g_SubmarineViewportWidth) = ctx->displayWidth - (g_SubmarineViewportShrink) * 8;
-                    (g_SubmarineViewportHeight) = ctx->displayHeight - (g_SubmarineViewportShrink) * 6;
-                    (g_SubmarineViewportLeft) = ctx->displayWidth / 2 - (g_SubmarineViewportWidth) / 2;
-                    (g_SubmarineViewportTop) = ctx->displayHeight / 2 - (g_SubmarineViewportHeight) / 2;
-                }
-                if (Input_IsKeyDown(13)) { /* DIK_EQUALS: grow it back */
-                    (g_SubmarineViewportShrink)--;
-                    if ((g_SubmarineViewportShrink) < 0)
-                        (g_SubmarineViewportShrink) = 0;
-                    (g_SubmarineViewportWidth) = ctx->displayWidth - (g_SubmarineViewportShrink) * 8;
-                    (g_SubmarineViewportHeight) = ctx->displayHeight - (g_SubmarineViewportShrink) * 6;
-                    (g_SubmarineViewportLeft) = ctx->displayWidth / 2 - (g_SubmarineViewportWidth) / 2;
-                    (g_SubmarineViewportTop) = ctx->displayHeight / 2 - (g_SubmarineViewportHeight) / 2;
-                }
-            }
-            if (Input_IsKeyDown(60)) { /* DIK_F2: toggle debug flag 0x40 */
-                if ((g_SubmarineDebugKeyHeld) == 0) {
-                    g_SubmarineFlags ^= SUBMARINE_FLAG_DEBUG_WIREFRAME;
-                    (g_SubmarineDebugKeyHeld) = 1;
-                }
-            } else
-                (g_SubmarineDebugKeyHeld) = 0;
+            /* PORT(input): the PC's debug keys are gone (no keyboard on the 3DS): '-' and '=' shrank and
+             * grew the 640x480 viewport, F2 toggled SUBMARINE_FLAG_DEBUG_WIREFRAME. */
             GfxSetViewportRect((g_SubmarineViewportLeft), (g_SubmarineViewportTop), (g_SubmarineViewportWidth), (g_SubmarineViewportHeight), ctx);
             if (!((g_SubmarineControlFlags) & SUBMARINE_CTRL_ENDED)) {
                 v.alarmStart = 0;

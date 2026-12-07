@@ -811,21 +811,15 @@ void __cdecl GameOver_ModuleFrame(struct GfxEngineContext *ctx)
 }
 
 /*
- * Handles keyboard input for the game-over module (discards WM_CHAR messages).
+ * Handles keyboard input for the game-over module. On the PC it copied the character of a character
+ * message into a local nothing read.
+ *
+ * PORT(input): empty. The 3DS has no keyboard and no window messages; the symbol stays because the module
+ * table installs it.
  */
 // FUNCTION: FF7 0x00406770
 void __cdecl GameOver_ModuleKeyboard(int message, int wParam)
 {
-    unsigned char charCopy;
-    int msgCopy;
-    unsigned char characterCode;
-
-    msgCopy = message;
-    if (msgCopy != 0x102) {
-        return;
-    }
-    characterCode = (unsigned char)wParam;
-    charCopy = characterCode;
 }
 
 /*

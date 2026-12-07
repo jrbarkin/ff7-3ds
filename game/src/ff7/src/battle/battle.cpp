@@ -947,55 +947,9 @@ void __cdecl Battle_ClearWorkRam(void)
     Battle_ResetCommandRing();
 }
 
-// On key-down F11 cycles the battle debug mode through zero, one and two. Character brackets
-// decrement/increment minimum FPS within zero and maximum; braces decrement/increment maximum
-// within minimum and sixty. Character l toggles the frame-lock flag. Character key is narrowed to
-// unsigned byte; other messages/keys do nothing.
-// FUNCTION: FF7 0x0041cd2d
-void __cdecl Battle_HandleDebugKeyMessage(int message, int key)
-{
-    int keyCode;
-    unsigned char charCode;
-    switch (message) {
-    case WM_KEYDOWN:
-        keyCode = key;
-        switch (keyCode) {
-        case VK_F11:
-            g_BattleDebugKeyState++;
-            if (g_BattleDebugKeyState >= 3)
-                g_BattleDebugKeyState = 0;
-        }
-        break;
-    case WM_CHAR:
-        charCode = (unsigned char)key;
-        switch (charCode) {
-        case '[':
-            g_BattleFrameMinFps -= 1.0;
-            if (g_BattleFrameMinFps <= 0.0)
-                g_BattleFrameMinFps = 0.0;
-            break;
-        case ']':
-            g_BattleFrameMinFps += 1.0;
-            if (g_BattleFrameMinFps >= g_BattleFrameMaxFps)
-                g_BattleFrameMinFps = g_BattleFrameMaxFps;
-            break;
-        case '{':
-            g_BattleFrameMaxFps -= 1.0;
-            if (g_BattleFrameMaxFps <= g_BattleFrameMinFps)
-                g_BattleFrameMaxFps = g_BattleFrameMinFps;
-            break;
-        case '}':
-            g_BattleFrameMaxFps += 1.0;
-            if (g_BattleFrameMaxFps >= 60.0)
-                g_BattleFrameMaxFps = 60.0;
-            break;
-        case 'l':
-            g_BattleDebugToggle ^= 1;
-            break;
-        }
-        break;
-    }
-}
+// PORT(input): Battle_HandleDebugKeyMessage (FF7 0x0041cd2d) is deleted. On the PC, F11 cycled the battle
+// debug mode and '[' ']' '{' '}' 'l' changed the frame-rate limits and lock; nothing referenced it and the
+// 3DS has no keyboard.
 
 // Empty. A battle hook the shipped build left with no body.
 // FUNCTION: FF7 0x0041cf04
