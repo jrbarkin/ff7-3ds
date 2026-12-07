@@ -2,7 +2,7 @@
 // Original: unknown (no retail __FILE__ path names this TU)
 // Contents: Runs the character name entry screen: it sets up the layout and glyph grid, appends and
 //   removes glyphs, updates each frame, and commits the name when a character joins. The file also
-//   polls the debug hotkeys and backs up and restores the keyboard bindings.
+//   asks the 3DS system keyboard for the name (PORT(textentry)), with the pad glyph grid as fallback.
 
 /* C++ TU (retail .cpp); extern "C" keeps C symbol linkage. */
 #include <string.h>
@@ -15,10 +15,12 @@
 #include "ff7/api/menu.h"
 #include "lib/api/file.h"
 #include "lib/api/graphics.h"
-#include "lib/api/input.h"
 #include "lib/api/sound.h"
 #include "ff7/savemap.h"
 #include "ff7/api/battle.h"
+#include "platform.h"
+#include "textentry_convert.h"
+#include "textentry_swkbd.h"
 extern "C" {
 
 struct EnglishWindowFrame;
@@ -230,84 +232,91 @@ int g_MenuNameEntryCharId = 0;
 int g_MenuNameEntryActive = 0;
 // clang-format on
 
-/*
- * Types on the name entry screen from the keyboard: for each key-down event below scan code 0x3B
- * that g_MenuNameEntryLayout maps, Space appends a space, Backspace removes the last glyph, and any
- * other key moves the grid cursor to the key's glyph (shifted keys with Shift held, the others
- * without) and appends it.
- */
-// FUNCTION: FF7 0x00718710
-void __cdecl Menu_DebugHotkeyPoll(void)
-{
-    unsigned char *pKeyState;
-    unsigned char shiftHeld;
-    int rowDelta;
-    int colOfs;
-    unsigned int *keyEventPtr;
+/* PORT(textentry): the 3DS system keyboard replaces typing on the glyph grid. The grid stays as the
+ * fallback when the applet fails. */
+enum { NAME_SWKBD_IDLE = 0, NAME_SWKBD_WAITING, NAME_SWKBD_FALLBACK };
+static int s_NameEntrySwkbdState = NAME_SWKBD_IDLE;
 
-    pKeyState = DI_KeyboardGetState();
-    rowDelta = 0;
-    colOfs = 0;
-    do {
-        keyEventPtr = (unsigned int *)DI_KeyboardGetNextEvent();
-        if (keyEventPtr != 0 && (keyEventPtr[1] & 0x80) != 0 && keyEventPtr[0] < 0x3b) {
-            if (pKeyState != 0) {
-                shiftHeld = ((pKeyState[DIK_LSHIFT] & 0x80) == 0 &&
-                     (pKeyState[DIK_RSHIFT] & 0x80) == 0)
-                        ? 0
-                        : 1;
-            }
-            if (g_MenuNameEntryLayout.entries[keyEventPtr[0]].shiftFlags != 0) {
-                switch (keyEventPtr[0]) {
-                case DIK_SPACE:
-                    SfxPreloadAndPlayOnChannel5(SFX_MENU_CURSOR);
-                    Menu_NameEntryAppendGlyph(0);
-                    break;
-                case DIK_BACK:
-                    SfxPreloadAndPlayOnChannel5(SFX_MENU_CANCEL);
-                    Menu_NameEntryRemoveGlyph();
-                    break;
-                default:
-                    if (shiftHeld != 0 &&
-                        (g_MenuNameEntryLayout.entries[keyEventPtr[0]].shiftFlags & 2) != 0) {
-                        switch (keyEventPtr[0]) {
-                        case DIK_SEMICOLON:
-                            rowDelta = -1;
-                            colOfs = 0;
-                            break;
-                        case DIK_EQUALS:
-                            rowDelta = 8;
-                            colOfs = 2;
-                            break;
-                        default:
-                            rowDelta = 0;
-                            colOfs = -3;
-                            break;
-                        }
-                        g_MenuNameEntryCursors.cursor[0].col =
-                            g_MenuNameEntryLayout.entries[keyEventPtr[0]].gridCol + rowDelta;
-                        g_MenuNameEntryCursors.cursor[0].row =
-                            g_MenuNameEntryLayout.entries[keyEventPtr[0]].gridRow + colOfs;
-                        SfxPreloadAndPlayOnChannel5(SFX_MENU_CURSOR);
-                        Menu_NameEntryAppendGlyph(Menu_GetKeyGridByte(
-                            g_MenuNameEntryTargetSlot, g_MenuNameEntryCursors.cursor[0].col,
-                            g_MenuNameEntryCursors.cursor[0].row));
-                    } else if ((g_MenuNameEntryLayout.entries[keyEventPtr[0]].shiftFlags & 1) != 0 &&
-                               shiftHeld == 0) {
-                        g_MenuNameEntryCursors.cursor[0].col =
-                            g_MenuNameEntryLayout.entries[keyEventPtr[0]].gridCol + rowDelta;
-                        g_MenuNameEntryCursors.cursor[0].row =
-                            g_MenuNameEntryLayout.entries[keyEventPtr[0]].gridRow + colOfs;
-                        SfxPreloadAndPlayOnChannel5(SFX_MENU_CURSOR);
-                        Menu_NameEntryAppendGlyph(Menu_GetKeyGridByte(
-                            g_MenuNameEntryTargetSlot, g_MenuNameEntryCursors.cursor[0].col,
-                            g_MenuNameEntryCursors.cursor[0].row));
-                    }
-                    break;
-                }
-            }
+static int Menu_NameEntryMaxLen(void)
+{
+    return g_MenuNameEntryCharId != 9 ? TE_NAME_MAX : TE_CHOCOBO_MAX;
+}
+
+/*
+ * Writes g_MenuNameEntryBuffer to the savemap (the Select command: Cloud's name is also copied to
+ * chars[6]; the chocobo's 0xFF terminator lands on the byte after the 6 glyphs, as in retail), starts
+ * the fade out and logs the result. `button` is the keyboard button (1 OK, 0 Default) or -1 for the
+ * glyph grid.
+ */
+static void Menu_NameEntryCommitBuffer(int button)
+{
+    int index;
+    char text[32];
+
+    if (g_MenuNameEntryCharId != 9) {
+        for (index = 0; index < 9; index++) {
+            ((unsigned char *)&gSavemap.chars[g_MenuNameEntryCharId].name)[index] = g_MenuNameEntryBuffer[index];
+            if (g_MenuNameEntryCharId == 0)
+                ((unsigned char *)&gSavemap.chars[6].name[0])[index] = g_MenuNameEntryBuffer[index];
         }
-    } while (keyEventPtr != 0);
+        ((unsigned char *)&gSavemap.chars[g_MenuNameEntryCharId].name)[index] = 0xff;
+    } else {
+        for (index = 0; index < 6; index++)
+            ((unsigned char *)&gSavemap.chocoboName)[index] = g_MenuNameEntryBuffer[index];
+        ((unsigned char *)&gSavemap.chocoboName)[index] = 0xff;
+    }
+    g_MenuNameEntryFadePhase = MENU_NAME_ENTRY_FADE_OUT;
+    Menu_SetRequestedScreen(0);
+    te_glyphs_to_utf8(g_MenuNameEntryBuffer, 9, text, sizeof text);
+    plat_log("name: char %d button %d text '%s'", g_MenuNameEntryCharId, button, text);
+}
+
+static void Menu_NameEntrySwkbdRequest(const char *initial, const char *hint)
+{
+    plat_textentry_request(initial, hint, Menu_NameEntryMaxLen());
+    s_NameEntrySwkbdState = NAME_SWKBD_WAITING;
+}
+
+/* Starts the keyboard on the first active frame and applies its result. */
+static void Menu_NameEntrySwkbdStep(void)
+{
+    char initial[32], hint[96], text[160];
+    unsigned char glyphs[TE_NAME_MAX + 1];
+    int flags, count, status, maxLen;
+
+    if (g_MenuNameEntryFadePhase != MENU_NAME_ENTRY_FADE_ACTIVE)
+        return;
+    maxLen = Menu_NameEntryMaxLen();
+    if (s_NameEntrySwkbdState == NAME_SWKBD_IDLE) {
+        te_glyphs_to_utf8(g_MenuNameEntryBuffer, maxLen, initial, sizeof initial);
+        te_glyphs_to_utf8((const unsigned char *)Kernel_LookupUiText(KERNEL_TEXT_BATTLE_MESSAGE, 10, 8), 60, hint, sizeof hint);
+        Menu_NameEntrySwkbdRequest(initial, hint);
+        return;
+    }
+    if (s_NameEntrySwkbdState != NAME_SWKBD_WAITING)
+        return;
+    status = plat_textentry_poll(text, sizeof text);
+    if (status == PLAT_TEXTENTRY_OK) {
+        /* Validate again: Azahar's applet does not run the app's filter callback. */
+        flags = 0;
+        count = te_utf8_to_glyphs(text, maxLen, glyphs, &flags);
+        if (flags != 0 || count == 0 || te_glyphs_blank(glyphs, count)) {
+            te_glyphs_to_utf8(glyphs, count, initial, sizeof initial);
+            Menu_NameEntrySwkbdRequest(initial, "Use letters, digits and common punctuation");
+            return;
+        }
+        memset(g_MenuNameEntryBuffer, 0, 16);
+        memcpy(g_MenuNameEntryBuffer, glyphs, count + 1);
+        g_MenuNameEntryCursorPos = (char)(count < maxLen ? count : maxLen - 1);
+        s_NameEntrySwkbdState = NAME_SWKBD_FALLBACK;
+        Menu_NameEntryCommitBuffer(1);
+    } else if (status == PLAT_TEXTENTRY_DEFAULT) {
+        Menu_LoadDefaultNameEntryBuffer();
+        s_NameEntrySwkbdState = NAME_SWKBD_FALLBACK;
+        Menu_NameEntryCommitBuffer(0);
+    } else if (status == PLAT_TEXTENTRY_ERROR) {
+        s_NameEntrySwkbdState = NAME_SWKBD_FALLBACK;
+    }
 }
 
 /*
@@ -359,8 +368,7 @@ void __cdecl Menu_NameEntryInit(void)
         Menu_LoadAllCharPortraits(0);
     }
     Menu_LoadDefaultNameEntryBuffer();
-    DI_KeyboardFlushBuffer();
-    InputConfig_BackupAndLoadKbdDefaults();
+    s_NameEntrySwkbdState = NAME_SWKBD_IDLE;
 }
 
 /*
@@ -493,12 +501,11 @@ void __cdecl Menu_NameEntryFrame(unsigned int frameCounter)
         if (Menu_LoadScreenFadeStep(10) == 255)
             g_MenuNameEntryFadePhase = MENU_NAME_ENTRY_FADE_DONE;
     }
+    Menu_NameEntrySwkbdStep();
     if (g_MenuIsSmallViewport320x240 != 1) {
-        if (g_MenuNameEntryFadePhase == MENU_NAME_ENTRY_FADE_ACTIVE) {
+        if (g_MenuNameEntryFadePhase == MENU_NAME_ENTRY_FADE_ACTIVE && s_NameEntrySwkbdState != NAME_SWKBD_WAITING) {
             v.index = g_MenuNameEntryCursors.cursor[g_MenuNameEntrySelectedPane].col;
             MenuCursor_Update(&g_MenuNameEntryCursors.cursor[g_MenuNameEntrySelectedPane]);
-            if (g_MenuNameEntryFrameParity)
-                Menu_DebugHotkeyPoll();
             if (BtlMenu_GetInputRepeat(INPUT_L1))
                 SfxPreloadAndPlayOnChannel5(SFX_MENU_CURSOR);
             else if (BtlMenu_GetInputRepeat(INPUT_R1))
@@ -536,20 +543,7 @@ void __cdecl Menu_NameEntryFrame(unsigned int frameCounter)
                         break;
                     case MENU_NAME_ENTRY_COMMAND_SELECT:
                         if (g_MenuNameEntryCursorPos) {
-                            if (g_MenuNameEntryCharId != 9) {
-                                for (v.index = 0; v.index < 9; v.index++) {
-                                    ((unsigned char *)&gSavemap.chars[g_MenuNameEntryCharId].name)[v.index] = g_MenuNameEntryBuffer[v.index];
-                                    if (g_MenuNameEntryCharId == 0)
-                                        ((unsigned char *)&gSavemap.chars[6].name[0])[v.index] = g_MenuNameEntryBuffer[v.index];
-                                }
-                                ((unsigned char *)&gSavemap.chars[g_MenuNameEntryCharId].name)[v.index] = 0xff;
-                            } else {
-                                for (v.index = 0; v.index < 6; v.index++)
-                                    ((unsigned char *)&gSavemap.chocoboName)[v.index] = g_MenuNameEntryBuffer[v.index];
-                                ((unsigned char *)&gSavemap.chocoboName)[v.index] = 0xff;
-                            }
-                            g_MenuNameEntryFadePhase = MENU_NAME_ENTRY_FADE_OUT;
-                            Menu_SetRequestedScreen(0);
+                            Menu_NameEntryCommitBuffer(-1);
                         }
                         break;
                     case MENU_NAME_ENTRY_COMMAND_DEFAULT:
@@ -610,11 +604,9 @@ void __cdecl Menu_NameEntryFrame(unsigned int frameCounter)
         Menu_SetRectShorts(v.rect, 467, 187, 173, 293);
         Menu_DrawWindowFrame2x((EnglishWindowFrame *)v.rect, 0.3f);
     } else {
-        if (g_MenuNameEntryFadePhase == MENU_NAME_ENTRY_FADE_ACTIVE) {
+        if (g_MenuNameEntryFadePhase == MENU_NAME_ENTRY_FADE_ACTIVE && s_NameEntrySwkbdState != NAME_SWKBD_WAITING) {
             v.index = g_MenuNameEntryCursors.cursor[g_MenuNameEntrySelectedPane].col;
             MenuCursor_Update(&g_MenuNameEntryCursors.cursor[g_MenuNameEntrySelectedPane]);
-            if (g_MenuNameEntryFrameParity)
-                Menu_DebugHotkeyPoll();
             if (BtlMenu_GetInputRepeat(INPUT_L1))
                 SfxPreloadAndPlayOnChannel5(SFX_MENU_CURSOR);
             else if (BtlMenu_GetInputRepeat(INPUT_R1))
@@ -652,20 +644,7 @@ void __cdecl Menu_NameEntryFrame(unsigned int frameCounter)
                         break;
                     case MENU_NAME_ENTRY_COMMAND_SELECT:
                         if (g_MenuNameEntryCursorPos) {
-                            if (g_MenuNameEntryCharId != 9) {
-                                for (v.index = 0; v.index < 9; v.index++) {
-                                    ((unsigned char *)&gSavemap.chars[g_MenuNameEntryCharId].name)[v.index] = g_MenuNameEntryBuffer[v.index];
-                                    if (g_MenuNameEntryCharId == 0)
-                                        ((unsigned char *)&gSavemap.chars[6].name[0])[v.index] = g_MenuNameEntryBuffer[v.index];
-                                }
-                                ((unsigned char *)&gSavemap.chars[g_MenuNameEntryCharId].name)[v.index] = 0xff;
-                            } else {
-                                for (v.index = 0; v.index < 6; v.index++)
-                                    ((unsigned char *)&gSavemap.chocoboName)[v.index] = g_MenuNameEntryBuffer[v.index];
-                                ((unsigned char *)&gSavemap.chocoboName)[v.index] = 0xff;
-                            }
-                            g_MenuNameEntryFadePhase = MENU_NAME_ENTRY_FADE_OUT;
-                            Menu_SetRequestedScreen(0);
+                            Menu_NameEntryCommitBuffer(-1);
                         }
                         break;
                     case MENU_NAME_ENTRY_COMMAND_DEFAULT:
@@ -742,7 +721,6 @@ void __cdecl Menu_NameEntryFinishJoiningCharacter(void)
         gSavemap.chars[g_MenuNameEntryCharId].mp =
             gSavemap.chars[g_MenuNameEntryCharId].baseMp;
     }
-    InputConfig_RestoreBackup();
 }
 
 /*
@@ -786,22 +764,4 @@ void __cdecl Menu_NameEntryModuleUpdate(int arg)
     }
 }
 
-/*
- * Backs up keyboard bindings and loads default settings.
- */
-// FUNCTION: FF7 0x00719ce4
-void __cdecl InputConfig_BackupAndLoadKbdDefaults(void)
-{
-    *(MenuInputBindingTable *)&g_MenuNameEntrySavedInputBindings = *(MenuInputBindingTable *)g_InputBindings;
-    Input_LoadKeyboardDefaults();
-}
-
-/*
- * Restores previously backed up keyboard bindings.
- */
-// FUNCTION: FF7 0x00719d03
-void __cdecl InputConfig_RestoreBackup(void)
-{
-    *(MenuInputBindingTable *)g_InputBindings = *(MenuInputBindingTable *)&g_MenuNameEntrySavedInputBindings;
-}
 } /* extern "C" */

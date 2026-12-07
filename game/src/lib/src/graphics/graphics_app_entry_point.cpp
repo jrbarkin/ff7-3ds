@@ -14,6 +14,7 @@
 #include <time.h>
 #include <windows.h>
 #include "platform.h"
+#include "textentry_swkbd.h"
 extern "C" {
 
 #pragma optimize("p", on)
@@ -110,6 +111,8 @@ int main(int argc, char **argv)
                 /* PORT(perf): per-frame timing hooks (port/3ds/perf.c); no-ops under -DPERF_OFF. */
                 plat_perf_frame_begin();
                 ctx->frameCount = ctx->frameCount + 1.0;
+                /* PORT(textentry): the 3DS keyboard applet runs here, outside any Citro3D frame. */
+                plat_textentry_service();
                 plat_perf_phase_begin(PLAT_PERF_INPUT);
                 plat_input_poll();
                 plat_perf_phase_end(PLAT_PERF_INPUT);

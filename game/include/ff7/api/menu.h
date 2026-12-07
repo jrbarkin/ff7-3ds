@@ -163,7 +163,6 @@ void Battle_SelectMenuUiTablesForScalingMode(void);
 /* menu_name_entry_screen.cpp */
 extern int g_CharRecordTemplates;
 extern int g_MenuNameEntrySavedInputBindings;
-void __cdecl Menu_DebugHotkeyPoll(void);
 void __cdecl Menu_NameEntryInit(void);
 void __cdecl Savemap_ResetCharRecordFromTemplate(int slot);
 void __cdecl Menu_LoadDefaultNameEntryBuffer(void);
@@ -173,8 +172,6 @@ void __cdecl Menu_NameEntryRemoveGlyph(void);
 void __cdecl Menu_NameEntryFrame(unsigned int frameCounter);
 void __cdecl Menu_NameEntryFinishJoiningCharacter(void);
 void __cdecl Menu_NameEntryModuleUpdate(int arg);
-void __cdecl InputConfig_BackupAndLoadKbdDefaults(void);
-void __cdecl InputConfig_RestoreBackup(void);
 
 /* scripted_input_stream.cpp */
 extern short g_InputScriptCounter;
