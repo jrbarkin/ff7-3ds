@@ -94,6 +94,27 @@ def main():
         r = run("align_report.py", alog, "--objdump", okdl)
         check("align_report: same site with LDR (and sp-based STM) is ok", r.returncode == 0 and "0 FAULT" in r.stdout, r.stdout + r.stderr)
 
+        # semcheck_report: SEMCHECK and DIV0 lines from two runs are merged, symbolized and counted; no lines is exit 0.
+        for name, text in (("s1", "[1.0] SEMCHECK float-cast-overflow /x/game/src/ff7/battle/b.cpp:120:14 value=-1.5 from='float' to='unsigned int' pc=0x2000\n"
+                                  "[1.1] SEMCHECK shift-exponent /x/game/src/lib/l.cpp:7:9 lhs=1 rhs=40 type='int' pc=0x3000\n"
+                                  "[1.2] DIV0 pc=0x4000\n"),
+                           ("s2", "SEMCHECK float-cast-overflow /y/game/src/ff7/battle/b.cpp:120:14 value=3e+10 from='float' to='int' pc=0x2000\n"
+                                  "unrelated line\n")):
+            os.makedirs(os.path.join(tmp, name))
+            with open(os.path.join(tmp, name, "ff7.log"), "w") as fh:
+                fh.write(text)
+        syms = os.path.join(tmp, "syms.txt")
+        with open(syms, "w") as fh:
+            fh.write("0x1fff DoThing game/src/ff7/battle/b.cpp:120\n0x2fff Other game/src/lib/l.cpp:7\n0x3fff Div caller.cpp:3\n")
+        r = run("semcheck_report.py", os.path.join(tmp, "s1"), os.path.join(tmp, "s2"), "--symbols", syms)
+        check("semcheck_report: groups two runs, symbolizes, exit 1",
+              r.returncode == 1 and "3 sites" in r.stdout and "1 div0" in r.stdout and "2 runs" in r.stdout and "DoThing" in r.stdout
+              and "game/src/ff7/battle/b.cpp:120:14" in r.stdout and "value=3e+10" in r.stdout, r.stdout + r.stderr)
+        with open(os.path.join(clean, "ff7.log"), "w") as fh:
+            fh.write("boot ok\n")
+        r = run("semcheck_report.py", clean, "--symbols", syms)
+        check("semcheck_report: a log without SEMCHECK or DIV0 lines is clean", r.returncode == 0 and "0 sites" in r.stdout, r.stdout + r.stderr)
+
         # frame_compare: identical frames have zero error, different frames do not.
         port = save("port.png", Image.new("RGB", (400, 240), (10, 20, 30)))
         same = save("same.png", Image.new("RGB", (640, 480), (10, 20, 30)))
