@@ -61,6 +61,9 @@ typedef struct UiSnapshot {
     int inGame;      /* gameplay has really started and a party exists */
     int movie;       /* an FMV is playing */
     int layout;      /* enum UiLayout */
+    /* The game's window colours, RGB per corner: [0] top-left, [1] top-right, [2] bottom-left, [3] bottom-right.
+     * Live (g_MenuCornerColor*; the Config menu edits them); read every snapshot, even before a game starts. */
+    unsigned char winColor[4][3];
     char location[26];
     unsigned seconds;
     unsigned gil;

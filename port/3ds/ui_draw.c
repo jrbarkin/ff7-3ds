@@ -27,7 +27,7 @@ static struct {
     int up;
     C2D_TextBuf buf;
     UiSnapshot snap;
-    int frame;
+    int frame, read;
     int tab;  /* 0 items, 1 materia, 2 key items */
     int page;
     int touchDown;
@@ -71,11 +71,13 @@ static void frame_box(float x, float y, float w, float h, u32 c)
     rect(x, y, 1, h, c); rect(x + w - 1, y, 1, h, c);
 }
 
-/* FF7 window: blue gradient (companion PanelButton: 0xFF2B4BA8 to 0xFF0B1A4E) with a light border. */
+/* FF7 window: the game's own 4-corner gradient (the player's Config window colours, ui_state.h winColor) with a
+ * light border. Panels are drawn by the frame code below, which sets win_tl.. from the snapshot first. */
+static u32 win_c[4]; /* tl, tr, bl, br */
+
 static void window(float x, float y, float w, float h)
 {
-    u32 t = COL(0x2B, 0x4B, 0xA8, 255), b = COL(0x0B, 0x1A, 0x4E, 255);
-    C2D_DrawRectangle(x, y, 0, w, h, t, t, b, b);
+    C2D_DrawRectangle(x, y, 0, w, h, win_c[0], win_c[1], win_c[2], win_c[3]);
     frame_box(x, y, w, h, LIGHT);
     frame_box(x + 1, y + 1, w - 2, h - 2, COL(0x50, 0x60, 0xA0, 255));
 }
@@ -311,7 +313,8 @@ void plat_ui_frame(void *bottom_target)
     const UiSnapshot *s = &u.snap;
     int i;
     if (!u.up || !tgt) return;
-    if (++u.frame >= READ_EVERY) { u.frame = 0; ui_state_read(&u.snap); }
+    if (!u.read || ++u.frame >= READ_EVERY) { u.frame = 0; u.read = 1; ui_state_read(&u.snap); }
+    for (i = 0; i < 4; i++) win_c[i] = COL(s->winColor[i][0], s->winColor[i][1], s->winColor[i][2], 255);
     touch(s);
 
     C2D_TextBufClear(u.buf);
