@@ -1,0 +1,187 @@
+#!/usr/bin/env python3
+"""Self-tests of the deterministic checkers, on synthetic images (no game data needed).
+
+    python3 tools/ci_selftests.py
+
+Each case builds tiny PNGs with Pillow, runs a checker as a subprocess and asserts both directions:
+the checker passes input that is right and fails input that is wrong. Exits 0 when all cases hold.
+Checkers that need a whole emulator run folder (scroll_check, transition_check, ui_*_check) have no
+synthetic mode; they are only byte-compiled in CI.
+"""
+import json
+import os
+import subprocess
+import sys
+import tempfile
+
+from PIL import Image, ImageDraw
+
+HERE = os.path.dirname(os.path.abspath(__file__))
+failures = []
+
+
+def run(tool, *args):
+    return subprocess.run([sys.executable, os.path.join(HERE, tool)] + list(args), capture_output=True, text=True)
+
+
+def check(name, cond, detail=""):
+    print(("ok   " if cond else "FAIL ") + name)
+    if not cond:
+        failures.append(name)
+        if detail:
+            print("     " + detail.strip().replace("\n", "\n     "))
+
+
+def dialogue(glyph_starts):
+    """A 320x240 frame with a light-framed blue window and one line of 'glyphs' (white 6x12 blocks)."""
+    img = Image.new("RGB", (320, 240), (0, 0, 0))
+    d = ImageDraw.Draw(img)
+    d.rectangle([20, 20, 300, 100], fill=(0, 0, 160))
+    d.line([20, 20, 300, 20], fill=(230, 230, 230), width=2)
+    d.line([20, 100, 300, 100], fill=(230, 230, 230), width=2)
+    for x in glyph_starts:
+        d.rectangle([x, 50, x + 5, 62], fill=(255, 255, 255))
+    return img
+
+
+def main():
+    with tempfile.TemporaryDirectory() as tmp:
+        def save(name, img):
+            p = os.path.join(tmp, name)
+            img.save(p)
+            return p
+
+        # frame_compare: identical frames have zero error, different frames do not.
+        port = save("port.png", Image.new("RGB", (400, 240), (10, 20, 30)))
+        same = save("same.png", Image.new("RGB", (640, 480), (10, 20, 30)))
+        other = save("other.png", Image.new("RGB", (640, 480), (200, 20, 30)))
+        r = run("frame_compare.py", port, same, "--json", "--out", os.path.join(tmp, "o1.png"))
+        check("frame_compare: identical frames, mse 0", r.returncode == 0 and json.loads(r.stdout)["mse"] == 0, r.stderr)
+        r = run("frame_compare.py", port, other, "--json", "--out", os.path.join(tmp, "o2.png"))
+        check("frame_compare: different frames, mse > 0", r.returncode == 0 and json.loads(r.stdout)["mse"] > 100, r.stderr)
+
+        # text_glyph_check: same glyph layout passes; a glyph moved 7 px fails; no window is exit 2.
+        starts = [40, 60, 80, 120, 140, 190]
+        ref = save("ref.png", dialogue(starts))
+        good = save("good.png", dialogue(starts))
+        bad = save("bad.png", dialogue([40, 60, 87, 120, 140, 190]))
+        r = run("text_glyph_check.py", good, ref)
+        check("text_glyph_check: same layout passes", r.returncode == 0, r.stdout + r.stderr)
+        r = run("text_glyph_check.py", bad, ref)
+        check("text_glyph_check: shifted glyph fails", r.returncode == 1, r.stdout + r.stderr)
+        blank = save("blank.png", Image.new("RGB", (320, 240), (0, 0, 0)))
+        r = run("text_glyph_check.py", blank, ref)
+        check("text_glyph_check: no window is reported", r.returncode == 2, r.stdout + r.stderr)
+
+        # ci_release: the notes and title come from the CHANGELOG section, the builder zip and sums are reproducible.
+        cl = os.path.join(tmp, "CHANGELOG.md")
+        with open(cl, "w") as f:
+            f.write("# Changelog\n\n## [Unreleased]\n\n- later\n\n## [1.2.3-alpha.4] - 2026-01-02 - Fancy name\n\n"
+                    "### Added\n\n- the thing\n\n## [1.0.0] - 2025-01-01\n\n- old\n\n[1.0.0]: https://example.org\n")
+        r = run("ci_release.py", "notes", "v1.2.3-alpha.4", "--changelog", cl)
+        check("ci_release notes: the section, and only it",
+              r.returncode == 0 and "the thing" in r.stdout and "old" not in r.stdout and "later" not in r.stdout,
+              r.stdout + r.stderr)
+        r = run("ci_release.py", "title", "1.2.3-alpha.4", "--changelog", cl)
+        check("ci_release title", r.stdout.strip() == "v1.2.3-alpha.4 Fancy name", r.stdout + r.stderr)
+        r = run("ci_release.py", "notes", "9.9.9", "--changelog", cl)
+        check("ci_release notes: a missing version fails", r.returncode == 1, r.stdout + r.stderr)
+        z1, z2 = os.path.join(tmp, "b1.zip"), os.path.join(tmp, "b2.zip")
+        r1 = run("ci_release.py", "builder-zip", "1.2.3", z1)
+        r2 = run("ci_release.py", "builder-zip", "1.2.3", z2)
+        same_zip = r1.returncode == 0 and r2.returncode == 0 and open(z1, "rb").read() == open(z2, "rb").read()
+        names = []
+        if same_zip:
+            import zipfile
+            names = sorted(zipfile.ZipFile(z1).namelist())
+        check("ci_release builder-zip: reproducible, four files, no game data",
+              same_zip and names == ["ff7-3ds-builder-1.2.3/LICENSE", "ff7-3ds-builder-1.2.3/README.md",
+                                     "ff7-3ds-builder-1.2.3/movie_convert.py", "ff7-3ds-builder-1.2.3/prepare_sd.py"],
+              r1.stderr + r2.stderr + str(names))
+
+        # prepare_sd: Steam auto-detection finds the default library and the extra ones in libraryfolders.vdf,
+        # follows the appmanifest's installdir, and lists each install once.
+        sys.path.insert(0, HERE)
+        import prepare_sd
+        home = os.path.join(tmp, "home")
+        steam = os.path.join(home, ".local", "share", "Steam")
+        lib2 = os.path.join(tmp, "lib2")
+
+        def fake_install(lib, name, manifest=False):
+            os.makedirs(os.path.join(lib, "steamapps", "common", name, prepare_sd.DATA_REL))
+            if manifest:
+                with open(os.path.join(lib, "steamapps", "appmanifest_39140.acf"), "w") as f:
+                    f.write('"AppState"\n{\n\t"appid"\t\t"39140"\n\t"installdir"\t\t"%s"\n}\n' % name)
+
+        fake_install(steam, "FINAL FANTASY VII Steam Edition")
+        fake_install(lib2, "FF7 renamed", manifest=True)
+        os.makedirs(os.path.join(home, ".steam"))
+        os.symlink(steam, os.path.join(home, ".steam", "steam"))
+        with open(os.path.join(steam, "steamapps", "libraryfolders.vdf"), "w") as f:
+            f.write('"libraryfolders"\n{\n\t"0"\n\t{\n\t\t"path"\t\t"%s"\n\t}\n\t"1"\n\t{\n\t\t"path"\t\t"%s"\n'
+                    '\t}\n}\n' % (steam, lib2))
+        got = prepare_sd.discover_steam(home=home, env={}, platform="linux")
+        check("prepare_sd discover_steam: default library, vdf library and installdir, once each",
+              got == [os.path.join(steam, "steamapps", "common", "FINAL FANTASY VII Steam Edition"),
+                      os.path.join(lib2, "steamapps", "common", "FF7 renamed")], str(got))
+        check("prepare_sd discover_steam: nothing found in an empty home",
+              prepare_sd.discover_steam(home=os.path.join(tmp, "nobody"), env={}, platform="linux") == [])
+        win = os.path.join(tmp, "pf")
+        fake_install(os.path.join(win, "Steam"), "FINAL FANTASY VII Steam Edition")
+        got = prepare_sd.discover_steam(home=home, env={"ProgramFiles(x86)": win}, platform="win32")
+        check("prepare_sd discover_steam: Windows Program Files (x86)\\Steam",
+              [os.path.join(win, "Steam", "steamapps", "common", "FINAL FANTASY VII Steam Edition")] == got, str(got))
+
+        # make_qr: the URLs; with segno installed (CI does not need it) the PNG is written, small and deterministic.
+        import make_qr
+        check("make_qr: latest and per-version URLs",
+              make_qr.cia_url("latest") == "https://github.com/jrbarkin/ff7-3ds/releases/latest/download/ff7-3ds.cia"
+              and make_qr.cia_url("0.1.0-alpha.1") == make_qr.cia_url("v0.1.0-alpha.1") ==
+              "https://github.com/jrbarkin/ff7-3ds/releases/download/v0.1.0-alpha.1/ff7-3ds.cia")
+        try:
+            import segno  # noqa: F401
+            q1, q2 = os.path.join(tmp, "q1.png"), os.path.join(tmp, "q2.png")
+            r1, r2 = run("make_qr.py", "latest", q1), run("make_qr.py", "latest", q2)
+            check("make_qr: PNG written, deterministic, under 300 KB",
+                  r1.returncode == 0 and r2.returncode == 0 and open(q1, "rb").read() == open(q2, "rb").read()
+                  and os.path.getsize(q1) < 300 * 1024, r1.stdout + r1.stderr + r2.stderr)
+        except ImportError:
+            print("skip make_qr PNG test (segno not installed)")
+
+        # readme_media: a synthetic run folder composes deterministically, every picture under 300 KB.
+        run_dir = os.path.join(tmp, "run")
+        os.makedirs(os.path.join(run_dir, "burst"))
+        shots = ["title", "movie", "field", "battle", "back-on-field", "dialogue"]
+        for i, n in enumerate(shots):
+            top = Image.new("RGB", (400, 240), (10 + 20 * i, 30, 60))
+            ImageDraw.Draw(top).rectangle([60 + 10 * i, 40, 300, 200], fill=(200, 100 + 10 * i, 50))
+            top.save(os.path.join(run_dir, "top-%s.png" % n))
+            Image.new("RGB", (320, 240), (20, 20 + 10 * i, 90)).save(os.path.join(run_dir, "bottom-%s.png" % n))
+        Image.new("RGB", (400, 240), (90, 30, 120)).save(os.path.join(run_dir, "burst", "0001.png"))
+        with open(os.path.join(run_dir, "transition_check.json"), "w") as f:
+            json.dump({"rows": [{"file": "0001.png", "verdict": "swirl"}]}, f)
+        pc = save("pc.png", Image.new("RGB", (640, 480), (40, 90, 40)))
+        outs = []
+        for k in (1, 2):
+            o = os.path.join(tmp, "media%d" % k)
+            r = run("readme_media.py", "compose", run_dir, "--pc", pc, "--out", o)
+            outs.append(o)
+            check("readme_media compose %d" % k, r.returncode == 0, r.stdout + r.stderr)
+        files = sorted(os.listdir(outs[0])) if os.path.isdir(outs[0]) else []
+        same = len(files) == 7 and all(open(os.path.join(outs[0], f), "rb").read() ==
+                                       open(os.path.join(outs[1], f), "rb").read() for f in files)
+        small = all(os.path.getsize(os.path.join(outs[0], f)) < 300 * 1024 for f in files)
+        check("readme_media: seven pictures, deterministic, each under 300 KB", same and small, str(files))
+
+        # publication_scan has its own self-test.
+        r = run("publication_scan.py", "--self-test")
+        check("publication_scan --self-test", r.returncode == 0, r.stdout + r.stderr)
+        r = run("doc_check.py", "--self-test")
+        check("doc_check --self-test", r.returncode == 0, r.stdout + r.stderr)
+
+    print("ci_selftests: %s" % ("all passed" if not failures else "%d failed" % len(failures)))
+    return 1 if failures else 0
+
+
+if __name__ == "__main__":
+    sys.exit(main())

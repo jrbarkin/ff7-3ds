@@ -1,0 +1,54 @@
+# Backlog
+
+Observed issues and requests waiting for a work wave. Each entry states the symptom, the likely cause (unverified), and a deterministic check to add with the fix (see "Verification principle" in docs/port-plan.md).
+
+## From the owner's first live play-through (2026-12-05, build 76c0159)
+
+**Status (v0.1.0-alpha.1): all four items below are fixed in Azahar, each with a deterministic check** (the quiet
+cinematic UI: `tools/ui_layouts_check.py`; dialogue text: `tools/text_glyph_check.py` and the PC reference
+comparison; the swirl: `tools/transition_check.py`; the black bar: `tools/scroll_check.py`). None has been seen on a
+real console yet. The entries stay as the record of the symptoms and the checks.
+
+- **Companion UI shows the party ("Ex-SOLDIER") during the opening movie.** FF7 gives Cloud the placeholder name Ex-SOLDIER in the new-game savemap until the naming screen, and the UI shows the party whenever the savemap looks valid. It should also not draw its full panels during FMVs at all: the owner finds it breaks the mood. Desired: a quiet cinematic state (dark or blank, maybe a minimal title) while a movie plays, and no party before the game has really started. Check: with the state reader, assert the UI is in cinematic mode whenever the movie player is active, and that the bottom crop's mean luminance is near black during movies.
+- **Dialogue text looks off** ("C'mon newcomer", the first field's dialogue box). Probably glyph advance/kerning or sampling at 320x240 even after supersampling (see also the title's 'NEWGAME' spacing). Check: compare the dialogue-box crop with a PC reference at the same text state. Glyph run positions (column histogram of ink) should match the PC's scaled positions within a pixel.
+- **Battle transition (the swirl into battle) doesn't play.** Retail captures the current frame into a texture and swirls it. The capture or readback or render-to-texture path is probably still incomplete for this effect (earlier stub: 'framebuffer readback gives black/opaque'). Check: on transition frames, the top screen should correlate with a rotated or scaled copy of the last field frame, not be blank; plus a trace assertion that the capture texture isn't uniform.
+
+- **A black bar appears and lags while running around a field** (owner, live Azahar session). Seems to trail the scroll, as if rendering can't keep up. Not yet reproduced. Hypotheses, in order:
+  (1) the field background (2D tile layers) is positioned with the previous frame's scroll or camera while the 3D models use the current one, so newly exposed tiles appear a frame or more late;
+  (2) tile-visibility culling uses a stale scroll and skips tiles at the leading edge;
+  (3) the 640x480 supersample target and the field's display offset or scissor don't line up while scrolling, leaving an uncovered strip;
+  (4) palette or texture conversion of newly visible pages is deferred (per-palette textures were added earlier), and drawn untextured or black until ready.
+  Repro: a scenario that runs (B + direction) across md1stin, capturing top-screen frames every 100 ms. Check: per-frame count of black rows and columns inside the field's background bounds (should be 0 where the PC shows background), plus a GFX_TRACE assertion that every visible tile is drawn in the frame its scroll position becomes valid.
+
+## Performance track (main)
+
+Graphics currently go decomp D3D5 renderer → port/3ds/gfx_com.cpp (native implementations of the decomp's DirectDraw/Direct3D interfaces) → gfx_c3d.cpp (Citro3D) → PICA200. Native, but a translation layer. In priority order once hardware numbers exist; items 1-3 pay off regardless of measurements:
+1. Collapse the layer: implement the engine's driver ops table directly on Citro3D (as FFNx does on PC) and drop the D3D5 object emulation and virtual-call indirection.
+2. Move work to the GPU: model/view/projection transforms in a PICA vertex shader; texture tiling with GX display transfer; fixes the 44 ms movie upload.
+3. Converted-texture caching, with hot textures in VRAM.
+4. Use the New 3DS extra core for movie and music decode.
+5. Compiler: LTO and profile-guided tuning, within the correctness flags (-fno-toplevel-reorder and the others).
+Every step gates on a GFX_TRACE/frame_compare pixel-identity check against the current renderer, and on perf_report --compare showing the gain. Azahar ticks serve as a relative signal until hardware sessions exist.
+
+## Stereoscopic 3D (ROADMAP: planned): a requirement for the native graphics stack design
+
+Design it into the performance track's graphics stack from the start rather than retrofit it. When it's time, a dedicated Opus agent researches and designs the best 3DS-specific approach: PICA stereo rendering, slider behaviour, per-model versus per-layer depth, and the comfort limits of the 3DS parallax barrier. The notes below are only starting points:
+- One simulation step, one recorded draw list, replayed to the left and right eye targets (the same immutable snapshot for both eyes); osGet3DSliderState() scales the eye separation; slider 0, or a 2DS, renders mono with no cost.
+- 3D models (field characters, battle, world map): per-eye off-axis projection. Needs the GPU-side transforms (performance item 2); doing CPU transforms twice would double the CPU cost.
+- Field backgrounds: pre-rendered tiles carry depth (FF7 sorts models against tile z), so assign per-layer or per-tile parallax for a "pop-up book" depth, tuned against the models' depth.
+- Movies, dialogue windows, menus and text at the screen plane (zero parallax) for readability; the battle HUD at the screen plane.
+- Compatible with the supersampled 640x480 target (render the target per eye); the 800x240 wide mode is not (wide and stereo are mutually exclusive).
+- Check: per-eye frames differ only by the expected disparity (models horizontally offset, text identical); with the slider at 0 the eyes are byte-identical; perf_report shows GPU-only cost growth.
+
+## Carried over
+
+- Perf logging overhead rose from 0.026 to 0.092 ms per frame (Azahar) after the review fixes; still under the 0.1 ms budget, but find what grew (SD-timing atomics, per-frame context reads?) and bring it back down. The optional Perf tab in the companion UI wasn't built. The build id is __DATE__/__TIME__ of perf_log.c; move it to a Makefile-generated id. In battle, L+R+SELECT also triggers flee (L+R); prefer the Mark touch button there.
+
+- Movie upload costs about 44 ms per frame: add an RGB565 tiled fast path in NSurface::convert or use GX display transfer.
+- ui_text_check.py bands only fit the Opening layout; make them layout-aware.
+- Remaining (float,float) Gfx_SetBlendFactorPair casts that afix6 listed (stardust_ray, summon_ramuh, ungarmax, vahamut0).
+- The afix1 note: Gfx_BeginSceneCall returning void, needing a g_drv.cpp/graphics.h change.
+- PC harness: a draw-call hook on the PC side so call streams can be diffed against GFX_TRACE.
+- Name entry needs an on-screen keyboard.
+- Hot reload: a dev netload or redeploy listener, log streaming over 3dslink, and a debug boot argument to jump to a field.
+- First real New 3DS run, with the perf logging session.

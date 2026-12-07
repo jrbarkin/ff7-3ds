@@ -1,0 +1,22 @@
+# Provenance
+
+Where the code in this repository comes from, and under what terms. Full license texts are in
+[LICENSES/](../LICENSES) and the attribution inventory is in [THIRD_PARTY_NOTICES.md](../THIRD_PARTY_NOTICES.md).
+
+| Path | Origin | Terms |
+| --- | --- | --- |
+| `game/src`, `game/include`, `game/config/objects.tsv` | [ff7-pc-decomp](https://github.com/dudhasch/ff7-pc-decomp) at `927dc44f31a401107b0893104bf09b004548fab4`, vendored. The first import commit held the upstream bytes exactly; every later change is a port change and shows as a diff against it. | The upstream author's contribution is CC0 ([game/LICENSE](../game/LICENSE)). The game logic it reconstructs belongs to Square Enix, which the dedication cannot change. |
+| `port/3ds/ui_state.*`, `port/3ds/ui_draw.c` | Derived from the companion view of [ff7-recomp-android](https://github.com/bhuiyah/ff7-recomp-android) at `69e19514ea512287b6a0f309f795df6ec03cf3f4`; each file carries the copyright and modification header. | GPL-3.0-only. The project as a whole is therefore GPL-3.0. |
+| the rest of `port/` (platform layer, drivers, shaders), `Makefile`, `tools/`, `docs/` | Written for this project, with AI coding agents (see the README disclosure). Windows and DirectX header stand-ins in `port/include` define types and constants only. | GPL-3.0 |
+| `config/ff7-3ds.rsf`, `tools/docker/Dockerfile`, `tools/make_banner.py`, the CIA rules of the `Makefile` | The release method (a prebuilt `.3dsx` and `.cia`, a build container with makerom and bannertool, a generated banner and chime, a title spec) follows [maurizi/ff9-3ds](https://github.com/maurizi/ff9-3ds) (GPL-3.0). The rsf's permission and system-call lists are adapted from its `config/ff9.rsf`; the Dockerfile pins (Project_CTR makerom-v0.19.0 commit `e8f5f529c54ff9b22a2491a480ffa69206bf7b19`, bannertool 1.2.2 sha256) are taken from its `tools/docker/Dockerfile`, here on top of this project's own pinned devkitARM digest; the CIA make rules and the banner generator (with a different, original picture) are rewritten for this project. The banner and icon art is original; there are no Square Enix logos or game art in it. | GPL-3.0 |
+| `docs/media/*.png` | Captures of this port running in the Azahar emulator (`tools/readme_media.py`), and original composed art. They show *Final Fantasy VII* artwork rendered from the owner's own game data, plus one capture of the PC game for comparison; no game asset file is in the repository. | GPL-3.0 for the composition; the artwork shown belongs to Square Enix. |
+| `LICENSES/` | License texts of the linked SDK, C runtime and compiler runtime. | Their own licenses. |
+
+References consulted for behavior and formats, with nothing copied: the ff7-flat-wiki, PyFF7, the LGP
+format specification, Q-Gears, Fenrir, Kujata, Makou Reactor, FFNx, mcp-azahar and FF7Recomp (ff9-3ds
+is a reference for the harness design, and the source of the release files listed above).
+See [CREDITS.md](../CREDITS.md).
+
+No game data is in the repository: no archives, movies, music, saves, screenshots from the retail game or
+firmware. `python3 tools/publication_scan.py` checks this and fails on private paths, secrets, retail file
+types and large binaries.

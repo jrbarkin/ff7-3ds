@@ -1,0 +1,134 @@
+/* The 3DS platform contract between areas of the port. Owned by the lead.
+ *
+ * The decomp's own functions keep their names and signatures; game code keeps
+ * calling them. Where a decomp function used Windows, DirectX or WinMM, its body
+ * is rewritten in place to call these services (or libctru/Citro3D directly
+ * inside the area that owns it). Change a declaration here only through the lead.
+ *
+ * Paths: the game's data tree is the Steam Edition `ff7/workingdir/data` folder,
+ * copied to `sdmc:/3ds/ff7-3ds/data/`. Saves go to `sdmc:/3ds/ff7-3ds/save/`. */
+#ifndef FF7_3DS_PLATFORM_H
+#define FF7_3DS_PLATFORM_H
+
+#include <stdarg.h>
+#include <stdint.h>
+
+#ifdef __cplusplus
+extern "C" {
+#endif
+
+/* ---- shell (port/3ds/shell_*.c, game/src/ff7/src/main, WinMain) ---------- */
+
+/* Append a line to sdmc:/3ds/ff7-3ds/ff7.log and the debug console. Safe before
+ * plat_init and from any area; never fails the caller. */
+void plat_log(const char *fmt, ...) __attribute__((format(printf, 1, 2)));
+void plat_vlog(const char *fmt, va_list ap);
+/* Log and stop: shows the message on screen until START, then exits. */
+void plat_fatal(const char *fmt, ...) __attribute__((format(printf, 1, 2), noreturn));
+/* Milliseconds since boot (replaces timeGetTime/GetTickCount). */
+uint32_t plat_ticks_ms(void);
+/* Microsecond counter for profiling and high-resolution timers. */
+uint64_t plat_ticks_us(void);
+/* "sdmc:/3ds/ff7-3ds/" with the trailing slash. */
+const char *plat_root_dir(void);
+/* Nonzero once the OS or the user (START+SELECT) asked the app to exit. */
+int plat_should_quit(void);
+
+/* MEMDEBUG builds: scan every live heap block's canary (port/3ds/shell_memdebug.c). */
+void memdebug_check_all(void);
+
+/* ---- file (game/src/lib/src/file and other file users) ------------------ */
+
+/* Map a path as the 1998 game spells it (drive letters, backslashes, any case,
+ * registry-derived install or CD roots) to an sdmc: path of the Steam Edition
+ * layout. Writes at most `cap` bytes including the terminator; returns `out`. */
+char *plat_map_path(const char *game_path, char *out, unsigned cap);
+
+/* ---- input (game/src/lib/src/input) ------------------------------------- */
+
+/* Read the hardware once per frame. The shell calls it before each game frame. */
+void plat_input_poll(void);
+/* Replacement for GetAsyncKeyState/GetKeyState at call sites outside the input
+ * area: bit 15 (0x8000) set while the 3DS control mapped to Windows virtual key
+ * `vk` is held, bit 0 set if it was pressed since the previous call; 0 for keys
+ * with no 3DS mapping. */
+short plat_key_state(int vk);
+
+/* ---- graphics (game/src/lib/src/graphics, port/3ds/gfx_*) --------------- */
+
+/* Bring up gfx/Citro3D and the render targets before the game creates its
+ * engine context; tear them down at exit. Per-frame begin/end and all drawing
+ * belong to the graphics driver ops that the graphics area binds. */
+void plat_gfx_init(void);
+void plat_gfx_shutdown(void);
+
+/* ---- dual-screen UI (port/3ds/ui_*) ------------------------------------- */
+
+/* The UI owns the bottom screen. The shell calls plat_ui_init after
+ * plat_gfx_init and plat_ui_shutdown before plat_gfx_shutdown. The graphics
+ * driver calls plat_ui_frame once per presented frame, inside the open
+ * Citro3D frame and after the top screen's game drawing. `bottom_target` is the
+ * bottom screen's C3D_RenderTarget* (320x240). The UI draws it entirely
+ * (Citro2D), leaving the GPU state for the top screen to be reset by the
+ * driver at the next frame. Default empty implementations are weak symbols in
+ * port/3ds/shell_platform.c so the build links without the UI. */
+void plat_ui_init(void);
+void plat_ui_shutdown(void);
+void plat_ui_frame(void *bottom_target);
+
+/* ---- sound (game/src/lib/src/sound, movie) ------------------------------ */
+
+void plat_sound_init(void);
+void plat_sound_shutdown(void);
+/* Called once per frame by the shell after the game frame. */
+void plat_sound_update(void);
+
+/* ---- performance logging (port/3ds/perf_log.c; docs/performance-logging.md) -- */
+
+/* Phases of a frame. Time is charged to the innermost open phase, so the phases do not overlap;
+ * PLAT_PERF_OTHER is whatever no phase claimed (mostly the wait for the next frame). */
+enum {
+    PLAT_PERF_INPUT,  /* plat_input_poll */
+    PLAT_PERF_GAME,   /* module switch and the game module's frame: logic and draw submission */
+    PLAT_PERF_RENDER, /* the graphics driver's CPU work to present: UI pass, C3D_FrameEnd */
+    PLAT_PERF_WAIT,   /* blocked on the GPU or vblank (C3D_FrameBegin/FrameSync), movie clock sleeps */
+    PLAT_PERF_SOUND,  /* plat_sound_update */
+    PLAT_PERF_TEX,    /* texture uploads */
+    PLAT_PERF_MOVIE,  /* movie decode and RGB conversion */
+    PLAT_PERF_OTHER,
+    PLAT_PERF_NPHASE
+};
+
+#ifdef PERF_OFF
+#define plat_perf_frame_begin() ((void)0)
+#define plat_perf_shutdown() ((void)0)
+#define plat_perf_phase_begin(p) ((void)0)
+#define plat_perf_phase_end(p) ((void)0)
+#define plat_perf_credit(p, t) ((void)0)
+#define plat_perf_note_tex(b) ((void)0)
+#define plat_perf_tex_mem(d) ((void)0)
+#define plat_perf_note_sd(b, t) ((void)0)
+#define plat_perf_marker() ((void)0)
+#define plat_perf_movie_active(a) ((void)0)
+#else
+/* Top of every main-loop iteration: closes the previous frame, aggregates, flushes every 5 s. */
+void plat_perf_frame_begin(void);
+/* Final flush; the shutdown path calls it once after the main loop. */
+void plat_perf_shutdown(void);
+void plat_perf_phase_begin(int phase);
+void plat_perf_phase_end(int phase);
+/* Move `ticks` (svcGetSystemTick units) the caller already measured from the open phase to `phase`. */
+void plat_perf_credit(int phase, uint32_t ticks);
+void plat_perf_note_tex(uint32_t bytes);     /* one texture upload */
+void plat_perf_tex_mem(int32_t delta_bytes); /* texture memory created (+) or freed (-) */
+/* One SD read. Any thread. */
+void plat_perf_note_sd(uint32_t bytes, uint32_t ticks);
+void plat_perf_marker(void);                 /* "this felt slow" (L+R+SELECT and the bottom-screen Mark button) */
+void plat_perf_movie_active(int active);     /* tags frames as context "movie" */
+#endif
+
+#ifdef __cplusplus
+}
+#endif
+
+#endif

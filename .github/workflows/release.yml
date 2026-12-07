@@ -1,0 +1,206 @@
+# Release: on a tag v*, build the program in the build container (tools/docker/Dockerfile), check that the
+# .3dsx rebuilds byte for byte, build the standalone builder per OS, and publish a GitHub Release with
+#   ff7-3ds.3dsx   the Homebrew Launcher build
+#   ff7-3ds.cia    the installable title (FBI; starts from the HOME Menu)
+#   ff7-3ds-builder-<version>-linux-x64.zip and -windows-x64.zip
+#                  the standalone builder (PyInstaller onefile with Python and a pinned static ffmpeg inside):
+#                  turns the user's own Steam Edition into the SD card data folder. Built per OS by the
+#                  `builder` matrix job (tools/builder/).
+#   ff7-3ds-builder-<version>.zip   the same two Python scripts for advanced users (needs Python and ffmpeg)
+#   ff7-3ds-<version>-cia-qr.png    FBI QR code of this release's .cia (also embedded in the release notes)
+#   SHA256SUMS
+# No game data is in any of them (the program is the port plus the reconstructed game code; the data is read from
+# the user's SD card; the ffmpeg inside the builders is a GPL build, see THIRD_PARTY_NOTICES.md). The release notes
+# are the tag's section of CHANGELOG.md plus an install section with the QR code. See docs/releasing.md.
+name: release
+
+on:
+  push:
+    tags: ['v*']
+  workflow_dispatch:
+    inputs:
+      version:
+        description: 'Version to build without publishing (for example 0.1.0-alpha.1); a dry run'
+        required: true
+
+permissions:
+  contents: read
+
+concurrency:
+  group: release-${{ github.ref }}
+  cancel-in-progress: false
+
+jobs:
+  build:
+    name: build, verify, package
+    runs-on: ubuntu-24.04
+    timeout-minutes: 90
+    env:
+      VERSION_INPUT: ${{ github.event.inputs.version || github.ref_name }}
+    outputs:
+      version: ${{ steps.version.outputs.version }}
+    steps:
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683 # v4.2.2
+        with:
+          persist-credentials: false
+      - name: Version
+        id: version
+        run: |
+          v="${VERSION_INPUT#v}"
+          case "$v" in
+            *[!0-9A-Za-z.+-]*|"") echo "::error::bad version: $v"; exit 1 ;;
+          esac
+          echo "version=$v" >> "$GITHUB_OUTPUT"
+      - name: The CHANGELOG has a section for this version
+        run: |
+          python3 tools/ci_release.py notes "${{ steps.version.outputs.version }}" > release-notes.md
+          python3 tools/ci_release.py title "${{ steps.version.outputs.version }}" > release-title.txt
+      - name: Build the container image (devkitARM by digest, makerom at a pinned commit, bannertool by sha256)
+        run: docker build -t ff7-3ds-build -f tools/docker/Dockerfile tools/docker
+      - name: Build the .3dsx twice from clean and require the same sha256
+        run: |
+          docker run --rm -e JOBS=4 -v "$PWD:/w" -w /w -u "$(id -u):$(id -g)" ff7-3ds-build sh tools/ci_repro.sh
+      - name: Build the .cia from the same objects
+        run: |
+          docker run --rm -e SOURCE_DATE_EPOCH=1700000000 -v "$PWD:/w" -w /w -u "$(id -u):$(id -g)" \
+            ff7-3ds-build make -j4 cia
+      - name: Package the Python builder zip (advanced users)
+        run: |
+          mkdir -p dist
+          cp ff7-3ds.3dsx ff7-3ds.cia dist/
+          python3 tools/ci_release.py builder-zip "${{ steps.version.outputs.version }}" \
+            "dist/ff7-3ds-builder-${{ steps.version.outputs.version }}.zip"
+          cp release-notes.md release-title.txt dist/
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
+        with:
+          name: release-dist
+          path: dist/
+          if-no-files-found: error
+
+  builder:
+    name: standalone builder (${{ matrix.platform }})
+    needs: build
+    strategy:
+      fail-fast: true
+      matrix:
+        include:
+          - platform: linux-x64
+            os: ubuntu-24.04
+            venvpy: venv/bin/python
+          - platform: windows-x64
+            os: windows-2022
+            venvpy: venv/Scripts/python
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 30
+    defaults:
+      run:
+        shell: bash
+    env:
+      VERSION: ${{ needs.build.outputs.version }}
+    steps:
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683 # v4.2.2
+        with:
+          persist-credentials: false
+      - name: PyInstaller in a venv (the build tool only; nothing of it is vendored)
+        run: |
+          python -m venv venv
+          ${{ matrix.venvpy }} -m pip install --disable-pip-version-check pyinstaller==6.22.3
+      - name: Download the pinned static ffmpeg (sha256 checked), build the onefile builder, zip it
+        run: |
+          ${{ matrix.venvpy }} tools/builder/build.py --version "$VERSION" --platform ${{ matrix.platform }} \
+            --out dist --ffmpeg-cache "$RUNNER_TEMP/ffmpeg"
+          rm -rf "dist/work-${{ matrix.platform }}"
+      - name: Smoke test, the unpacked program starts
+        run: |
+          cd dist
+          python -c "import zipfile,glob; zipfile.ZipFile(glob.glob('ff7-3ds-builder-*.zip')[0]).extractall('x')"
+          exe="$(ls x/*/ff7-3ds-builder*)"
+          chmod +x "$exe"
+          "$exe" --help
+          rm -rf x
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
+        with:
+          name: builder-${{ matrix.platform }}
+          path: dist/ff7-3ds-builder-*.zip
+          if-no-files-found: error
+
+  package:
+    name: QR code, release notes, SHA256SUMS
+    needs: [build, builder]
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    env:
+      VERSION: ${{ needs.build.outputs.version }}
+    steps:
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683 # v4.2.2
+        with:
+          persist-credentials: false
+      - uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093 # v4.3.0
+        with:
+          name: release-dist
+          path: dist
+      - uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093 # v4.3.0
+        with:
+          pattern: builder-*
+          path: dist
+          merge-multiple: true
+      - name: QR code of this release's .cia (segno in a venv; BSD, not vendored)
+        run: |
+          python3 -m venv "$RUNNER_TEMP/qrvenv"
+          "$RUNNER_TEMP/qrvenv/bin/pip" install --disable-pip-version-check segno==1.6.6
+          "$RUNNER_TEMP/qrvenv/bin/python" tools/make_qr.py "$VERSION" "dist/ff7-3ds-$VERSION-cia-qr.png"
+      - name: Add the install section to the release notes
+        run: |
+          tag="v$VERSION"
+          base="https://github.com/${GITHUB_REPOSITORY}/releases/download/$tag"
+          {
+            echo
+            echo "## Install"
+            echo
+            echo "1. Download the builder for your computer (\`ff7-3ds-builder-$VERSION-linux-x64.zip\` or \`-windows-x64.zip\`) and run it. It finds your Steam copy of FINAL FANTASY VII, asks for the SD card and writes the game data. It contains no game data."
+            echo "2. Install the program with FBI (Remote Install, Scan QR Code) by scanning the QR code below, or copy \`ff7-3ds.3dsx\` to \`3ds/ff7-3ds/\` on the card for the Homebrew Launcher. The QR installs the program only."
+            echo
+            echo "![FBI QR code for ff7-3ds.cia $tag]($base/ff7-3ds-$VERSION-cia-qr.png)"
+            echo
+            echo "Direct link for this version: $base/ff7-3ds.cia"
+          } >> dist/release-notes.md
+      - name: SHA256SUMS
+        run: |
+          cd dist
+          python3 ../tools/ci_release.py sums SHA256SUMS ff7-3ds.3dsx ff7-3ds.cia \
+            "ff7-3ds-builder-$VERSION.zip" "ff7-3ds-builder-$VERSION-linux-x64.zip" \
+            "ff7-3ds-builder-$VERSION-windows-x64.zip" "ff7-3ds-$VERSION-cia-qr.png"
+          cat SHA256SUMS
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
+        with:
+          name: release-final
+          path: dist/
+          if-no-files-found: error
+
+  publish:
+    name: publish the GitHub Release
+    needs: [build, package]
+    # A tag push publishes; a manual run only builds (the dry run).
+    if: github.event_name == 'push' && startsWith(github.ref, 'refs/tags/v')
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093 # v4.3.0
+        with:
+          name: release-final
+          path: dist
+      - name: Create the release
+        env:
+          GH_TOKEN: ${{ github.token }}
+          VERSION: ${{ needs.build.outputs.version }}
+        run: |
+          prerelease=""
+          case "$VERSION" in *-*) prerelease="--prerelease" ;; esac
+          cd dist
+          gh release create "$GITHUB_REF_NAME" --repo "$GITHUB_REPOSITORY" \
+            --title "$(cat release-title.txt)" --notes-file release-notes.md --verify-tag $prerelease \
+            ff7-3ds.3dsx ff7-3ds.cia "ff7-3ds-builder-${VERSION}-linux-x64.zip" \
+            "ff7-3ds-builder-${VERSION}-windows-x64.zip" "ff7-3ds-builder-${VERSION}.zip" \
+            "ff7-3ds-${VERSION}-cia-qr.png" SHA256SUMS

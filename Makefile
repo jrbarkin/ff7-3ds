@@ -1,0 +1,141 @@
+# FF7-3DS: the ff7-pc-decomp game code built natively for the Nintendo 3DS.
+# Run inside the pinned devkitARM container: tools/dkp make -j16
+#
+#   make            link ff7-3ds.3dsx (the Homebrew Launcher build)
+#   make cia        build ff7-3ds.cia (installable from the HOME Menu with FBI): needs makerom and bannertool,
+#                   which the build container (tools/docker/Dockerfile) has
+#   make compile    compile every object, no link (use -k to see all failures)
+#   make objs FILES="game/src/lib/src/file/file.cpp port/3ds/shell_main.c"
+#                   compile just those files
+#   make clean
+
+ifeq ($(strip $(DEVKITARM)),)
+$(error DEVKITARM is not set: run through tools/dkp, see docs/build.md)
+endif
+include $(DEVKITARM)/3ds_rules
+
+TARGET  := ff7-3ds
+# Debug switches change compile flags, so each variant gets its own object directory: switching
+# between release, MEMDEBUG=1 and EXTRA_DEFS builds never reuses stale objects.
+# e.g. MEMDEBUG=1 EXTRA_DEFS="-DINPUT_TRACE" builds in build/target-memdebug-INPUT_TRACE.
+empty   :=
+space   := $(empty) $(empty)
+VARIANT := $(strip $(if $(filter 1,$(MEMDEBUG)),memdebug) $(subst -D,,$(EXTRA_DEFS)))
+BUILD   := build/target$(if $(VARIANT),-$(subst =,_,$(subst $(space),-,$(VARIANT))))
+TOOLS   := $(DEVKITPRO)/tools/bin
+
+# Each area lists the decomp files it removes from the 3DS build, one path per line, in
+# port/exclude/<area>.txt. A file is excluded only when the port replaces all of its uses.
+EXCLUDES  := $(shell cat port/exclude/*.txt 2>/dev/null | sed -e 's/\#.*//' -e 's/[[:space:]]*$$//' | grep -v '^$$')
+GAME_SRC  := $(filter-out $(EXCLUDES),$(shell find game/src -name '*.cpp' | LC_ALL=C sort))
+PORT_C    := $(shell find port/3ds -name '*.c' | LC_ALL=C sort)
+PORT_CXX  := $(shell find port/3ds -name '*.cpp' | LC_ALL=C sort)
+# Vendored third-party C (single-file libraries), each with its license recorded in THIRD_PARTY_NOTICES.md.
+TP_C      := $(shell find port/third_party -name '*.c' 2>/dev/null | LC_ALL=C sort)
+SHADERS   := $(shell find port/shaders -name '*.v.pica' | LC_ALL=C sort)
+
+SHADER_OBJS := $(patsubst port/shaders/%.v.pica,$(BUILD)/shaders/%_shbin.o,$(SHADERS))
+SHADER_HDRS := $(patsubst port/shaders/%.v.pica,$(BUILD)/shaders/%_shbin.h,$(SHADERS))
+OBJS := $(GAME_SRC:%=$(BUILD)/obj/%.o) $(PORT_C:%=$(BUILD)/obj/%.o) $(PORT_CXX:%=$(BUILD)/obj/%.o) \
+        $(TP_C:%=$(BUILD)/obj/%.o) $(SHADER_OBJS)
+
+ARCH    := -march=armv6k -mtune=mpcore -mfloat-abi=hard -mtp=soft
+# x86 semantics the decomp relies on: signed char, wrapping signed arithmetic, type-punned
+# loads, and code that tolerates reads near address zero.
+COMMON  := $(ARCH) -O2 -g -mword-relocations -ffunction-sections -fdata-sections \
+           -fsigned-char -fwrapv -fno-strict-aliasing -fno-delete-null-pointer-checks \
+           -D__3DS__ -DFF7_3DS -include port/include/prelude.h
+# make EXTRA_DEFS="-DGFX_DUMP_TEXTURES": extra preprocessor switches for debug builds.
+COMMON  += $(EXTRA_DEFS)
+# make MEMDEBUG=1: heap checker (port/3ds/shell_memdebug.c) wrapping newlib's allocators.
+MEMDEBUG_LDFLAGS :=
+ifeq ($(MEMDEBUG),1)
+COMMON  += -DFF7_3DS_MEMDEBUG
+MEMDEBUG_LDFLAGS := -Wl,--wrap=_malloc_r,--wrap=_free_r,--wrap=_realloc_r,--wrap=_calloc_r,--wrap=_memalign_r \
+                    -Wl,--wrap=malloc,--wrap=free,--wrap=calloc,--wrap=realloc
+endif
+INCLUDE := -Iport/include -Iport/3ds -Igame/include -Igame/include/ff7 -Igame/include/lib \
+           -Igame/include/decomp -I$(CTRULIB)/include -I$(DEVKITPRO)/portlibs/3ds/include \
+           -Iport/third_party -I$(BUILD)/shaders
+# The decomp relies on MSVC's global layout: some buffers are a 1-byte head global followed by a tail
+# global, and some code indexes past one table into the next. Keep each file's globals contiguous and
+# in declaration order: no per-variable data sections, no top-level reordering.
+GAME_CXXFLAGS := $(COMMON) $(INCLUDE) -std=gnu++98 -fpermissive -w -fno-exceptions -fno-rtti \
+                 -fno-data-sections -fno-toplevel-reorder
+PORT_CFLAGS   := $(COMMON) $(INCLUDE) -std=gnu11 -Wall -Wno-unused-function
+TP_CFLAGS     := $(COMMON) $(INCLUDE) -std=gnu11 -w
+PORT_CXXFLAGS := $(COMMON) $(INCLUDE) -std=gnu++17 -Wall -fno-exceptions -fno-rtti
+LDFLAGS := -specs=3dsx.specs -g $(ARCH) -Wl,--gc-sections -Wl,-Map,$(BUILD)/$(TARGET).map $(MEMDEBUG_LDFLAGS)
+LIBDIRS := -L$(CTRULIB)/lib -L$(DEVKITPRO)/portlibs/3ds/lib
+# The CIA's title id, unique among homebrew (config/ff7-3ds.rsf).
+UNIQUE_ID  := 0xF7F73
+MAKEROM    ?= makerom
+BANNERTOOL ?= bannertool
+PYTHON     ?= python3
+ART        := build/art
+LIBS    := -lcitro2d -lcitro3d -ltheoradec -lvorbisidec -logg -lctru -lm
+
+.PHONY: all cia compile objs clean
+.SUFFIXES:
+
+all: $(TARGET).3dsx
+
+compile: $(OBJS)
+
+objs: $(patsubst %,$(BUILD)/obj/%.o,$(FILES))
+
+$(BUILD)/obj/game/%.cpp.o: game/%.cpp | $(SHADER_HDRS)
+	@mkdir -p $(@D)
+	@$(CXX) -MMD -MP $(GAME_CXXFLAGS) -c $< -o $@ || (echo "FAILED: $<" && false)
+
+$(BUILD)/obj/port/third_party/%.c.o: port/third_party/%.c
+	@mkdir -p $(@D)
+	@$(CC) -MMD -MP $(TP_CFLAGS) -c $< -o $@ || (echo "FAILED: $<" && false)
+
+$(BUILD)/obj/port/%.c.o: port/%.c | $(SHADER_HDRS)
+	@mkdir -p $(@D)
+	@$(CC) -MMD -MP $(PORT_CFLAGS) -c $< -o $@ || (echo "FAILED: $<" && false)
+
+$(BUILD)/obj/port/%.cpp.o: port/%.cpp | $(SHADER_HDRS)
+	@mkdir -p $(@D)
+	@$(CXX) -MMD -MP $(PORT_CXXFLAGS) -c $< -o $@ || (echo "FAILED: $<" && false)
+
+$(BUILD)/shaders/%.shbin: port/shaders/%.v.pica
+	@mkdir -p $(@D)
+	$(TOOLS)/picasso -o $@ $<
+
+$(BUILD)/shaders/%_shbin.o $(BUILD)/shaders/%_shbin.h: $(BUILD)/shaders/%.shbin
+	cd $(BUILD)/shaders && $(TOOLS)/bin2s -a 4 -H $*_shbin.h $*.shbin | $(AS) -o $*_shbin.o
+
+$(BUILD)/$(TARGET).elf: $(OBJS)
+	$(CXX) $(LDFLAGS) $(OBJS) $(LIBDIRS) $(LIBS) -o $@
+
+# The icon, the HOME Menu banner image and its sound are generated by tools/make_banner.py (original art).
+$(ART)/icon.png: tools/make_banner.py
+	@mkdir -p $(ART)
+	$(PYTHON) tools/make_banner.py $(ART)
+
+$(ART)/banner.png $(ART)/banner.wav: $(ART)/icon.png
+	@:
+
+$(BUILD)/$(TARGET).smdh: $(ART)/icon.png
+	@mkdir -p $(@D)
+	$(TOOLS)/smdhtool --create "FF7-3DS" "Native 3DS port of the FF7 PC source" "ff7-3ds" $< $@
+
+$(TARGET).3dsx: $(BUILD)/$(TARGET).elf $(BUILD)/$(TARGET).smdh
+	$(TOOLS)/3dsxtool $< $@ --smdh=$(BUILD)/$(TARGET).smdh
+
+# The CIA: the same program as an installable title (no RomFS: the data is read from the SD card, as the .3dsx does).
+$(BUILD)/$(TARGET).bnr: $(ART)/banner.png $(ART)/banner.wav
+	$(BANNERTOOL) makebanner -i $(ART)/banner.png -a $(ART)/banner.wav -o $@
+
+$(TARGET).cia: $(BUILD)/$(TARGET).elf $(BUILD)/$(TARGET).smdh $(BUILD)/$(TARGET).bnr config/ff7-3ds.rsf
+	$(MAKEROM) -f cia -o $@ -elf $< -rsf config/ff7-3ds.rsf -icon $(BUILD)/$(TARGET).smdh \
+		-banner $(BUILD)/$(TARGET).bnr -target t -DAPP_UNIQUE_ID=$(UNIQUE_ID)
+
+cia: $(TARGET).cia
+
+clean:
+	rm -rf $(BUILD) $(ART) $(TARGET).3dsx $(TARGET).cia
+
+-include $(OBJS:.o=.d)

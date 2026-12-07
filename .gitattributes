@@ -1,0 +1,17 @@
+# Normalise line endings; Git decides text versus binary.
+* text=auto
+
+# Binary files.
+*.png binary
+*.jpg binary
+*.gif binary
+*.ico binary
+
+# Shell scripts must keep LF line endings.
+*.sh text eol=lf
+tools/dkp text eol=lf
+
+# The vendored decomp is not this project's code: keep it out of the repository's language statistics.
+game/** linguist-vendored
+# Documentation and its pictures.
+docs/** linguist-documentation

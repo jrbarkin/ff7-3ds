@@ -1,0 +1,15 @@
+{"steps": [
+  {"wait_log": "START OF CREDITS", "timeout": 60},
+  {"wait": 4},
+  {"read_state": ["module", "frames", "input"]},
+  {"press": "START", "seconds": 0.3},
+  {"wait_state": {"module": "title_menu"}, "timeout": 30},
+  {"wait": 3},
+  {"read_state": ["module", "menu", "input", "frames"]},
+  {"press": "DOWN", "seconds": 0.3},
+  {"wait": 1},
+  {"read_state": ["menu", "input"]},
+  {"press": "A", "seconds": 0.5},
+  {"wait": 3},
+  {"read_state": ["module", "menu", "field", "save", "input"]}
+]}

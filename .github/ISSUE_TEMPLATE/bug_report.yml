@@ -1,0 +1,62 @@
+name: Bug report
+description: Something crashes, looks wrong or behaves differently from the PC game
+labels: [bug]
+body:
+  - type: markdown
+    attributes:
+      value: |
+        Thanks for the report. FF7-3DS is an early alpha: the game beyond the first battle has not been played
+        through, so check [docs/backlog.md](https://github.com/jrbarkin/ff7-3ds/blob/main/docs/backlog.md) for
+        known issues first. **Do not attach game data, saves, firmware dumps or retail screenshots.**
+  - type: dropdown
+    id: where
+    attributes:
+      label: Where did you run it?
+      options:
+        - Real console
+        - Azahar (emulator)
+        - Another emulator (say which below)
+    validations:
+      required: true
+  - type: input
+    id: console
+    attributes:
+      label: Console model and region
+      description: For example New 3DS XL (USA), New 2DS XL (EUR), Old 3DS (JPN). For an emulator, its name and version.
+    validations:
+      required: true
+  - type: input
+    id: firmware
+    attributes:
+      label: Firmware and Luma3DS version
+      description: For example 11.17.0-50U and Luma3DS 13.1.2. Say whether you used the .3dsx or the .cia.
+    validations:
+      required: true
+  - type: input
+    id: build
+    attributes:
+      label: Release or commit
+      description: The release (for example v0.1.0-alpha.1) or the commit you built. The first line of ff7.log names the build.
+    validations:
+      required: true
+  - type: textarea
+    id: steps
+    attributes:
+      label: Steps to reproduce
+      description: Where in the game, what you pressed, what you expected and what happened instead. A save is not needed.
+    validations:
+      required: true
+  - type: textarea
+    id: logs
+    attributes:
+      label: Logs
+      description: |
+        Attach `sdmc:/3ds/ff7-3ds/ff7.log` (the game's own log; the last lines show what it was doing) and, for
+        slowness, the frame-timing files `sdmc:/3ds/ff7-3ds/perf/session-*.csv`. Paste short excerpts here and drag
+        longer files into the box.
+      render: text
+  - type: textarea
+    id: more
+    attributes:
+      label: Anything else
+      description: Whether it also happens in the PC game, screenshots of your own capture (not retail art you copied from elsewhere), and what you already tried.

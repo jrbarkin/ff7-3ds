@@ -1,0 +1,199 @@
+# Testing in Azahar
+
+Tools: `tools/azahar_run.py` (launch, screens, input, scenarios, GDB), `tools/frame_compare.py`
+(PC reference comparison), `tools/azahar_boot.sh` (the older shell boot script).
+Python 3 stdlib plus Pillow; `import` (ImageMagick) for X screenshots; libX11/libXtst for input.
+
+## Launch and isolation
+
+`AzaharRun` makes a reflinked copy of the profile template
+(`~/.local/share/ff7-3ds/azahar-profile`, never modified), starts a private Xvfb (`-displayfd`, free
+display, 1280x1024) and Azahar fullscreen. Runs are safe in parallel: each run also gets its own reflinked copy of the SD data folder, because the game writes its primitive mesh bank (`*.P` files) into it at boot.
+
+The profile is about 2 GB. The copy goes next to the template (`~/.local/share/ff7-3ds/run-tmp`,
+override with `AZAHAR_RUN_TMP`) because that filesystem supports reflinks; copying into the
+quota-limited tmpfs `/tmp` fails. `tools/azahar_boot.sh` now does the same. Xvfb and Azahar get a
+per-run `TMPDIR` for the same reason (xkbcomp fails to start Xvfb when `/tmp` is full; Xvfb start is
+also retried).
+
+Environment: `AZAHAR_VALIDATION` (folder with `squashfs-root/AppRun` and `xvfb/`), `AZAHAR_PROFILE`,
+`AZAHAR_LOG_FILTER` (default `*:Info Debug.Emulated:Debug`, so MEMDEBUG reports show up).
+
+Outputs in the run folder: `top-NNN.png`/`bottom-NNN.png` (or `-<name>`), `ff7.log` (the game's
+`plat_log`), `azahar_log.txt`, `texdump/` and `save/` if the game wrote them, `xvfb.log`,
+`azahar.stdout`, `report.json`, `gdb-backtrace.txt` when requested.
+
+## Screens
+
+The run profile's `qt-config.ini` gets a custom layout (`layout_option` 6, top 400x240 at 0,0,
+bottom 320x240 at 40,240, linear filtering off) and a magenta background (`[Renderer] bg_*`).
+Azahar draws the layout into a viewport cleared to magenta; the harness finds the viewport as the
+bounding box of the magenta and crops the screens at the configured offsets, native 1:1 scale. It
+checks the magenta margins around the screens and raises if the layout is not what it expects.
+Observed on this build: the viewport on the 1280x1024 screen was 853x512 at (214,231), so the top
+screen was at (214,231) and the bottom at (254,471); the crops are exact 400x240 and 320x240.
+
+## Input
+
+XTest key and mouse events through ctypes. Azahar's default keyboard profile (read from the template
+`qt-config.ini`, `profiles\1\button_*`, Qt key code = ASCII upper case):
+
+| 3DS | key | 3DS | key |
+| --- | --- | --- | --- |
+| A | a | D-pad up/down/left/right | t / g / f / h |
+| B | s | Circle Pad | arrow keys (`CPAD_UP` ...) |
+| X | z | L / R | q / w |
+| Y | x | ZL / ZR | 1 / 2 |
+| Start / Select | m / n | | |
+
+Touch is a mouse click inside the bottom-screen rectangle (`tap(x, y)`, 320x240 coordinates).
+Observed: pressing START during the credits logged `END OF CREDITS!!!`; the same run without input
+did not. Touch was injected but no run observed a game reaction to it, since the credits ignore it.
+
+## Scenarios
+
+```
+tools/azahar_run.py run ff7-3ds.3dsx OUTDIR --scenario tools/scenarios/credits_smoke.json
+```
+
+JSON: `{"steps": [...]}`, one operation per step, run in order, stopping at the first failure:
+
+| step | meaning |
+| --- | --- |
+| `{"wait": 2.5}` | sleep |
+| `{"wait_log": "regex", "timeout": 30}` | wait for the regex in `ff7.log`; fails on timeout |
+| `{"press": "A"}` or `{"press": ["A","UP"], "seconds": 0.25}` | hold buttons then release (`hold` is an alias) |
+| `{"tap": [x, y], "seconds": 0.25}` | touch the bottom screen |
+| `{"screenshot": "name", "full": true}` | `top-name.png`, `bottom-name.png` (and `full-name.png`) |
+| `{"read_state": ["module", "field_id"]}` | read decomp globals through the GDB stub; the values go into the step's `state` in `report.json` (see Game state) |
+| `{"wait_state": {"module": "field"}, "timeout": 60}` | poll until every named reader has the value (string case-insensitive, ints/hex numeric, a list means any of); fails on timeout with the last values |
+
+`report.json` has per-step `ok`, `error`, `match`, `files`, `t_start` and `duration`. Exit status is
+non-zero if a step failed. Without `--scenario` the CLI runs for `--seconds` and takes a screenshot
+every `--shot-every` seconds. Library use: `with AzaharRun(x, out) as run: run.wait_log(...);
+run.press("A"); run.tap(160, 120); run.screenshot("name")`.
+
+## Game state (no pixels)
+
+`tools/azahar_state.py` reads decomp globals from the running emulator. A scenario containing a
+`read_state` or `wait_state` step makes `azahar_run.py` start Azahar with the GDB stub (as for
+backtraces; the two are mutually exclusive since the stub takes one client) and attach from Python
+with a small GDB remote-protocol client, no gdb process. Symbols are parsed from
+`build/target/ff7-3ds.elf` (override `--elf`), so build first and keep the ELF in step with the 3DSX.
+Each read sends Ctrl-C, issues `m addr,len` packets and resumes: a few ms of emulated time. The same
+works from the CLI against a stub that is already running: `tools/azahar_state.py --port N module menu`
+(`--list` shows the readers).
+
+Readers (groups in brackets expand to several): `module_id`/`module` (g_EngineGameMode and its
+GameMode name, e.g. credits, title_menu, field), `module_frame_fn`/`module_frame` (activeModule.frame
+callback address and symbol, e.g. `Menu_ModuleFrame`), `prev_module_id`, `field_id`
+(g_FieldCurrentMapId), `field_name` (g_FieldCurrentMapName), `location_id`, `party` (gSavemap.party),
+`gil`, `play_seconds`, `play_clock`, `story_progress`, `menu_module_id`, `menu_module_active`,
+`menu_top_level_active`, `menu_overlay_active`, `menu_cursor` (g_MenuMainCursorIndex, not the title
+menu cursor), `menu_new_game_chosen`, `menu_exit_requested`, `input_held`, `input_pressed`
+(g_InputHeldMask/g_InputPressedMask), `frame_field`, `frame_menu`, `frame_battle`. Groups: `module`,
+`menu`, `input`, `frames`, `save`, `field`, `all`. To add one, add a `reader(...)` line (symbol,
+offset, size, decoder).
+
+Observed on this build (runs `state-2`): at the credits `module` is `credits`
+(`Credits_ModuleFrame`); after START `wait_state {"module": "title_menu"}` succeeded, with
+`module_frame` first `GameModeDispatcher_Frame` and then `Menu_ModuleFrame`, `menu_module_id` 16,
+`menu_module_active` 1. Scenario `tools/scenarios/state_title.json` does this and then presses
+DOWN and A. In that one run the game reached `module` field, `field_name` `md1stin\md1stin`,
+`field_id` 116, `party` [0,255,255], `gil` 240. A second run of the same A press without the stub
+(beacon scenario, press A only) did not reach the field, so that is not reproducible evidence: the
+stub's halts change timing. Input masks read 0 in every sample, all taken after the button was released; I did not sample while holding.
+
+The stub halts Azahar at launch, so state steps only work in runs started by the harness; the CPU
+runs freely between reads.
+
+### State beacon (optional, no stub)
+
+`port/3ds/shell_beacon.c`, built only with `EXTRA_DEFS="-DSTATE_BEACON"`, logs one line when the
+module, field id or menu state changes, e.g. `BEACON f=73 module=20:title_menu field=0 menu=16/1/1/0`
+(menu = module id/active/overlay/new-game-chosen). `{"wait_log": "BEACON .* module=20:title_menu"}`
+then waits for progress without the stub. PORT-STUB(state): `plat_state_beacon()` must be called once
+per frame and nothing calls it yet; the hook is a `#ifdef STATE_BEACON` block calling it at the top of
+`plat_input_poll()` in `port/3ds/input_3ds.c` (called once per game frame; `shell_yield_frame` is not,
+it only runs while paused). Observed with that hook applied locally (run `state-5`,
+`tools/scenarios/state_beacon.json`): credits at frame 1, `title_menu` at about frame 72, menu state
+`16/1/1/0` one frame later.
+
+## GDB backtraces (hangs)
+
+```
+tools/azahar_run.py run ff7-3ds.3dsx OUTDIR --gdb-backtrace 8 --seconds 30
+```
+
+Azahar is started with `[Debugging] use_gdbstub=true` and a free `gdbstub_port` (the keys are those
+of the template profile). Emulation waits for a debugger, so the harness attaches `arm-none-eabi-gdb`
+from the devkitARM container (`tools/dkp`, run with `DKP_NETWORK=host DKP_STDIN=1`; the default stays
+`--network=none`) against `build/target/ff7-3ds.elf`, issues `continue &`, waits AT_SECONDS, then
+`interrupt`, `info threads` and `thread apply all bt full` into `gdb-backtrace.txt`. AT_SECONDS counts
+from `continue`, not from the Azahar launch. `--gdb-delay` (default 4 s) is the wait before attaching.
+Interactive use: `AZAHAR_GDB=1 tools/azahar_boot.sh ...` then gdb with `target remote :24689`.
+The binary's `$DEVKITARM/bin` is not on the container PATH; call gdb through `sh -c`.
+
+## Frame comparison
+
+```
+tools/frame_compare.py top-001.png pc_reference.png --out cmp.png [--grid 4x3] [--ref-crop L,T,R,B]
+```
+
+The port frame is the top screen; the game area is cropped at x=40..360. The PC frame is scaled to
+320x240 (use `--ref-crop` to strip a window frame first). Prints PSNR, a block-wise SSIM-lite and
+the same per region of a grid, and writes a PC | port | difference (x4) PNG. It measures, it does not
+gate.
+
+For PC reference frames, drive the Steam Edition with the tools in [testing-pc.md](testing-pc.md); `tools/paired_run.py` calls `frame_compare.py` for every pair of screenshots.
+
+## The CIA
+
+Azahar refuses to run a `.cia` directly (it asks to install it first), so `tools/ci_cia_azahar.py ff7-3ds.cia OUTDIR`
+installs it through the harness (answering the question with XTest) and then runs a scenario (default
+`tools/scenarios/to_first_field.json`) on the installed title's content file. See [releasing.md](releasing.md).
+
+## README media
+
+`tools/readme_media.py` regenerates the README's pictures in `docs/media/` from a real run, and nothing else
+produces them.
+
+```
+tools/dkp make -j6
+python3 tools/readme_media.py capture ~/.local/share/ff7-3ds/runs/media-1     # about 5 minutes in Azahar
+python3 tools/readme_media.py compose ~/.local/share/ff7-3ds/runs/media-1 --pc <PC dialogue capture>.png
+```
+
+`capture` runs `tools/scenarios/media_capture.json` through `tools/transition_check.py run` (the `azahar_run.py`
+harness plus its 0.1 s burst, which records the battle swirl): title, the opening movie, the first field, a
+dialogue box, the swirl, the battle with the command menu open, and the field again with the companion UI
+showing the party and items. `compose` builds each "3DS frame" (the 400x240 top screen above the 320x240 bottom
+screen on a dark background, scaled 2x with nearest-neighbour), the banner, the 1280x640 social preview and one
+PC-versus-3DS comparison of the same dialogue frame. The PC frame is a capture of the owner's Steam copy taken
+with the tools in [testing-pc.md](testing-pc.md) (`tools/scenarios/text_pc_dialogue_menu.json`). The same run
+folder always gives the same bytes, and every file is under 300 KB, which `tools/publication_scan.py` enforces
+(only `docs/media/*.png` may be binary). Only captures of the port are committed, never game asset files.
+
+## Process and disk hygiene
+
+The harness must never leave Azahar, Xvfb or profile copies behind.
+
+- `tools/azahar_run.py` starts Xvfb and Azahar in their own sessions with `PR_SET_PDEATHSIG`
+  (SIGKILL), kills their process groups in `stop()`, at exit, and on SIGTERM, SIGINT and SIGHUP, and
+  starts a detached janitor (`azahar_reap.py --watch`) that kills them and removes the run's
+  profile copy even if the runner is SIGKILLed. Outputs in the out folder are kept; the profile copy
+  is always removed (unless the caller asks to keep it). `transition_check.py`, `scroll_run.py`,
+  `readme_media.py` and `ci_cia_azahar.py` inherit this through `AzaharRun`.
+- `tools/azahar_boot.sh` has the same guarantees (`trap` on EXIT INT TERM HUP, a pdeath exec
+  wrapper, a janitor).
+- `tools/azahar_reap.py` lists stale state; it is a dry run unless `--yes` is given:
+
+  ```
+  python3 tools/azahar_reap.py --max-age 2          # list (hours; default 2)
+  python3 tools/azahar_reap.py --max-age 6 --yes    # act
+  ```
+
+  It targets Azahar/Xvfb processes whose HOME or TMPDIR is under `~/.local/share/ff7-3ds/run-tmp`
+  or `run-profiles`, and `ff7-azahar.*` folders there, older than the limit. Anything under
+  `live-*` (a visible owner session) is never touched, nor `azahar-profile` or `sd-data`.
+  `azahar_run.py` runs this quietly for leftovers older than 6 h at the start of each run.

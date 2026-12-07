@@ -1,0 +1,14 @@
+{
+ "exe": "ff7_en",
+ "image_base": 4194304,
+ "annotated_globals": 10879,
+ "anchors": 1453,
+ "clusters": [
+  {
+   "delta": 0,
+   "first": 8086968,
+   "last": 10078224,
+   "anchors": 1453
+  }
+ ]
+}

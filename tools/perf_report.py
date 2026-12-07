@@ -1,0 +1,280 @@
+#!/usr/bin/env python3
+"""Read FF7-3DS performance session CSVs (docs/performance-logging.md).
+
+  tools/perf_report.py session-*.csv            report for one or more sessions (merged)
+  tools/perf_report.py --compare A.csv B.csv    per-context diff of two sessions (B minus A)
+  tools/perf_report.py a.csv --png out.png      also render charts (needs Pillow)
+
+Rows are second (one per context per second), spike (a frame over 100 ms) and marker records.
+"""
+import argparse
+import csv
+import sys
+from collections import defaultdict
+
+PHASES = ["input", "game", "render", "wait", "sound", "tex", "movie", "other"]
+
+
+def num(v):
+    try:
+        return float(v)
+    except (TypeError, ValueError):
+        return None
+
+
+def load(path):
+    """Returns (meta dict, rows list of dict)."""
+    meta, lines = {}, []
+    with open(path, newline="", errors="replace") as f:
+        for line in f:
+            if line.startswith("#"):
+                body = line[1:].strip()
+                if "=" in body:
+                    for part in body.split():
+                        if "=" in part:
+                            k, v = part.split("=", 1)
+                            meta[k] = v
+                    if body.startswith("build="):
+                        meta["build"] = body[len("build="):]
+                continue
+            lines.append(line)
+    rows = [r for r in csv.DictReader(lines) if r.get("kind") in ("second", "spike", "marker")]
+    for r in rows:
+        r["_f"] = {k: num(v) for k, v in r.items() if k not in ("kind", "ctx", "note", None)}
+    return meta, rows
+
+
+def pct_weighted(vals, weights, q):
+    """Weighted percentile of per-second percentiles (an approximation across seconds)."""
+    pairs = sorted((v, w) for v, w in zip(vals, weights) if v is not None and w)
+    total = sum(w for _, w in pairs)
+    if not total:
+        return 0.0
+    acc = 0.0
+    for v, w in pairs:
+        acc += w
+        if acc >= total * q:
+            return v
+    return pairs[-1][0]
+
+
+def contexts(rows, by_sub=False):
+    """Aggregate second rows per context (class, or class:sub with by_sub)."""
+    agg = defaultdict(lambda: {"frames": 0, "span": 0.0, "over": 0, "max": 0.0, "p50": [], "p95": [], "w": [],
+                               "ph": defaultdict(float), "ovh": 0.0, "sd_kb": 0.0, "sd_ms": 0.0, "tex_n": 0.0,
+                               "tex_kb": 0.0, "budget": 0.0, "secs": 0})
+    for r in rows:
+        if r["kind"] != "second":
+            continue
+        f = r["_f"]
+        key = r["ctx"] + (":%d" % f["sub"] if by_sub and f.get("sub") else "")
+        a = agg[key]
+        n = f["frames"] or 0
+        a["frames"] += n
+        a["span"] += f["span_ms"] or 0
+        a["over"] += f["over"] or 0
+        a["max"] = max(a["max"], f["max_ms"] or 0)
+        a["p50"].append(f["p50_ms"])
+        a["p95"].append(f["p95_ms"])
+        a["w"].append(n)
+        for p in PHASES:
+            a["ph"][p] += (f[p + "_ms"] or 0) * n
+        a["ovh"] += (f["ovh_us"] or 0) * n
+        a["sd_kb"] += f["sd_kb"] or 0
+        a["sd_ms"] += f["sd_ms"] or 0
+        a["tex_n"] += f["tex_n"] or 0
+        a["tex_kb"] += f["tex_kb"] or 0
+        a["budget"] = f["budget_ms"] or a["budget"]
+        a["secs"] += 1
+    return agg
+
+
+def summarize(a):
+    n = a["frames"] or 1
+    return {
+        "frames": a["frames"],
+        "fps": a["frames"] / (a["span"] / 1000.0) if a["span"] else 0.0,
+        "p50": pct_weighted(a["p50"], a["w"], 0.5),
+        "p95": pct_weighted(a["p95"], a["w"], 0.95),
+        "max": a["max"],
+        "over_pct": 100.0 * a["over"] / n,
+        "budget": a["budget"],
+        "ph": {p: a["ph"][p] / n for p in PHASES},
+        "ovh_us": a["ovh"] / n,
+    }
+
+
+def top_phases(ph, k=3):
+    items = sorted(ph.items(), key=lambda kv: -kv[1])[:k]
+    return " ".join("%s %.1f" % (p, v) for p, v in items if v >= 0.05)
+
+
+def print_table(rows, by_sub):
+    agg = contexts(rows, by_sub)
+    print("%-14s %7s %6s %7s %7s %8s %6s %7s  %s" % ("context", "frames", "fps", "p50 ms", "p95 ms", "max ms", "budget",
+                                                      "%over", "top phases (mean ms/frame)"))
+    for key in sorted(agg, key=lambda k: -agg[k]["frames"]):
+        s = summarize(agg[key])
+        print("%-14s %7d %6.1f %7.1f %7.1f %8.1f %6.1f %6.1f%%  %s" % (key, s["frames"], s["fps"], s["p50"], s["p95"],
+                                                                       s["max"], s["budget"], s["over_pct"],
+                                                                       top_phases(s["ph"])))
+
+
+def print_spikes(rows, n=10):
+    sp = sorted((r for r in rows if r["kind"] == "spike"), key=lambda r: -(r["_f"]["max_ms"] or 0))[:n]
+    total = sum(1 for r in rows if r["kind"] == "spike")
+    print("\nTop %d spikes (of %d), frame over 100 ms" % (len(sp), total))
+    if not sp:
+        print("  none")
+    for r in sp:
+        f = r["_f"]
+        ph = " ".join("%s %.1f" % (p, f[p + "_ms"]) for p in PHASES if (f[p + "_ms"] or 0) >= 0.05)
+        print("  t=%5ds %-9s sub=%-5d %8.1f ms  %s" % (f["t_s"], r["ctx"], f["sub"] or 0, f["max_ms"], ph))
+
+
+def print_markers(rows):
+    mk = [r for r in rows if r["kind"] == "marker"]
+    sec = [r for r in rows if r["kind"] == "second"]
+    print("\nMarkers (%d)" % len(mk))
+    for r in mk:
+        t = r["_f"]["t_s"]
+        near = [s for s in sec if abs(s["_f"]["t_s"] - t) <= 2]
+        spikes = [s for s in rows if s["kind"] == "spike" and abs(s["_f"]["t_s"] - t) <= 2]
+        worst = max((s["_f"]["p95_ms"] or 0 for s in near), default=0)
+        fps = [s["_f"]["frames"] / (s["_f"]["span_ms"] / 1000.0) for s in near if s["_f"]["span_ms"]]
+        print("  t=%5ds %-9s sub=%-5d %s  | +-2s: fps %s, worst p95 %.1f ms, %d spike(s)" % (
+            t, r["ctx"], r["_f"]["sub"] or 0, r.get("note", ""),
+            "%.1f-%.1f" % (min(fps), max(fps)) if fps else "n/a", worst, len(spikes)))
+
+
+def print_memory(rows, meta):
+    sec = [r for r in rows if r["kind"] == "second"]
+    if not sec:
+        return
+    heap = max(r["_f"]["heap_kb"] or 0 for r in sec)
+    tex = max(r["_f"]["tex_mem_kb"] or 0 for r in sec)
+    lin = min(r["_f"]["linear_free_kb"] if r["_f"]["linear_free_kb"] is not None else 1e12 for r in sec)
+    ovh_n = sum(r["_f"]["frames"] for r in sec)
+    ovh = sum((r["_f"]["ovh_us"] or 0) * r["_f"]["frames"] for r in sec) / ovh_n if ovh_n else 0
+    print("\nMemory high-water marks: heap in use %d KB, texture memory %d KB, linear free low point %d KB" % (heap, tex, lin))
+    print("Logging overhead: %.1f us per frame (%.3f ms)" % (ovh, ovh / 1000.0))
+
+
+def compare(pa, pb, by_sub):
+    ma, ra = load(pa)
+    mb, rb = load(pb)
+    print("A: %s (%s, %s)\nB: %s (%s, %s)" % (pa, ma.get("console", "?"), ma.get("build", "?"), pb,
+                                                 mb.get("console", "?"), mb.get("build", "?")))
+    aa, ab = contexts(ra, by_sub), contexts(rb, by_sub)
+    print("\n%-14s %14s %14s %14s %14s %14s" % ("context", "fps A->B", "p50 ms", "p95 ms", "max ms", "%over"))
+    for key in sorted(set(aa) | set(ab)):
+        if key not in aa or key not in ab:
+            print("%-14s only in %s" % (key, "A" if key in aa else "B"))
+            continue
+        x, y = summarize(aa[key]), summarize(ab[key])
+        print("%-14s %6.1f->%-6.1f %6.1f->%-6.1f %6.1f->%-6.1f %6.1f->%-6.1f %5.1f->%-5.1f" % (
+            key, x["fps"], y["fps"], x["p50"], y["p50"], x["p95"], y["p95"], x["max"], y["max"], x["over_pct"],
+            y["over_pct"]))
+        d = {p: y["ph"][p] - x["ph"][p] for p in PHASES}
+        moved = sorted(d.items(), key=lambda kv: -abs(kv[1]))[:3]
+        print("%-14s   phase change (ms/frame): %s" % ("", " ".join("%s %+.2f" % (p, v) for p, v in moved if abs(v) >= 0.05)))
+    print("\nspikes A %d, B %d; markers A %d, B %d" % (
+        sum(r["kind"] == "spike" for r in ra), sum(r["kind"] == "spike" for r in rb),
+        sum(r["kind"] == "marker" for r in ra), sum(r["kind"] == "marker" for r in rb)))
+
+
+def render_png(rows, path):
+    try:
+        from PIL import Image, ImageDraw
+    except ImportError:
+        print("--png needs Pillow (pip install pillow)", file=sys.stderr)
+        return
+    sec = [r for r in rows if r["kind"] == "second"]
+    if not sec:
+        return
+    ts = sorted({r["_f"]["t_s"] for r in sec})
+    t0, t1 = ts[0], ts[-1]
+    W, H, L, B = 1000, 360, 50, 30
+    img = Image.new("RGB", (W, H * 2), "white")
+    d = ImageDraw.Draw(img)
+    colors = {}
+    pal = [(31, 119, 180), (255, 127, 14), (44, 160, 44), (214, 39, 40), (148, 103, 189), (140, 86, 75), (227, 119, 194)]
+
+    def x(t):
+        return L + (t - t0) / max(1, t1 - t0) * (W - L - 10)
+
+    # chart 1: p95 frame time per second, coloured by context, with the budget line
+    top = max(max(r["_f"]["p95_ms"] or 0 for r in sec), 40)
+    y1 = lambda v: H - B - v / top * (H - B - 20)
+    d.text((L, 4), "p95 frame time per second (ms); dots = spikes, ticks = markers", fill="black")
+    d.line([(L, H - B), (W - 10, H - B)], fill="black")
+    d.line([(L, 20), (L, H - B)], fill="black")
+    for v in (16.7, 33.3, 66.7):
+        d.line([(L, y1(v)), (W - 10, y1(v))], fill=(220, 220, 220))
+        d.text((2, y1(v) - 5), "%.1f" % v, fill="gray")
+    for r in sec:
+        c = colors.setdefault(r["ctx"], pal[len(colors) % len(pal)])
+        px, py = x(r["_f"]["t_s"]), y1(r["_f"]["p95_ms"] or 0)
+        d.ellipse([px - 2, py - 2, px + 2, py + 2], fill=c)
+    for r in rows:
+        if r["kind"] == "spike":
+            px = x(r["_f"]["t_s"])
+            d.ellipse([px - 3, 22, px + 3, 28], outline="red")
+        elif r["kind"] == "marker":
+            px = x(r["_f"]["t_s"])
+            d.line([(px, 20), (px, H - B)], fill="black")
+    for i, (k, c) in enumerate(colors.items()):
+        d.rectangle([W - 120, 10 + i * 14, W - 110, 20 + i * 14], fill=c)
+        d.text((W - 105, 9 + i * 14), k, fill="black")
+    # chart 2: stacked phase means per second
+    off = H
+    top2 = max(sum((r["_f"][p + "_ms"] or 0) for p in PHASES) for r in sec)
+    top2 = max(top2, 20)
+    y2 = lambda v: off + H - B - v / top2 * (H - B - 20)
+    d.text((L, off + 4), "mean ms per frame by phase (stacked), all contexts", fill="black")
+    d.line([(L, off + H - B), (W - 10, off + H - B)], fill="black")
+    pcol = dict(zip(PHASES, pal + [(127, 127, 127)]))
+    for r in sec:
+        px, base = x(r["_f"]["t_s"]), 0.0
+        for p in PHASES:
+            v = r["_f"][p + "_ms"] or 0
+            d.line([(px, y2(base)), (px, y2(base + v))], fill=pcol[p], width=3)
+            base += v
+    for i, p in enumerate(PHASES):
+        d.rectangle([W - 120, off + 10 + i * 14, W - 110, off + 20 + i * 14], fill=pcol[p])
+        d.text((W - 105, off + 9 + i * 14), p, fill="black")
+    img.save(path)
+    print("wrote", path)
+
+
+def main():
+    ap = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
+    ap.add_argument("sessions", nargs="*", help="session-*.csv files")
+    ap.add_argument("--compare", nargs=2, metavar=("A", "B"), help="diff two sessions")
+    ap.add_argument("--by-sub", action="store_true", help="split field/battle contexts by field id / formation")
+    ap.add_argument("--png", metavar="FILE", help="render charts (Pillow)")
+    a = ap.parse_args()
+    if a.compare:
+        compare(a.compare[0], a.compare[1], a.by_sub)
+        return
+    if not a.sessions:
+        ap.error("give session CSV files or --compare A B")
+    rows = []
+    for p in a.sessions:
+        meta, r = load(p)
+        print("%s: console=%s clock=%s build=%s  (%d second rows, %d spikes, %d markers)" % (
+            p, meta.get("console", "?"), meta.get("clock", "?"), meta.get("build", "?"),
+            sum(x["kind"] == "second" for x in r), sum(x["kind"] == "spike" for x in r),
+            sum(x["kind"] == "marker" for x in r)))
+        rows += r
+    print()
+    print_table(rows, a.by_sub)
+    print_spikes(rows)
+    print_markers(rows)
+    print_memory(rows, {})
+    if a.png:
+        render_png(rows, a.png)
+
+
+if __name__ == "__main__":
+    main()
