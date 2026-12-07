@@ -335,7 +335,7 @@ class XInput:
 
 class AzaharRun:
     def __init__(self, threedsx, outdir, gdb_port=None, log_filter=None, validation=None,
-                 template=None, keep_profile=False, screen=(1280, 1024)):
+                 template=None, keep_profile=False, screen=(1280, 1024), save_files=None):
         self.threedsx = str(Path(threedsx).resolve())
         self.out = Path(outdir).resolve()
         self.out.mkdir(parents=True, exist_ok=True)
@@ -352,6 +352,7 @@ class AzaharRun:
         self.t0 = None
         self.profile = self.xvfb = self.azahar = self.display = self.input = None
         self._held = []
+        self.save_files = list(save_files or [])  # installed into sdmc:/3ds/ff7-3ds/save/ before boot
         self.state = None  # azahar_state.GameState once a state step runs (needs gdb_port)
         self.elf = REPO / "build/target/ff7-3ds.elf"
 
@@ -442,6 +443,7 @@ class AzaharRun:
             subprocess.run(["cp", "-a", "--reflink=auto", str(target), str(data)], check=True)
         for stale in (self.guest_log, self.emu_log):
             stale.unlink(missing_ok=True)
+        self.installed_saves = self.install_saves()
         self._write_config()
         self._start_xvfb(xvfb)
         env = dict(os.environ, HOME=str(self.profile), XDG_CONFIG_HOME=str(self.profile / "config"),
@@ -454,6 +456,37 @@ class AzaharRun:
         self.t0 = time.monotonic()
         self.input = XInput(self.display)
         self.input.move(self.screen[0] // 2, self.screen[1] // 2)  # pointer over the window
+
+    @property
+    def save_dir(self):
+        return self.profile / "data/azahar-emu/sdmc/3ds/ff7-3ds/save"
+
+    def install_saves(self):
+        """Copy the run's save files into the profile's sdmc:/3ds/ff7-3ds/save/ (the game maps its
+        "save/saveNN.ff7" there, see port/3ds/file_paths.c), replacing whatever the template holds so a
+        run starts from exactly these files. Entries: a file ("save00.ff7"-style names are kept; any
+        other name needs "SRC=saveNN.ff7"), or a directory (every *.ff7 in it). Returns the names."""
+        if not self.save_files:
+            return []
+        dst = self.save_dir
+        shutil.rmtree(dst, ignore_errors=True)
+        dst.mkdir(parents=True)
+        names = []
+        for spec in self.save_files:
+            src, _, name = str(spec).partition("=")
+            src = Path(src)
+            files = sorted(src.glob("*.ff7")) if src.is_dir() else [src]
+            if not files:
+                raise RuntimeError("no .ff7 files in %s" % src)
+            for f in files:
+                if not f.is_file():
+                    raise RuntimeError("save file not found: %s" % f)
+                target = name if (name and not src.is_dir()) else f.name
+                if not re.fullmatch(r"save\d\d\.ff7", target):
+                    raise RuntimeError("%s: the game reads save00.ff7..save09.ff7; give SRC=saveNN.ff7" % f)
+                shutil.copyfile(f, dst / target)
+                names.append(target)
+        return names
 
     def _start_watchdog(self):
         """Detached janitor: when this process dies by any means (even SIGKILL) it kills every
@@ -536,6 +569,21 @@ class AzaharRun:
         if wd and wd.poll() is None:
             wd.kill()
             wd.wait()
+
+    def capture_save(self, spec):
+        """{"slot": 0, "file": "save00.ff7"} (both optional): save the running game's gSavemap as slot
+        `slot` of a PC-format save file in <out>/captured_saves/ and, when "keep" is a directory, also there."""
+        sys.path.insert(0, str(Path(__file__).resolve().parent))
+        from azahar_state import build_save_file
+        spec = spec if isinstance(spec, dict) else {"file": spec}
+        sm = self.state_reader().capture_savemap()
+        name = spec.get("file", "save00.ff7")
+        data = build_save_file({int(spec.get("slot", 0)): sm})
+        dsts = [self.out / "captured_saves"] + ([Path(spec["keep"]).expanduser()] if spec.get("keep") else [])
+        for d in dsts:
+            d.mkdir(parents=True, exist_ok=True)
+            (d / name).write_bytes(data)
+        return str(dsts[-1] / name)
 
     def collect(self):
         """Copy ff7.log, azahar_log.txt, texdump/, save/ and perf/ into the output folder."""
@@ -748,6 +796,24 @@ def run_scenario(run, steps, report):
       {"read_state": ["module", "field_id", ...]}   decomp globals via the GDB stub (azahar_state.py);
                                                     the values are stored in the step's report record
       {"wait_state": {"module": "field"}, "timeout": 60}   poll until every reader has the value
+      {"write_state": {"gil": 99999, "limit_gauge_0": 255, "hp_1": 50}}   write decomp globals through the
+                                                    stub (GDB 'M' packets: halt, write, read back, resume);
+                                                    names are the curated writers of azahar_state.py (W; list
+                                                    them with `azahar_state.py --list`): gil, hp_N, max_hp_N,
+                                                    limit_gauge_N (instant, party slot N = 0..2, battle),
+                                                    limit_fill_N (raise the goal; the loop fills the bar and sets
+                                                    limit-ready), limit_level_N, limit_bar_N. Raw form, any
+                                                    symbol of the ELF: {"write_state": {"raw": {"symbol":
+                                                    "gSavemap", "offset": 2940, "hex": "9f860100"}}} ("hex" is
+                                                    little-endian bytes; "deref": true when the symbol holds a
+                                                    pointer; a list of raw objects is fine). The step record
+                                                    has the addresses and bytes written.
+      {"capture_save": {"slot": 0, "file": "save00.ff7", "keep": "DIR"}}   write the running game's savemap
+                                                    as a PC-format save file into <out>/captured_saves/
+                                                    (and DIR): a save made by this build for later runs.
+    A scenario file may be a list of steps or {"save_files": [...], "steps": [...]}; save_files (and the
+    --save-file option) are installed into the run's sdmc:/3ds/ff7-3ds/save/ before boot, see
+    AzaharRun.install_saves. Relative paths in the file resolve against the scenario's folder.
     """
     ok = True
     for i, step in enumerate(steps):
@@ -773,6 +839,10 @@ def run_scenario(run, steps, report):
                                          float(sw.get("timeout", 60)))
             elif "read_state" in step:
                 rec["state"] = run.state_reader().read(step["read_state"])
+            elif "write_state" in step:
+                rec["written"] = run.state_reader().write(step["write_state"])
+            elif "capture_save" in step:
+                rec["file"] = run.capture_save(step["capture_save"])
             elif "wait_state" in step:
                 rec["state"] = run.state_reader().wait_state(
                     step["wait_state"], float(step.get("timeout", 30)))
@@ -841,16 +911,27 @@ def cmd_run(a):
     out = Path(a.outdir)
     report = {"threedsx": str(a.threedsx), "scenario": a.scenario, "steps": [], "ok": True}
     steps = []
+    saves = list(a.save_file or [])
     if a.scenario:
         data = json.loads(Path(a.scenario).read_text())
         steps = data["steps"] if isinstance(data, dict) else data
-    uses_state = any(k in st for st in steps for k in ("read_state", "wait_state"))
+        if isinstance(data, dict):
+            for spec in data.get("save_files", []):
+                src, eq, name = spec.partition("=")
+                p = Path(src).expanduser()
+                saves.append(str(p if p.is_absolute() else Path(a.scenario).resolve().parent / p) + eq + name)
+    report["save_files"] = saves
+    uses_state = any(k in st for st in steps
+                     for k in ("read_state", "wait_state", "write_state", "capture_save"))
     if uses_state and a.gdb_backtrace is not None:
         raise SystemExit("state steps and --gdb-backtrace both need the single GDB stub client")
     port = free_port() if (a.gdb_backtrace is not None or uses_state) else None
-    with AzaharRun(a.threedsx, out, gdb_port=port, keep_profile=a.keep_profile) as run:
+    with AzaharRun(a.threedsx, out, gdb_port=port, keep_profile=a.keep_profile,
+                   save_files=saves) as run:
         run.elf = REPO / a.elf
         report["display"] = run.display
+        if saves:
+            report["installed_saves"] = run.installed_saves
         th = None
         gdb_ok = [False]
         if a.gdb_backtrace is not None:
@@ -906,6 +987,9 @@ def main(argv=None):
     r.add_argument("--gdb-delay", type=float, default=4, help="seconds before gdb attaches")
     r.add_argument("--elf", default="build/target/ff7-3ds.elf", help="ELF, relative to the repo")
     r.add_argument("--keep-profile", action="store_true")
+    r.add_argument("--save-file", action="append", metavar="PATH[=saveNN.ff7]",
+                   help="install a save file (or a folder of *.ff7) into the run's sdmc save folder before "
+                        "boot; repeatable; the scenario header's \"save_files\" does the same")
     r.set_defaults(fn=cmd_run)
     a = ap.parse_args(argv)
     return a.fn(a)
