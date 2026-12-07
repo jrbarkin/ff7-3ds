@@ -13,7 +13,6 @@
 #include "ff7/enums/main.h"
 #include <stdlib.h>
 #include "ff7/api/menu.h"
-#define FF7_GFX_EMITFLATRECT_FLOAT_Z
 #include "lib/api/graphics.h"
 #include "lib/api/token.h"
 #include "ff7/enums/menu.h"
@@ -27,11 +26,7 @@ struct GfxEngineContext;
 char g_MenuMaxGlyphsPerString = 64;
 // clang-format on
 
-
-/* The calls here pass batch objects, so they need this TU's signature rather than the header's. */
-int __cdecl Gfx_EmitFlatRect(int x, int y, int width, int height,
-                             unsigned int colour, int flags, float z,
-                             int surface);
+/* PORT(abi): the flat rectangles here take a float z: they call Gfx_EmitFlatRectFloatZ (lib/api/graphics.h). */
 
 /* PORT(arm): the menu module's text advances are (int)(metric * 1.6666666f), 0.8333333f at 1x. The
  * retail build forms the product on the x87 at double precision and truncates the exact value
@@ -656,7 +651,7 @@ void __cdecl Menu_DrawShopPartyTileHighlight2x(int x, int y, int w, int h, int s
         return;
     }
     colour = shade << 0x10 | 0xA0000000 | shade << 8 | shade;
-    Gfx_EmitFlatRect(x - 1, y - 1, w + 2, h + 2, colour, 0, 0.2f, (int)g_MenuFlatRectGraphicsObject);
+    Gfx_EmitFlatRectFloatZ(x - 1, y - 1, w + 2, h + 2, colour, 0, 0.2f, (int)g_MenuFlatRectGraphicsObject);
 }
 
 /*
@@ -877,15 +872,15 @@ void __cdecl Menu_DrawRaisedBox2x(short *rect, float z)
     if (Menu_IsTextSubsystemReady() == 0) {
         return;
     }
-    Gfx_EmitFlatRect(rect[0], rect[1], rect[2] - 1,
+    Gfx_EmitFlatRectFloatZ(rect[0], rect[1], rect[2] - 1,
                      1, 0xa0f0f0f0, 0, z, (int)g_MenuFlatRectGraphicsObject);
-    Gfx_EmitFlatRect(rect[0], rect[1] + rect[3] - 1, rect[2] - 1,
+    Gfx_EmitFlatRectFloatZ(rect[0], rect[1] + rect[3] - 1, rect[2] - 1,
                      1, 0xa0404040, 0, z, (int)g_MenuFlatRectGraphicsObject);
-    Gfx_EmitFlatRect(rect[0], rect[1], 1,
+    Gfx_EmitFlatRectFloatZ(rect[0], rect[1], 1,
                      rect[3] - 1, 0xa0c8c8c8, 0, z, (int)g_MenuFlatRectGraphicsObject);
-    Gfx_EmitFlatRect(rect[0] + rect[2] - 1, rect[1], 1,
+    Gfx_EmitFlatRectFloatZ(rect[0] + rect[2] - 1, rect[1], 1,
                      rect[3], 0xa0707070, 0, z, (int)g_MenuFlatRectGraphicsObject);
-    Gfx_EmitFlatRect(rect[0], rect[1], rect[2],
+    Gfx_EmitFlatRectFloatZ(rect[0], rect[1], rect[2],
                      rect[3], 0xa0a0a0a0, 0, z, (int)g_MenuFlatRectGraphicsObject);
 }
 
@@ -2688,7 +2683,7 @@ void __cdecl Menu_DrawShopPartyTileHighlight1x(int x, int y, int width, int heig
     x += g_MenuViewportX;
     y += g_MenuViewportY;
     colour = (level << 16) | 0xa0000000 | (level << 8) | level;
-    Gfx_EmitFlatRect(x - 1, y - 1, width + 2, height + 2, colour, 0, 0.2f,
+    Gfx_EmitFlatRectFloatZ(x - 1, y - 1, width + 2, height + 2, colour, 0, 0.2f,
                      (int)g_MenuFlatRectGraphicsObject);
 }
 
@@ -2909,23 +2904,23 @@ void __cdecl Menu_DrawRaisedBox1x(short *rect, float z)
     if (Menu_IsTextSubsystemReady() == 0) {
         return;
     }
-    Gfx_EmitFlatRect(rect[0] + g_MenuViewportX,
+    Gfx_EmitFlatRectFloatZ(rect[0] + g_MenuViewportX,
                      rect[1] + g_MenuViewportY,
                      rect[2] - 1, 1, 0xa0f0f0f0, 0, z,
                      (int)g_MenuFlatRectGraphicsObject);
-    Gfx_EmitFlatRect(rect[0] + g_MenuViewportX,
+    Gfx_EmitFlatRectFloatZ(rect[0] + g_MenuViewportX,
                      rect[1] + (g_MenuViewportY + rect[3]) - 1,
                      rect[2] - 1, 1, 0xa0404040, 0, z,
                      (int)g_MenuFlatRectGraphicsObject);
-    Gfx_EmitFlatRect(rect[0] + g_MenuViewportX,
+    Gfx_EmitFlatRectFloatZ(rect[0] + g_MenuViewportX,
                      rect[1] + g_MenuViewportY,
                      1, rect[3] - 1, 0xa0c8c8c8, 0, z,
                      (int)g_MenuFlatRectGraphicsObject);
-    Gfx_EmitFlatRect(rect[0] + (g_MenuViewportX + rect[2]) - 1,
+    Gfx_EmitFlatRectFloatZ(rect[0] + (g_MenuViewportX + rect[2]) - 1,
                      rect[1] + g_MenuViewportY,
                      1, rect[3], 0xa0707070, 0, z,
                      (int)g_MenuFlatRectGraphicsObject);
-    Gfx_EmitFlatRect(rect[0] + g_MenuViewportX,
+    Gfx_EmitFlatRectFloatZ(rect[0] + g_MenuViewportX,
                      rect[1] + g_MenuViewportY,
                      rect[2], rect[3], 0xa0a0a0a0, 0, z,
                      (int)g_MenuFlatRectGraphicsObject);

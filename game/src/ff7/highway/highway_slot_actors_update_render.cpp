@@ -90,7 +90,10 @@ extern int g_HighwayActorConfigTable[82];
 void __cdecl Gfx_RestoreModelVertexColors(struct PolygonModelVertexColors *object, int context);
 void __cdecl Gfx_AddColorToModelVertexColors(struct GfxFloatColorAddend *color, struct PolygonModelVertexColors *object, int context);
 
-void __cdecl AnimPlacement_SetScale(float scale, struct PolygonPlacement *placement);
+/* PORT(abi): declared with `float scale` here, but the definition (plytopd.cpp) takes the float's bits in an int,
+ * as the PC's push of 2.3f gave it. On ARM hard-float the float went in s0 and the callee read the placement pointer
+ * as the scale and stale r1 as the placement. Declared as defined; the call passes X86_FloatBits(2.3f). */
+void __cdecl AnimPlacement_SetScale(int scale, struct PolygonPlacement *placement);
 void __cdecl Anim_SetTransformFlags(int *src);
 
 #pragma intrinsic(abs)
@@ -208,7 +211,7 @@ int __cdecl Mini_HighwayLoadAnimations(int animSet)
                 frame.secondIndex = 0;
             }
             frame.player = (g_pHighwayActorAnimItems + frame.secondIndex)->player;
-            AnimPlacement_SetScale(2.3f, (PolygonPlacement *)frame.player);
+            AnimPlacement_SetScale(X86_FloatBits(2.3f), (PolygonPlacement *)frame.player);
         }
         return 1;
     }

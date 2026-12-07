@@ -10,7 +10,6 @@
 #include "ff7/api/submarine.h"
 #include "lib/api/file.h"
 #include "lib/api/sound.h"
-#define FF7_SETPERSPECTIVE_NARROW_ABI
 #include "lib/api/graphics.h"
 #include "lib/api/mem.h"
 #include "lib/api/polygon.h"
@@ -155,8 +154,9 @@ unsigned char g_SubmarineEffectSlotPad[8] = {0};
 
 #define g_SubmarineRenderBatchYawAngle (*(short *)((char *)&g_SubmarineRenderBatchState + 2))
 
-/* Integer 0 for offsetX/offsetY emits VC5's 2-byte push 0 (6A 00) instead of 5-byte float push. */
-extern void __cdecl SetPerspective(float fov, float nearPlane, float farPlane, int offsetXZero, int offsetYZero, float viewWidth, float viewHeight, struct GfxEngineContext *context);
+/* PORT(abi): this file declared SetPerspective with int offsetX/offsetY (VC5's 2-byte push 0). On ARM hard-float the
+ * ints went in r0/r1, so the callee read viewWidth/viewHeight as the offsets, two stale VFP registers as the size and
+ * r0 (0) as the context. It now uses lib/api/graphics.h's float declaration; 0 becomes 0.0f, the same bits. */
 void __cdecl Submarine_BuildProjectedStripBatches(void);
 void __cdecl Submarine_DrawVerticalSliceQuads(void);
 

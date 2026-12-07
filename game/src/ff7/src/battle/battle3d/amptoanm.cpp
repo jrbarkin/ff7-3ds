@@ -14,6 +14,7 @@
 #include "ff7/types/battle.h"
 #include "ff7/types/battle_actors.h"
 #include "lib/types/polygon.h"
+#include "x86_semantics.h"
 extern "C" {
 
 #pragma intrinsic(memset)
@@ -54,10 +55,14 @@ int __cdecl BattleModel_DecodeAnimFrame(Battle3dAnimAngles *animFrame, int boneC
         animFrame->decodedA = floatA;
         animFrame->decodedB = fB;
         animFrame->decodedC = floatC;
+        /* PORT(semantics): `shift` is the byte at +4, and an entry whose body is only 4 bytes (a one-frame
+         * placeholder: 707 of them in battle.lgp's *DA banks) has no such byte, so it is the low byte of the next
+         * entry's bone count (1..49) or, for the last entry of a file, whatever follows the buffer. A shift of 32
+         * or more is undefined in C; the PC's SHL uses it modulo 32 (the value is 0 then, see below). */
         for (index = 0; index < count; index++) {
-            animFrame[index].deltaX = BattleModel_ReadSignedBits(stream, &bitIndex, 12 - shift) << shift;
-            animFrame[index].deltaY = BattleModel_ReadSignedBits(stream, &bitIndex, 12 - shift) << shift;
-            animFrame[index].deltaZ = BattleModel_ReadSignedBits(stream, &bitIndex, 12 - shift) << shift;
+            animFrame[index].deltaX = X86_Shl32(BattleModel_ReadSignedBits(stream, &bitIndex, 12 - shift), shift);
+            animFrame[index].deltaY = X86_Shl32(BattleModel_ReadSignedBits(stream, &bitIndex, 12 - shift), shift);
+            animFrame[index].deltaZ = X86_Shl32(BattleModel_ReadSignedBits(stream, &bitIndex, 12 - shift), shift);
             if (animFrame[index].deltaX < 0) {
                 angleX = animFrame[index].deltaX + 0x1000;
             } else {
@@ -163,8 +168,13 @@ int __cdecl BattleModel_ReadSignedBits(BattleModelAnimBank *stream, int *bitPos,
         }
         (*bitPos)++;
     }
-    value <<= 32 - count;
-    value >>= 32 - count;
+    /* PORT(semantics): count is 12 - shift for the angle widths, and a placeholder entry (see
+     * BattleModel_DecodeAnimFrame) can give a shift of 12 or more, so count <= 0 and the shift count 32 - count
+     * is 32 or more. The PC's SHL and SAR use it modulo 32 (0x005e7cc7, 0x005e7cd7). The loop read no bits then,
+     * so value is 0 either way, but the shift is undefined in C (SEMCHECK=1 logged it in every battle): do what
+     * x86 does. */
+    value = X86_Shl32(value, 32 - count);
+    value = X86_Sar32(value, 32 - count);
     return value;
 }
 
