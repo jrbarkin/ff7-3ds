@@ -27,6 +27,8 @@
 #include "lib/api/sound.h"
 #include "ff7/savemap.h"
 extern "C" {
+/* PORT: the quad width of the four over-wide glyphs M, W, m, w (menu_text_primitives.cpp). */
+int PortMenuGlyphQuadWidth2x(int spacingIndex, int quadWidth);
 
 struct GfxEngineContext;
 struct EnglishWindowFrame;
@@ -1962,6 +1964,7 @@ void __cdecl Menu_DrawBattleWindow(int unused1, short windowIndex, int op, int p
                     }
                     glyphBatch = g_pBattle3dScene->glyph2x;
                 }
+                quadWidth_o = (short)PortMenuGlyphQuadWidth2x(*text_o, quadWidth_o);
                 penX_h += (short)(g_pTextSpacing[*text_o] >> 5 << 1);
                 advance_k = (g_pTextSpacing[*text_o] & 0x1F) << 1;
             }
