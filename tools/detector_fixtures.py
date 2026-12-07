@@ -4,7 +4,7 @@
     tools/detector_fixtures.py [--fixtures DIR] [--only NAME]
 
 tools/detector_fixtures.json lists the fixtures: a .3dsx (by sha256), the scenario that reaches the crash, what the
-console did, and the emulator-log findings that must appear (tools/azahar_log_check.py's kinds: unmapped,
+console did, an optional "elf" (that build's symbols, for scenarios with state steps), and the emulator-log findings that must appear (tools/azahar_log_check.py's kinds: unmapped,
 alignfault, critical; any given field must match). The .3dsx files are kept out of git, in --fixtures
 (default ~/.local/share/ff7-3ds/fixtures).
 
@@ -64,6 +64,8 @@ def main(argv=None):
         if procs:
             time.sleep(8)
         cmd = [sys.executable, str(HERE / "azahar_run.py"), "run", str(f), str(out), "--scenario", str(REPO / fx["scenario"])]
+        if fx.get("elf"):  # state steps need this build's symbols, not the worktree's
+            cmd += ["--elf", str(Path(a.fixtures) / fx["elf"])]
         log = open(str(out) + ".out", "w")
         procs.append((fx, out, subprocess.Popen(cmd, cwd=REPO, stdout=log, stderr=subprocess.STDOUT)))
     for fx, out, p in procs:

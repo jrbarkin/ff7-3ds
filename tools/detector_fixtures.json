@@ -34,5 +34,21 @@
         "pc": "0x003E589C"
       }
     ]
+  },
+  {
+    "name": "fix2-braver-vldr",
+    "file": "fix2.3dsx",
+    "elf": "fix2.elf",
+    "sha256": "72b21e1d9a1824c683ad7c533ea467d1186fd6e8bdc7eefe8d0b730625a36b09",
+    "source": "local build, not published: fix1 plus the first psx.cpp alignment fixes",
+    "scenario": "tools/scenarios/battle_limit_braver.json",
+    "hardware": "New 3DS, 2026-12-06: data abort, alignment fault at pc 0x003E3120 in TransformVectorToInt32 (vldr s13, [r1]) when Cloud used Braver",
+    "expect": [
+      {
+        "kind": "alignfault",
+        "what": "vldr",
+        "pc": "0x003E3120"
+      }
+    ]
   }
 ]
