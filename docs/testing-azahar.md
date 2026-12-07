@@ -249,6 +249,18 @@ that crashed the first hardware runs (2026-12-06):
   late in a run can time out; the sites logged up to that point still count. The detector only sees code that
   runs, so what it covers depends on the scenarios.
 
+### Companion UI checks
+
+- **`tools/ui_font_check.py RUN_DIR [NAME]`** (default `battle-start`) checks that the bottom-screen companion UI
+  uses the game's own menu graphics. They're loaded at run time from the player's `menu/menu_us.lgp` by
+  `port/3ds/ui_gamegfx.c`: the font is `usfont_l.tex`, with advances from `g_pTextSpacing` and the palette colours.
+  - Font: slides the bottom screen's party name over the top-screen battle HUD's name row at five scales and needs a
+    zero-mean correlation of at least 0.80 (game font about 0.92, the system font about 0.40).
+  - Gauges and frame: samples the HP/MP fills against the decomp's colours, and looks for the frame bevel.
+  - `--font-only`, `--gauge-only` and `--frame-only` run one part.
+- **`tools/ui_gradient_check.py`** checks the window corner colours.
+- **`tools/ui_layouts_check.py`** and **`tools/ui_text_check.py`** check layouts and legibility.
+
 ### Semantic differences and ABI mismatches
 
 - **The SEMCHECK=1 build variant** (`tools/dkp make SEMCHECK=1`).

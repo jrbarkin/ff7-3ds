@@ -18,6 +18,8 @@ All notable changes to this project are documented here. The format follows
 ### Changed
 
 - The bottom-screen windows use the game's own window colours and shading.
+- The bottom-screen UI draws with the game's own menu font, text colours, hand cursor and gauge colours, read at run
+  time from the player's game data. If the font can't be read, it falls back to the system font.
 - The builder copies only the archives the game reads, so the SD data is about 0.55 GB smaller.
 
 ### Added

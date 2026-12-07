@@ -61,6 +61,13 @@ Open:
 - Done: "Machine Gun", the M touching the a, in the battle message window. Checked by
   `text_glyph_check.py --gaps`. The 1x viewport branch was not changed.
 
+- Done: the companion UI uses the game's menu font, palette colours, hand cursor and gauge colours (ui_gamegfx.c,
+  `tools/ui_font_check.py`).
+- Open: match the PC's bar styles (HP/MP thin underlines under current/max values; LMT the boxed gauge, blinking when
+  full); the M/W/m/w advance (the same narrowing as the game's text path); the game's 2 px frame from the atlas
+  tiles; inner padding as in the game's 1x windows; no horizontal squashing of wide labels; the title page repeats
+  "Opening".
+
 ## From the pre-hardware sweep (2026-12-07)
 
 Fixed:
