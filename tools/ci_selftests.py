@@ -51,6 +51,41 @@ def main():
             img.save(p)
             return p
 
+        # azahar_log_check: a clean emulator log passes; an unmapped access (a kernel panic on hardware) fails.
+        clean = os.path.join(tmp, "clean")
+        os.makedirs(clean)
+        with open(os.path.join(clean, "azahar_log.txt"), "w") as fh:
+            fh.write("[   0.100000] Service <Error> core/hle/service/service.cpp:ReportUnimplementedFunction:170: x\n")
+        dirty = os.path.join(tmp, "dirty")
+        os.makedirs(dirty)
+        with open(os.path.join(dirty, "azahar_log.txt"), "w") as fh:
+            fh.write("[   1.042004] HW.Memory <Error> core/memory.cpp:ReadBlockImpl:193: unmapped ReadBlock @ 0x00000000 "
+                     "(start address = 0x00000000, size = 4) at PC 0x00442148\n")
+        r = run("azahar_log_check.py", clean)
+        check("azahar_log_check: clean log passes", r.returncode == 0, r.stdout + r.stderr)
+        r = run("azahar_log_check.py", dirty)
+        check("azahar_log_check: unmapped ReadBlock fails", r.returncode == 1 and "size=4" in r.stdout, r.stdout + r.stderr)
+
+        # align_report: a logged misaligned site whose release instructions include a VLDR is a hardware fault
+        # (the fix1 battle crash, NormalizeVectorFixed); plain LDRs at the same site are fine.
+        alog = os.path.join(tmp, "align.log")
+        with open(alog, "w") as fh:
+            fh.write("ALIGN game/src/lib/src/graphics/psx.cpp:1547:30 type='int' align=4 ptr=0x4eb1ca kind=0 pc=0x1 (site 1)\n")
+        fault = os.path.join(tmp, "fault.dl")
+        with open(fault, "w") as fh:
+            fh.write("003e589c <NormalizeVectorFixed>:\nNormalizeVectorFixed():\n"
+                     "/x/game/src/lib/src/graphics/psx.cpp:1547\n  3e589c:\tvldr\ts15, [r0, #4]\n"
+                     "  3e58a0:\tvldr\ts9, [pc, #96]\t@ 3e5958\n")
+        okdl = os.path.join(tmp, "ok.dl")
+        with open(okdl, "w") as fh:
+            fh.write("003e589c <NormalizeVectorFixed>:\nNormalizeVectorFixed():\n"
+                     "/x/game/src/lib/src/graphics/psx.cpp:1547\n  3e58a4:\tldr\tr1, [r2, #4]\n"
+                     "  3e58a8:\tstmia\tsp, {r1, r2}\n")
+        r = run("align_report.py", alog, "--objdump", fault)
+        check("align_report: misaligned site compiled to VLDR is a FAULT", r.returncode == 1 and "FAULT" in r.stdout, r.stdout + r.stderr)
+        r = run("align_report.py", alog, "--objdump", okdl)
+        check("align_report: same site with LDR (and sp-based STM) is ok", r.returncode == 0 and "0 FAULT" in r.stdout, r.stdout + r.stderr)
+
         # frame_compare: identical frames have zero error, different frames do not.
         port = save("port.png", Image.new("RGB", (400, 240), (10, 20, 30)))
         same = save("same.png", Image.new("RGB", (640, 480), (10, 20, 30)))

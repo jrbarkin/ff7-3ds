@@ -44,6 +44,78 @@ static Pfd *get(int fd)
     return (fd >= 0 && fd < PFD_MAX && s_fd[fd].open) ? &s_fd[fd] : 0;
 }
 
+/* PORT(hardware): read() and write() hand their buffer to the FS system module by IPC, and the kernel maps it
+ * into that process. On a real 3DS a buffer that isn't mapped here (NULL above all) makes the kernel panic
+ * inside fs: Luma reports an ARM11 prefetch abort in process "fs", and the console has to be rebooted.
+ * Azahar only logs "unmapped ReadBlock @ 0x00000000" and carries on.
+ *
+ * The decomp does write from NULL: Pfile_WriteBinaryEx writes polygonCount * 4 bytes of polygonColors, a
+ * pointer that is 0 for the primitive meshes. That is every TF2D.P .. SGT3D.P at boot (4 bytes each) and 16 more
+ * later (8 bytes each). The PC's .P files hold zeros there: the Steam Edition's cache/tf2d.p is byte-identical to
+ * Azahar's past the header's run-time pointers. So a NULL source writes zeros. Any other unmapped or
+ * unreadable buffer is refused, and the call returns -1 and logs an ASSERT FAILED line.
+ * tools/azahar_log_check.py fails a run whose emulator log shows an unmapped access. */
+static int range_mapped(const void *ptr, unsigned int size, int needWrite)
+{
+    u32 a = (u32)ptr;
+    u32 end = a + size;
+    if (size == 0)
+        return 1;
+    if (!ptr || end < a)
+        return 0;
+    while (a < end) {
+        MemInfo mi;
+        PageInfo pi;
+        if (R_FAILED(svcQueryMemory(&mi, &pi, a)))
+            return 0;
+        if (mi.state == MEMSTATE_FREE || mi.state == MEMSTATE_RESERVED || mi.state == MEMSTATE_IO ||
+            mi.state == MEMSTATE_LOCKED)
+            return 0;
+        if (!(mi.perm & MEMPERM_READ) || (needWrite && !(mi.perm & MEMPERM_WRITE)))
+            return 0;
+        if (mi.base_addr + mi.size <= a)
+            return 0; /* no progress: treat as unmapped */
+        a = mi.base_addr + mi.size;
+    }
+    return 1;
+}
+
+static unsigned char s_zeros[256]; /* in .bss, an ordinary IPC-mappable buffer */
+static int s_nullWrites;
+
+static int checked_write(int fd, const void *src, unsigned int size)
+{
+    if (size == 0)
+        return write(fd, src, 0);
+    if (!src) {
+        if (s_nullWrites++ == 0)
+            plat_log("file: write of %u bytes from NULL, written as zeros like the PC's .P files (logged once)", size);
+        unsigned int done = 0;
+        while (done < size) {
+            unsigned int chunk = size - done < sizeof(s_zeros) ? size - done : (unsigned int)sizeof(s_zeros);
+            int n = write(fd, s_zeros, chunk);
+            if (n <= 0)
+                return done ? (int)done : n;
+            done += (unsigned int)n;
+        }
+        return (int)done;
+    }
+    if (!range_mapped(src, size, 0)) {
+        plat_log("file: ASSERT FAILED write of %u bytes from unmapped %p refused (it would panic the kernel)", size, src);
+        return -1;
+    }
+    return write(fd, src, size);
+}
+
+static int checked_read(int fd, void *dst, unsigned int size)
+{
+    if (size && !range_mapped(dst, size, 1)) {
+        plat_log("file: ASSERT FAILED read of %u bytes into unmapped %p refused (it would panic the kernel)", size, dst);
+        return -1;
+    }
+    return read(fd, dst, size);
+}
+
 int pfd_open(const char *path, int flags, int mode)
 {
     int fd = open(path, flags, mode);
@@ -76,7 +148,7 @@ static int direct_read(int fd, Pfd *p, void *dst, unsigned int size)
 {
     if (lseek(fd, p->pos, SEEK_SET) < 0)
         return -1;
-    int n = read(fd, dst, size);
+    int n = checked_read(fd, dst, size);
     if (n > 0)
         p->pos += n;
     return n;
@@ -88,7 +160,12 @@ static int pfd_read_impl(int fd, void *dst, unsigned int size)
     Pfd *p = get(fd);
     if (!p) {
         unlock();
-        return read(fd, dst, size);
+        return checked_read(fd, dst, size);
+    }
+    if (!dst && size) {
+        unlock();
+        plat_log("file: ASSERT FAILED read of %u bytes into NULL refused", size);
+        return -1;
     }
     int result;
     if (p->writable || size >= PFD_WINDOW / 2) {
@@ -150,12 +227,12 @@ int pfd_write(int fd, const void *src, unsigned int size)
     Pfd *p = get(fd);
     if (!p) {
         unlock();
-        return write(fd, src, size);
+        return checked_write(fd, src, size);
     }
     p->winLen = 0;
     int n = -1;
     if (lseek(fd, p->pos, SEEK_SET) >= 0) {
-        n = write(fd, src, size);
+        n = checked_write(fd, src, size);
         if (n > 0)
             p->pos += n;
     }

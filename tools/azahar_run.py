@@ -871,6 +871,16 @@ def cmd_run(a):
             report["ok"] = report["ok"] and gdb_ok[0]
         report["azahar_alive_at_end"] = run.alive()
         report["seconds"] = round(run.elapsed(), 1)
+    # What the emulator logs and survives but a real 3DS does not (unmapped accesses: kernel panic or data
+    # abort on hardware). See tools/azahar_log_check.py.
+    import azahar_log_check
+    try:
+        found = azahar_log_check.scan((out / "azahar_log.txt").read_text(errors="replace"))
+        report["azahar_log"] = {"ok": not found, "findings": found}
+    except OSError as e:
+        found = None
+        report["azahar_log"] = {"ok": False, "error": str(e)}
+    report["ok"] = report["ok"] and report["azahar_log"]["ok"]
     (out / "report.json").write_text(json.dumps(report, indent=2))
     print(json.dumps({k: v for k, v in report.items() if k != "steps"}, indent=2))
     return 0 if report["ok"] else 1

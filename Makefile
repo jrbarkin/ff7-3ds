@@ -20,7 +20,7 @@ TARGET  := ff7-3ds
 # e.g. MEMDEBUG=1 EXTRA_DEFS="-DINPUT_TRACE" builds in build/target-memdebug-INPUT_TRACE.
 empty   :=
 space   := $(empty) $(empty)
-VARIANT := $(strip $(if $(filter 1,$(MEMDEBUG)),memdebug) $(subst -D,,$(EXTRA_DEFS)))
+VARIANT := $(strip $(if $(filter 1,$(MEMDEBUG)),memdebug) $(if $(filter 1,$(ALIGNCHECK)),aligncheck) $(subst -D,,$(EXTRA_DEFS)))
 BUILD   := build/target$(if $(VARIANT),-$(subst =,_,$(subst $(space),-,$(VARIANT))))
 TOOLS   := $(DEVKITPRO)/tools/bin
 
@@ -53,6 +53,14 @@ ifeq ($(MEMDEBUG),1)
 COMMON  += -DFF7_3DS_MEMDEBUG
 MEMDEBUG_LDFLAGS := -Wl,--wrap=_malloc_r,--wrap=_free_r,--wrap=_realloc_r,--wrap=_calloc_r,--wrap=_memalign_r \
                     -Wl,--wrap=malloc,--wrap=free,--wrap=calloc,--wrap=realloc
+endif
+# make ALIGNCHECK=1: GCC's -fsanitize=alignment on the decomp and the port. Every typed load or store through a
+# misaligned pointer calls port/3ds/align_check.c, which logs it once per site ("ALIGN file:line ..." in
+# ff7.log). x86 and Azahar accept misaligned accesses; the 3DS's ARM11 accepts them only for plain LDR/STR/LDRH/STRH
+# and raises an alignment fault on VLDR/VSTR, LDRD/STRD and LDM/STM. tools/align_report.py maps each logged
+# site to the release build's instructions and fails on the ones that would fault on hardware.
+ifeq ($(ALIGNCHECK),1)
+COMMON  += -DFF7_3DS_ALIGNCHECK -fsanitize=alignment
 endif
 INCLUDE := -Iport/include -Iport/3ds -Igame/include -Igame/include/ff7 -Igame/include/lib \
            -Igame/include/decomp -I$(CTRULIB)/include -I$(DEVKITPRO)/portlibs/3ds/include \

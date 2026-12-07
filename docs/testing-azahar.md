@@ -1,7 +1,8 @@
 # Testing in Azahar
 
 Tools: `tools/azahar_run.py` (launch, screens, input, scenarios, GDB), `tools/frame_compare.py`
-(PC reference comparison), `tools/azahar_boot.sh` (the older shell boot script).
+(PC reference comparison), `tools/azahar_boot.sh` (the older shell boot script), `tools/azahar_log_check.py`
+and `tools/align_report.py` (failures the emulator forgives but a real 3DS doesn't, see below).
 Python 3 stdlib plus Pillow; `import` (ImageMagick) for X screenshots; libX11/libXtst for input.
 
 ## Launch and isolation
@@ -198,3 +199,24 @@ The harness must never leave Azahar, Xvfb or profile copies behind.
   or `run-profiles`, and `ff7-azahar.*` folders there, older than the limit. Anything under
   `live-*` (a visible owner session) is never touched, nor `azahar-profile` or `sd-data`.
   `azahar_run.py` runs this quietly for leftovers older than 6 h at the start of each run.
+
+## What the emulator forgives but a real 3DS doesn't
+
+Azahar runs the game's ARM code through a JIT on an x86 host and is more lenient than the console in two ways
+that crashed the first hardware runs (2026-12-06):
+
+- **Unmapped memory.** Azahar logs `unmapped Read32 @ ...` or `unmapped ReadBlock @ ...` and carries on reading zeros. On the
+  console, an unmapped load or store in the game is a data abort. An unmapped buffer handed to a system service makes the
+  kernel panic inside that service: the alpha.2 boot crash was a 4-byte write from NULL that reached the FS module. `tools/azahar_log_check.py RUNDIR`
+  fails on any such line and on any `<Critical>` line. `azahar_run.py run` applies it to every run
+  (`report.json`: `azahar_log`, and `ok` is false on a finding).
+- **Misaligned access.** The ARM11 runs with unaligned support on, so a misaligned LDR, STR, LDRH or STRH works, but
+  VLDR/VSTR, VLDM/VSTM, LDRD/STRD, LDM/STM and LDREX/STREX raise an alignment fault (Luma: data abort, DFSR 1). Azahar never
+  faults. The decomp keeps the PC's packed layouts (for example `PsxMatrix` with its int translation at +18) and
+  passes them through `void *`, and GCC may load the result with VLDR. No compiler option prevents that.
+  Detector: build `tools/dkp make ALIGNCHECK=1` (GCC `-fsanitize=alignment`; `port/3ds/align_check.c` logs each
+  misaligned typed access once as `ALIGN file:line:col ...`), run scenarios with that `.3dsx`, then run
+  `tools/align_report.py RUNDIR... [--elf build/target/ff7-3ds.elf]`. It looks up each logged site's instructions in the
+  release build and exits 1 on a site that would fault. The instrumented build runs slower, so timed scenario steps
+  late in a run can time out; the sites logged up to that point still count. The detector only sees code that
+  runs, so what it covers depends on the scenarios.

@@ -6,6 +6,21 @@ All notable changes to this project are documented here. The format follows
 
 ## [Unreleased]
 
+First runs on a real New 3DS (alpha.2 installed as a CIA).
+
+### Fixed
+
+- Boot crash on hardware: the system rebooted with a kernel panic in the file-system module while the game wrote
+  its mesh files. The game writes 4 bytes from a NULL pointer there; the port now writes zeros, which matches the
+  PC game's own files.
+- Crashes on hardware at the start of a battle and on Cloud's Braver: misaligned loads in the GTE math helpers
+  (alignment faults the emulator doesn't model).
+
+### Added
+
+- `tools/azahar_log_check.py`: every emulator run fails if Azahar logs an unmapped memory access or a critical error.
+- `ALIGNCHECK=1` build and `tools/align_report.py`: find misaligned accesses that would fault on hardware.
+
 ## [0.1.0-alpha.2] - 2026-12-06 - Native 3DS controls
 
 Still verified in the Azahar emulator only; **not yet run on a real console**.

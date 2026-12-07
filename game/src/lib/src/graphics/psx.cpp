@@ -140,44 +140,60 @@ float __cdecl GteInt32ToFloat(int value)
  * Converts three consecutive ints through GteInt32ToFloat into three floats.
  */
 // FUNCTION: FF7 0x006610e1
+/* PORT(hardware): the int side may be misaligned (PC-layout packed structs, e.g. PsxMatrix.t at +18, passed
+ * through void *). Copy through memcpy so GCC cannot use VLDR/VSTR/LDRD/LDM, which fault on the 3DS. */
 void __cdecl GteVectorToFloat3(int *in, float *out)
 {
-    out[0] = GteInt32ToFloat(in[0]);
-    out[1] = GteInt32ToFloat(in[1]);
-    out[2] = GteInt32ToFloat(in[2]);
+    int v[3];
+    __builtin_memcpy(v, in, sizeof(v));
+    out[0] = GteInt32ToFloat(v[0]);
+    out[1] = GteInt32ToFloat(v[1]);
+    out[2] = GteInt32ToFloat(v[2]);
 }
 
 /*
  * Converts a 12-bit fixed-point 3-vector to floats by dividing each component by 4096.
  */
 // FUNCTION: FF7 0x00661123
+/* PORT(hardware): the int side may be misaligned (PC-layout packed structs, e.g. PsxMatrix.t at +18, passed
+ * through void *). Copy through memcpy so GCC cannot use VLDR/VSTR/LDRD/LDM, which fault on the 3DS. */
 void __cdecl GteFixed12VectorToFloat3(VECTOR *vec, GfxHomogeneousPoint *dst)
 {
-    dst->x = vec->vx / 4096.0f;
-    dst->y = vec->vy / 4096.0f;
-    dst->z = vec->vz / 4096.0f;
+    int v[3];
+    __builtin_memcpy(v, vec, sizeof(v));
+    dst->x = v[0] / 4096.0f;
+    dst->y = v[1] / 4096.0f;
+    dst->z = v[2] / 4096.0f;
 }
 
 /*
  * Multiplies three input floats by 4096.0f and converts each to an output int.
  */
 // FUNCTION: FF7 0x0066115c
+/* PORT(hardware): the int side may be misaligned (PC-layout packed structs, e.g. PsxMatrix.t at +18, passed
+ * through void *). Copy through memcpy so GCC cannot use VLDR/VSTR/LDRD/LDM, which fault on the 3DS. */
 void __cdecl GteFloat3ToFixed12Vector(int *out, float *in)
 {
-    out[0] = (int)(in[0] * 4096.0f);
-    out[1] = (int)(in[1] * 4096.0f);
-    out[2] = (int)(in[2] * 4096.0f);
+    int v[3];
+    v[0] = (int)(in[0] * 4096.0f);
+    v[1] = (int)(in[1] * 4096.0f);
+    v[2] = (int)(in[2] * 4096.0f);
+    __builtin_memcpy(out, v, sizeof(v));
 }
 
 /*
  * Converts three consecutive input floats to ints.
  */
 // FUNCTION: FF7 0x006611a4
+/* PORT(hardware): the int side may be misaligned (PC-layout packed structs, e.g. PsxMatrix.t at +18, passed
+ * through void *). Copy through memcpy so GCC cannot use VLDR/VSTR/LDRD/LDM, which fault on the 3DS. */
 void __cdecl GteFloat3ToVector(int *out, float *in)
 {
-    out[0] = (int)in[0];
-    out[1] = (int)in[1];
-    out[2] = (int)in[2];
+    int v[3];
+    v[0] = (int)in[0];
+    v[1] = (int)in[1];
+    v[2] = (int)in[2];
+    __builtin_memcpy(out, v, sizeof(v));
 }
 
 /*
@@ -509,9 +525,15 @@ int __cdecl ApplyMatrixToSVectorInt32(void *matrix, SVECTOR *input, void *output
         GtePsxMatrixToFloat4x4((PsxMatrix *)matrix, frame.matrix);
         RotateVector3RowVec(frame.matrix, frame.vector, frame.result);
     }
-    ((int *)output)[0] = (int)frame.result[0];
-    ((int *)output)[1] = (int)frame.result[1];
-    ((int *)output)[2] = (int)frame.result[2];
+    /* PORT(hardware): output may be misaligned (Battle_ComposeMatrixRelativeToCamera passes PsxMatrix.t at +18:
+     * the Braver crash on hardware). Store through memcpy, not VSTR. */
+    {
+        int v[3];
+        v[0] = (int)frame.result[0];
+        v[1] = (int)frame.result[1];
+        v[2] = (int)frame.result[2];
+        __builtin_memcpy(output, v, sizeof(v));
+    }
     return (int)output;
 }
 
@@ -536,9 +558,15 @@ int __cdecl TransformVectorToInt32(PsxMatrix *matrix, void *input, void *output)
         GtePsxMatrixToFloat4x4(matrix, frame.matrix);
         RotateVector3RowVec(frame.matrix, frame.vector, frame.result);
     }
-    ((int *)output)[0] = (int)frame.result[0];
-    ((int *)output)[1] = (int)frame.result[1];
-    ((int *)output)[2] = (int)frame.result[2];
+    /* PORT(hardware): output may be misaligned (Battle_ComposeMatrixRelativeToCamera passes PsxMatrix.t at +18:
+     * the Braver crash on hardware). Store through memcpy, not VSTR. */
+    {
+        int v[3];
+        v[0] = (int)frame.result[0];
+        v[1] = (int)frame.result[1];
+        v[2] = (int)frame.result[2];
+        __builtin_memcpy(output, v, sizeof(v));
+    }
     return (int)output;
 }
 
@@ -590,9 +618,15 @@ int __cdecl RotateSVectorByInstalledMatrix(void *input, void *output)
         GtePsxMatrixToFloat4x4(&g_pGteState->rotMatrix, frame.matrix);
         RotateVector3RowVec(frame.matrix, frame.vector, frame.result);
     }
-    ((int *)output)[0] = (int)frame.result[0];
-    ((int *)output)[1] = (int)frame.result[1];
-    ((int *)output)[2] = (int)frame.result[2];
+    /* PORT(hardware): output may be misaligned (Battle_ComposeMatrixRelativeToCamera passes PsxMatrix.t at +18:
+     * the Braver crash on hardware). Store through memcpy, not VSTR. */
+    {
+        int v[3];
+        v[0] = (int)frame.result[0];
+        v[1] = (int)frame.result[1];
+        v[2] = (int)frame.result[2];
+        __builtin_memcpy(output, v, sizeof(v));
+    }
     return (int)output;
 }
 
@@ -1543,23 +1577,31 @@ int __cdecl NormalizeVectorFixed(void *input, void *output)
         float inputX;
         float square;
     } frame; /* Stack frame layout: see FRAME UNION in lib/codegen.h. */
-    frame.inputX = ((VECTOR *)input)->vx;
-    frame.inputY = ((VECTOR *)input)->vy;
-    frame.inputZ = ((VECTOR *)input)->vz;
+    /* PORT(hardware): input can be 2-byte aligned. The battle code passes the translation of its PC-layout
+     * matrices, at +0x12 (BattleFx_MakeViewSpacePointPushed). GCC loads the ints straight into VFP registers with
+     * VLDR, which raises an alignment fault on the 3DS's ARM11 (x86 and Azahar don't care). Copy them out
+     * with memcpy, which GCC compiles to accesses that are safe at any alignment. */
+    int in[3];
+    __builtin_memcpy(in, input, sizeof(in));
+    frame.inputX = in[0];
+    frame.inputY = in[1];
+    frame.inputZ = in[2];
     frame.square = frame.inputX * frame.inputX + frame.inputY * frame.inputY + frame.inputZ * frame.inputZ;
     frame.norm = frame.square;
     frame.norm = sqrt(frame.norm);
 normalized:
+    int out[3];
     if (frame.norm > 0.0f) {
         frame.norm = 4096.0f / frame.norm;
-        ((VECTOR *)output)->vx = (int)(frame.inputX * frame.norm);
-        ((VECTOR *)output)->vy = (int)(frame.inputY * frame.norm);
-        ((VECTOR *)output)->vz = (int)(frame.inputZ * frame.norm);
+        out[0] = (int)(frame.inputX * frame.norm);
+        out[1] = (int)(frame.inputY * frame.norm);
+        out[2] = (int)(frame.inputZ * frame.norm);
     } else {
-        ((VECTOR *)output)->vx = 0;
-        ((VECTOR *)output)->vy = 0;
-        ((VECTOR *)output)->vz = 0;
+        out[0] = 0;
+        out[1] = 0;
+        out[2] = 0;
     }
+    __builtin_memcpy(output, out, sizeof(out)); /* PORT(hardware): output may be unaligned too */
     return (int)frame.square;
 }
 

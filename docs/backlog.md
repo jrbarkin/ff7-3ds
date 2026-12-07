@@ -20,6 +20,36 @@ real console yet. The entries stay as the record of the symptoms and the checks.
   (4) palette or texture conversion of newly visible pages is deferred (per-palette textures were added earlier), and drawn untextured or black until ready.
   Repro: a scenario that runs (B + direction) across md1stin, capturing top-screen frames every 100 ms. Check: per-frame count of black rows and columns inside the field's background bounds (should be 0 where the PC shows background), plus a GFX_TRACE assertion that every visible tile is drawn in the frame its scroll position becomes valid.
 
+## From the first New 3DS runs (2026-12-06, alpha.2 and fixes, CIA through FBI)
+
+Fixed:
+- A kernel panic at boot inside the FS module: a write of 4 bytes from NULL (the .P mesh files). It's in the
+  port's file layer, and `azahar_log_check.py` now catches it.
+- Alignment faults at the start of a battle and on Braver, in the GTE math helpers (psx.cpp). The helpers now use memcpy on
+  their int side.
+
+Open:
+- **x86-to-ARM semantics, as a class.** Plan, from the research on 2026-12-06:
+  1. Patch Azahar's JIT (dynarmic) to raise alignment faults like the ARM11 does. MemA accesses are AccType::ATOMIC;
+     route misaligned ones through a callback and recover the PC. Then every scenario run checks the release build.
+  2. Keep fixing at choke points, guided by `align_report.py`.
+  3. UBSan `shift`, `float-cast-overflow` and `integer-divide-by-zero` with our own handlers, plus a logging
+     `__aeabi_idiv0` that can ship in release. The PC's `_ftol` wraps out-of-range floats where VFP saturates.
+  4. An on-console alignment-fault fixup handler as a safety net. Luma dispatches user exception handlers; the main
+     thread's handler is the default; save the VFP registers first. Measure the cost per fault.
+  5. Coverage scenarios for limit breaks, summons and enemy skills, and visits to many fields.
+- The guards in the opening (movie with 3D models over it) vanish and reappear on hardware. The movie itself holds 15 fps
+  (5–9 ms decode, about 5 ms upload), with some seconds at 13–14 frames; the models follow the movie's frame number.
+  Check: compare the model positions per movie frame between Azahar and hardware.
+- The owner saw a black border on the top screen: the 40 px pillarbox each side, and the bottom strip in fields
+  (320x224). Waiting for the owner to confirm; a fill or zoom option is possible.
+- Fields run at about 28.5 fps on a New 3DS (budget 33.3 ms; game logic about 24 ms per frame). Peak heap 17 MB; linear
+  memory free never under 23 MB.
+- `prepare_sd.py` copies every language's archives (fflevel/gflevel/sflevel/jfleve and the fr/gm/sp/ja
+  menu and disc archives, about 0.55 GB) that an English build never opens. Copy only the chosen language.
+- `first_battle.json` is timing-sensitive when several emulators share the CPU: the battle isn't always won before
+  the 60 s wait for the field. Wait on battle-end log lines rather than a fixed number of A presses.
+
 ## Performance track (main)
 
 Graphics currently go decomp D3D5 renderer → port/3ds/gfx_com.cpp (native implementations of the decomp's DirectDraw/Direct3D interfaces) → gfx_c3d.cpp (Citro3D) → PICA200. Native, but a translation layer. In priority order once hardware numbers exist; items 1-3 pay off regardless of measurements:
@@ -44,11 +74,9 @@ Design it into the performance track's graphics stack from the start rather than
 
 - Perf logging overhead rose from 0.026 to 0.092 ms per frame (Azahar) after the review fixes; still under the 0.1 ms budget, but find what grew (SD-timing atomics, per-frame context reads?) and bring it back down. The optional Perf tab in the companion UI wasn't built. The build id is __DATE__/__TIME__ of perf_log.c; move it to a Makefile-generated id. In battle, L+R+SELECT also triggers flee (L+R); prefer the Mark touch button there.
 
-- Movie upload costs about 44 ms per frame: add an RGB565 tiled fast path in NSurface::convert or use GX display transfer.
+- Movie upload costs about 44 ms per frame in Azahar, but only about 5 ms on a New 3DS (2026-12-06 session). Still worth an RGB565 tiled fast path in NSurface::convert or GX display transfer.
 - ui_text_check.py bands only fit the Opening layout; make them layout-aware.
 - Remaining (float,float) Gfx_SetBlendFactorPair casts that afix6 listed (stardust_ray, summon_ramuh, ungarmax, vahamut0).
 - The afix1 note: Gfx_BeginSceneCall returning void, needing a g_drv.cpp/graphics.h change.
 - PC harness: a draw-call hook on the PC side so call streams can be diffed against GFX_TRACE.
-- Name entry needs an on-screen keyboard.
 - Hot reload: a dev netload or redeploy listener, log streaming over 3dslink, and a debug boot argument to jump to a field.
-- First real New 3DS run, with the perf logging session.
