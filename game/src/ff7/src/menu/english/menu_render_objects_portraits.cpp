@@ -15,6 +15,7 @@
 #include "lib/crt.h"
 #include "lib/enums/graphics.h"
 #include "lib/codegen.h"
+#include "prompt_glyphs.h" /* PORT: the button glyph atlas (port/3ds), created and freed with the window objects */
 extern "C" {
 
 // clang-format off
@@ -182,6 +183,7 @@ void __cdecl Menu_UnusedDestroyAllRenderObjects(void)
     for (i = 0; i < 9; i++) {
         DestroyRenderObject(g_MenuCharPortraitGraphicsObjects[i]);
     }
+    PortPrompt_DestroyRenderObjects(); /* PORT */
     DestroyRenderObject(g_MenuWinCBlend4DiffGraphicsObject);
     DestroyRenderObject(g_MenuWindowBgGraphicsObject);
     DestroyRenderObject(g_MenuBlendWindowBgGraphicsObject);
@@ -220,6 +222,7 @@ void __cdecl Menu_ReleaseAllRenderObjects(void)
         DestroyRenderObjectAndClear(&g_MenuWinBlend0GraphicsObject);
         DestroyRenderObjectAndClear(&g_MenuWinBlend1GraphicsObject);
     }
+    PortPrompt_DestroyRenderObjects(); /* PORT */
     DestroyRenderObjectAndClear(&g_MenuWinCBlend4DiffGraphicsObject);
     DestroyRenderObjectAndClear(&g_MenuWindowBgGraphicsObject);
     DestroyRenderObjectAndClear(&g_MenuBlendWindowBgGraphicsObject);
@@ -282,6 +285,7 @@ void __cdecl Menu_LoadFontAndWindowTextures(int hiRes)
         DestroyRenderObjectAndClear(&g_MenuWinBlend0GraphicsObject);
         DestroyRenderObjectAndClear(&g_MenuWinBlend1GraphicsObject);
     }
+    PortPrompt_DestroyRenderObjects(); /* PORT */
     DestroyRenderObjectAndClear(&g_MenuWinCBlend4DiffGraphicsObject);
     prevMode = Pfile_GetAssetSourceMode();
     Pfile_SetAssetSourceMode(0);
@@ -324,6 +328,8 @@ void __cdecl Menu_LoadFontAndWindowTextures(int hiRes)
         srcPath = windowAPath;
         Pfile_SetLoadOptionsBlendMode(BLEND_NONE, &loadConfig);
         g_MenuWinABlend4GraphicsObject = (GfxRenderObject *)Gfx_CreateRenderObject(1, GFX_DRAW_TEXTURED_QUAD_2D, &loadConfig, (char *)srcPath, (void *)context->renderObjectBank);
+        /* PORT: the button glyph batch, with WinABlend4's options and the port's atlas as its texture. */
+        PortPrompt_CreateRenderObjects(&loadConfig, (void *)context->renderObjectBank);
         Pfile_SetLoadOptionsBlendMode(BLEND_AVERAGE, &loadConfig);
         g_MenuWinABlend0GraphicsObject = (GfxRenderObject *)Gfx_CreateRenderObject(1, GFX_DRAW_TEXTURED_QUAD_2D, &loadConfig, (char *)srcPath, (void *)context->renderObjectBank);
         Pfile_SetLoadOptionsBlendMode(BLEND_ADDITIVE, &loadConfig);
@@ -391,6 +397,8 @@ void __cdecl Menu_LoadFontAndWindowTextures(int hiRes)
         srcPath = winName;
         Pfile_SetLoadOptionsBlendMode(BLEND_NONE, &loadConfig);
         g_MenuWinBlend4GraphicsObject = (GfxRenderObject *)Gfx_CreateRenderObject(1, GFX_DRAW_TEXTURED_QUAD_2D, &loadConfig, (char *)srcPath, (void *)context->renderObjectBank);
+        /* PORT: the button glyph batch, with WinBlend4's options and the port's atlas as its texture. */
+        PortPrompt_CreateRenderObjects(&loadConfig, (void *)context->renderObjectBank);
         Pfile_SetLoadOptionsBlendMode(BLEND_AVERAGE, &loadConfig);
         g_MenuWinBlend0GraphicsObject = (GfxRenderObject *)Gfx_CreateRenderObject(1, GFX_DRAW_TEXTURED_QUAD_2D, &loadConfig, (char *)srcPath, (void *)context->renderObjectBank);
         Pfile_SetLoadOptionsBlendMode(BLEND_ADDITIVE, &loadConfig);
@@ -556,6 +564,7 @@ void __cdecl Menu_ClearUiTextureHandles(void)
     g_MenuWinBlend4GraphicsObject = 0;
     g_MenuWinBlend0GraphicsObject = 0;
     g_MenuWinBlend1GraphicsObject = 0;
+    PortPrompt_ClearRenderObjects(); /* PORT */
     g_MenuViewportScale = 0;
     g_MenuViewportX = 0;
     g_MenuViewportY = 0;

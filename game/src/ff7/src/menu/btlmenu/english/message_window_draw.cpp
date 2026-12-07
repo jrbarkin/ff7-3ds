@@ -18,6 +18,7 @@
 #include "lib/api/graphics.h"
 #include "lib/api/token.h"
 #include "ff7/savemap.h"
+#include "prompt_glyphs.h" /* PORT: native 3DS button glyphs (port/3ds) */
 extern "C" {
 
 struct GfxEngineContext;
@@ -380,77 +381,21 @@ short __cdecl Menu_DrawMessageText2x(short penX, short penY, short wrapWidth, un
             break;
         default:
             if (*text >= TEXT_WINDOW_ICON_FIRST && *text <= TEXT_WINDOW_ICON_LAST) {
-                switch (*text - TEXT_WINDOW_ICON_FIRST) {
-                case TEXT_ICON_OFFSET_CIRCLE:
-                    f.atlasX = 192;
-                    f.atlasY = 128;
-                    f.batch = g_MenuWinABlend4GraphicsObject;
-                    break;
-                case TEXT_ICON_OFFSET_TRIANGLE:
-                    f.atlasX = 32;
-                    f.atlasY = 128;
-                    f.batch = g_MenuWinBBlend4GraphicsObject;
-                    break;
-                case TEXT_ICON_OFFSET_SQUARE:
-                    f.atlasX = 0;
-                    f.atlasY = 128;
-                    f.batch = g_MenuWinBBlend4GraphicsObject;
-                    break;
-                case TEXT_ICON_OFFSET_CROSS:
-                    f.atlasX = 224;
-                    f.atlasY = 128;
-                    f.batch = g_MenuWinABlend4GraphicsObject;
-                    break;
-                }
-                if (AcquireBatchNode(1, f.batch)) {
-                    f.texU = f.atlasX * 0.00390625f;
-                    f.texV = 0.5f;
-                    f.du = 0.125f;
-                    f.dv = 0.125f;
-                    f.vtx0 = f.batch->vertices;
-                    f.vtx0->x = (float)penX;
-                    f.vtx0->y = (float)penY - 4.0f;
-                    f.vtx0->z = z;
-                    f.vtx0->rhwBits = FLOAT_ONE_BITS;
-                    f.vtx0->color = 0xffffffff;
-                    f.vtx0->specular = 0xff000000;
-                    f.vtx0->u = f.texU;
-                    f.vtx0->v = f.texV;
-                    f.vtx1 = (GfxTlVertex *)(f.batch->vertexCursor + 32);
-                    f.vtx1->x = (float)penX;
-                    f.vtx1->y = (float)penY - 4.0f + 32.0f;
-                    f.vtx1->z = z;
-                    f.vtx1->rhwBits = FLOAT_ONE_BITS;
-                    f.vtx1->color = 0xffffffff;
-                    f.vtx1->specular = 0xff000000;
-                    f.vtx1->u = f.texU;
-                    f.vtx1->v = f.texV + f.dv;
-                    f.vtx2 = (GfxTlVertex *)(f.batch->vertexCursor + 64);
-                    f.vtx2->x = (float)penX + 32.0f;
-                    f.vtx2->y = (float)penY - 4.0f;
-                    f.vtx2->z = z;
-                    f.vtx2->rhwBits = FLOAT_ONE_BITS;
-                    f.vtx2->color = 0xffffffff;
-                    f.vtx2->specular = 0xff000000;
-                    f.vtx2->u = f.texU + f.du;
-                    f.vtx2->v = f.texV;
-                    f.vtx3 = (GfxTlVertex *)(f.batch->vertexCursor + 96);
-                    f.vtx3->x = (float)penX + 32.0f;
-                    f.vtx3->y = (float)penY - 4.0f + 32.0f;
-                    f.vtx3->z = z;
-                    f.vtx3->rhwBits = FLOAT_ONE_BITS;
-                    f.vtx3->color = 0xffffffff;
-                    f.vtx3->specular = 0xff000000;
-                    f.vtx3->u = f.texU + f.du;
-                    f.vtx3->v = f.texV + f.dv;
-                    *(unsigned char *)f.batch->colorIndex = 7;
-                    f.batch->paletteIndex = 7;
-                }
+                /* PORT: the PC drew one PlayStation-style key cap of the window atlas here (F6 Circle,
+                 * F7 Triangle, F8 Square, F9 Cross) and the digit after F6 as an ordinary glyph. The
+                 * port draws the 3DS button the current input map binds to that button's action, from
+                 * its own atlas (port/3ds/prompt_glyphs.h, docs/button-prompts.md). F6 and its digit
+                 * are one reference: both bytes are consumed together, and each still counts once
+                 * toward the reveal (g_MenuTextRemaining) and the column, as before. */
+                unsigned promptBit;
+                int promptBytes = PortPrompt_Decode(text, &promptBit);
+                penX += PortPrompt_Draw2x(*text, promptBit, penX, penY, z);
                 g_MenuDrawTextBoxes = 1;
-                text++;
-                g_MenuTextRemaining--;
-                g_MenuTextColumn++;
-                penX += 32;
+                for (int promptByte = 0; promptByte < promptBytes && g_MenuTextRemaining != 0; promptByte++) {
+                    g_MenuTextRemaining--;
+                    g_MenuTextColumn++;
+                }
+                text += promptBytes;
                 continue;
             }
             f.offset = 0;
@@ -1658,6 +1603,10 @@ void __cdecl Menu_DrawMoreTextArrow2x(int left, int top, float depth)
     if (Menu_IsTextSubsystemReady() == 0) {
         return;
     }
+#ifdef PROMPT_PROBE
+    /* PORT: -DPROMPT_PROBE test screen; the title menu calls this once per frame (port/3ds/prompt_probe.cpp). */
+    PortPrompt_ProbeTitleFrame();
+#endif
     if (AcquireBatchNode(1, g_MenuWinBBlend4GraphicsObject) != 0) {
         curUStartScalar = 0.75f;
         vStart = 0.0625f;
@@ -2003,6 +1952,7 @@ int __cdecl Menu_RenderMessageWindows(struct WindowData *windowArray, short wind
     g_MenuDrawBox = 0;
     g_MenuNonTopLevelScreenFlag = 1;
     g_MenuTextTick++;
+    PortPrompt_TraceTick(); /* PORT: -DPROMPT_TRACE logs button glyphs as they appear and go */
     if (g_MenuIsSmallViewport320x240 != 1) {
         for (v.index = windowCount - 1; v.index >= 0; v.index--) {
             if (!W.active)
@@ -2193,11 +2143,14 @@ void __cdecl Menu_FlushUiBatches(void)
         if (g_MenuDrawTextBoxes != 0 || g_MenuWinCBlend4 != 0) {
             Gfx_EmitPrimitiveBatchList(g_MenuWinABlend4GraphicsObject, ctx);
             Gfx_EmitPrimitiveBatchList(g_MenuWinBBlend4GraphicsObject, ctx);
+            /* PORT: the button glyphs that replace the PC's key caps of WinA/WinB (prompt_glyphs.h). */
+            Gfx_EmitPrimitiveBatchList(PortPrompt_Batch(), ctx);
             Gfx_EmitPrimitiveBatchList(g_MenuWinCBlend4GraphicsObject, ctx);
             Gfx_EmitPrimitiveBatchList(g_MenuWinCBlend4DiffGraphicsObject, ctx);
             Gfx_EmitPrimitiveBatchList(g_MenuWinDBlend4GraphicsObject, ctx);
             InvalidateBatchGeneration(g_MenuWinABlend4GraphicsObject);
             InvalidateBatchGeneration(g_MenuWinBBlend4GraphicsObject);
+            InvalidateBatchGeneration(PortPrompt_Batch());
             InvalidateBatchGeneration(g_MenuWinCBlend4GraphicsObject);
             InvalidateBatchGeneration(g_MenuWinDBlend4GraphicsObject);
             InvalidateBatchGeneration(g_MenuWinCBlend4DiffGraphicsObject);
@@ -2239,8 +2192,11 @@ void __cdecl Menu_FlushUiBatches(void)
         }
         if (g_MenuDrawTextBoxes != 0 || g_MenuWinCBlend4 != 0) {
             Gfx_EmitPrimitiveBatchList(g_MenuWinBlend4GraphicsObject, ctx);
+            /* PORT: the button glyphs that replace the PC's key caps of btl_win_h/l (prompt_glyphs.h). */
+            Gfx_EmitPrimitiveBatchList(PortPrompt_Batch(), ctx);
             Gfx_EmitPrimitiveBatchList(g_MenuWinCBlend4DiffGraphicsObject, ctx);
             InvalidateBatchGeneration(g_MenuWinBlend4GraphicsObject);
+            InvalidateBatchGeneration(PortPrompt_Batch());
             InvalidateBatchGeneration(g_MenuWinCBlend4DiffGraphicsObject);
             g_MenuDrawTextBoxes = 0;
         }
@@ -2501,73 +2457,17 @@ short __cdecl Menu_DrawMessageText1x(short penX, short penY, short wrapWidth, un
             break;
         default:
             if (*text >= TEXT_WINDOW_ICON_FIRST && *text <= TEXT_WINDOW_ICON_LAST) {
-                switch (*text - TEXT_WINDOW_ICON_FIRST) {
-                case TEXT_ICON_OFFSET_CIRCLE:
-                    f.atlasX = 96;
-                    f.atlasY = 64;
-                    break;
-                case TEXT_ICON_OFFSET_TRIANGLE:
-                    f.atlasX = 144;
-                    f.atlasY = 64;
-                    break;
-                case TEXT_ICON_OFFSET_SQUARE:
-                    f.atlasX = 128;
-                    f.atlasY = 64;
-                    break;
-                case TEXT_ICON_OFFSET_CROSS:
-                    f.atlasX = 112;
-                    f.atlasY = 64;
-                    break;
-                }
-                if (AcquireBatchNode(1, g_MenuWinBlend4GraphicsObject)) {
-                    f.texU = f.atlasX * 0.00390625f;
-                    f.texV = f.atlasY * 0.00390625f;
-                    f.du = 0.0625f;
-                    f.dv = 0.0625f;
-                    f.vtx0 = g_MenuWinBlend4GraphicsObject->vertices;
-                    f.vtx0->x = (float)penX;
-                    f.vtx0->y = (float)penY - 2.0f;
-                    f.vtx0->z = z;
-                    f.vtx0->rhwBits = FLOAT_ONE_BITS;
-                    f.vtx0->color = 0xffffffff;
-                    f.vtx0->specular = 0xff000000;
-                    f.vtx0->u = f.texU;
-                    f.vtx0->v = f.texV;
-                    f.vtx1 = (GfxTlVertex *)(g_MenuWinBlend4GraphicsObject->vertexCursor + 32);
-                    f.vtx1->x = (float)penX;
-                    f.vtx1->y = (float)penY - 2.0f + 16.0f;
-                    f.vtx1->z = z;
-                    f.vtx1->rhwBits = FLOAT_ONE_BITS;
-                    f.vtx1->color = 0xffffffff;
-                    f.vtx1->specular = 0xff000000;
-                    f.vtx1->u = f.texU;
-                    f.vtx1->v = f.texV + f.dv;
-                    f.vtx2 = (GfxTlVertex *)(g_MenuWinBlend4GraphicsObject->vertexCursor + 64);
-                    f.vtx2->x = (float)penX + 16.0f;
-                    f.vtx2->y = (float)penY - 2.0f;
-                    f.vtx2->z = z;
-                    f.vtx2->rhwBits = FLOAT_ONE_BITS;
-                    f.vtx2->color = 0xffffffff;
-                    f.vtx2->specular = 0xff000000;
-                    f.vtx2->u = f.texU + f.du;
-                    f.vtx2->v = f.texV;
-                    f.vtx3 = (GfxTlVertex *)(g_MenuWinBlend4GraphicsObject->vertexCursor + 96);
-                    f.vtx3->x = (float)penX + 16.0f;
-                    f.vtx3->y = (float)penY - 2.0f + 16.0f;
-                    f.vtx3->z = z;
-                    f.vtx3->rhwBits = FLOAT_ONE_BITS;
-                    f.vtx3->color = 0xffffffff;
-                    f.vtx3->specular = 0xff000000;
-                    f.vtx3->u = f.texU + f.du;
-                    f.vtx3->v = f.texV + f.dv;
-                    *g_MenuWinBlend4GraphicsObject->colorBytePtr = 10;
-                    g_MenuWinBlend4GraphicsObject->texturePage = 10;
-                }
+                /* PORT: the 3DS button glyph at half size, as in Menu_DrawMessageText2x (the PC drew a
+                 * 16x16 key cap of btl_win_h/l here). */
+                unsigned promptBit;
+                int promptBytes = PortPrompt_Decode(text, &promptBit);
+                penX += PortPrompt_Draw1x(*text, promptBit, penX, penY, z);
                 g_MenuDrawTextBoxes = 1;
-                text++;
-                g_MenuTextRemaining--;
-                g_MenuTextColumn++;
-                penX += 16;
+                for (int promptByte = 0; promptByte < promptBytes && g_MenuTextRemaining != 0; promptByte++) {
+                    g_MenuTextRemaining--;
+                    g_MenuTextColumn++;
+                }
+                text += promptBytes;
                 continue;
             }
             f.offset = 0;
