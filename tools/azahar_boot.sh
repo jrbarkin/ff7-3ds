@@ -12,7 +12,12 @@
 # Outputs in <outdir>: shot-NNN.png (whole X screen), ff7.log (the game's plat_log),
 # azahar_log.txt (emulator), events.txt.
 set -u
-V=${AZAHAR_VALIDATION:-/tmp/ff7-3ds-validation.SZM7iijr}
+V=${AZAHAR_VALIDATION:-}
+if [ -z "$V" ]; then
+  for c in "$HOME/.local/share/ff7-3ds/azahar-strict/dist/strict" "$HOME/.local/share/ff7-3ds/azahar-validation" /tmp/ff7-3ds-validation.SZM7iijr; do
+    if [ -e "$c/squashfs-root/AppRun" ]; then V=$c; break; fi
+  done
+fi
 T=${AZAHAR_PROFILE:-$HOME/.local/share/ff7-3ds/azahar-profile}
 X=$(realpath "$1"); OUT=$(realpath -m "$2"); SECS=${3:-60}; EVERY=${4:-15}
 mkdir -p "$OUT"

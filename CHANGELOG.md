@@ -6,6 +6,15 @@ All notable changes to this project are documented here. The format follows
 
 ## [Unreleased]
 
+### Added
+
+- `tools/azahar-strict`: builds Azahar 2127.1 with a small patch that logs every misaligned access that would
+  fault on the 3DS's CPU (`ALIGNFAULT pc=... addr=...`). The test harness uses it by default when it is built,
+  and `tools/azahar_log_check.py` fails a run on such a line. It reproduces the alignment fault the alpha.2-era
+  build hit on a New 3DS.
+- `tools/detector_fixtures.py`: builds that crashed a real 3DS are kept as fixtures, and each detector must still
+  flag its crash.
+
 ## [0.1.0-alpha.3] - 2026-12-06 - First hardware fixes
 
 The first release tested on a real console. alpha.2, installed as a CIA on a New 3DS, crashed at boot, at the start

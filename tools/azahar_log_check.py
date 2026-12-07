@@ -13,6 +13,10 @@ A RUNDIR is a tools/azahar_run.py output folder; its azahar_log.txt is read. Fai
               Pfile_WriteBinaryEx wrote 4 bytes of polygonColors from NULL through pfd_write, and every
               Azahar run had logged 32 "unmapped ReadBlock @ 0x00000000" lines for it. The fix is in
               port/3ds/file_fdcache.c.
+  alignfault  "ALIGNFAULT pc=... addr=... size=... kind=...", written only by the strict-alignment build
+              (tools/azahar-strict). That build logs an instruction that would raise an ARM11 alignment fault
+              (VLDR/VSTR, LDM/STM, LDRD/STRD, LDREX/STREX, SWP on a misaligned address), once per pc. This is what
+              crashed the battle start and Braver on hardware.
   critical    any "<Critical>" line (Azahar's fatal class: unhandled exceptions, svcBreak, kernel errors).
 
 Each finding is grouped by kind, address, size and guest PC, with its count and first time. Symbolize a PC with
@@ -29,6 +33,8 @@ RX_TIME = re.compile(r"^\[\s*([0-9.]+)\]")
 RX_UNMAPPED = re.compile(r"unmapped (?P<op>(?:Read|Write)\w*) @ (?P<addr>0x[0-9a-fA-F]+)"
                          r"(?: \(start address = (?P<start>0x[0-9a-fA-F]+), size = (?P<size>\d+)\))?"
                          r"(?: at PC (?P<pc>0x[0-9a-fA-F]+))?")
+RX_ALIGN = re.compile(r"ALIGNFAULT pc=(?P<pc>0x[0-9a-fA-F]+) addr=(?P<addr>0x[0-9a-fA-F]+) size=(?P<size>\d+) "
+                      r"kind=(?P<kind>\w+)")
 RX_CRITICAL = re.compile(r"<Critical>\s*(?P<msg>.*)$")
 
 
@@ -43,8 +49,11 @@ def scan(text):
         t = RX_TIME.match(line)
         t = float(t.group(1)) if t else None
         m = RX_UNMAPPED.search(line)
+        a = RX_ALIGN.search(line)
         if m:
             key = ("unmapped", m.group("op"), m.group("start") or m.group("addr"), m.group("size"), m.group("pc"))
+        elif a:
+            key = ("alignfault", a.group("kind"), a.group("addr"), a.group("size"), a.group("pc"))
         else:
             c = RX_CRITICAL.search(line)
             if not c:

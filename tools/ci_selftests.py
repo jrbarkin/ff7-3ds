@@ -61,8 +61,16 @@ def main():
         with open(os.path.join(dirty, "azahar_log.txt"), "w") as fh:
             fh.write("[   1.042004] HW.Memory <Error> core/memory.cpp:ReadBlockImpl:193: unmapped ReadBlock @ 0x00000000 "
                      "(start address = 0x00000000, size = 4) at PC 0x00442148\n")
+        afault = os.path.join(tmp, "afault")
+        os.makedirs(afault)
+        with open(os.path.join(afault, "azahar_log.txt"), "w") as fh:
+            fh.write("[ 201.426342] Core.ARM11 <Error> core/arm/dynarmic/arm_dynarmic.cpp:AlignmentFault:111: ALIGNFAULT "
+                     "pc=0x003E589C addr=0x004EB1CE size=4 kind=vldr (would fault on ARM11 hardware)\n")
         r = run("azahar_log_check.py", clean)
         check("azahar_log_check: clean log passes", r.returncode == 0, r.stdout + r.stderr)
+        r = run("azahar_log_check.py", afault)
+        check("azahar_log_check: ALIGNFAULT fails", r.returncode == 1 and "alignfault" in r.stdout and "0x003E589C" in r.stdout,
+              r.stdout + r.stderr)
         r = run("azahar_log_check.py", dirty)
         check("azahar_log_check: unmapped ReadBlock fails", r.returncode == 1 and "size=4" in r.stdout, r.stdout + r.stderr)
 

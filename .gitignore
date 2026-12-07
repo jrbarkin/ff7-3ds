@@ -57,3 +57,9 @@ __pycache__/
 
 # Agent worktrees (Claude Code workflows)
 /.claude/worktrees/
+
+# Strict-Azahar self-test binaries (built by tools/azahar-strict/selftest/run_selftests.sh)
+/tools/azahar-strict/selftest/**/*.elf
+/tools/azahar-strict/selftest/**/*.3dsx
+/tools/azahar-strict/selftest/*.elf
+/tools/azahar-strict/selftest/*.3dsx

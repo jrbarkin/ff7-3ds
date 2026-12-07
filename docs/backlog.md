@@ -30,14 +30,18 @@ Fixed:
 
 Open:
 - **x86-to-ARM semantics, as a class.** Plan, from the research on 2026-12-06:
-  1. Patch Azahar's JIT (dynarmic) to raise alignment faults like the ARM11 does. MemA accesses are AccType::ATOMIC;
-     route misaligned ones through a callback and recover the PC. Then every scenario run checks the release build.
+  1. Done (2026-12-07): tools/azahar-strict, a dynarmic patch that logs ALIGNFAULT with the exact pc. It
+     reproduces the console's fault on fix1, and the harness uses it by default. Detector fixtures:
+     tools/detector_fixtures.py.
   2. Keep fixing at choke points, guided by `align_report.py`.
   3. UBSan `shift`, `float-cast-overflow` and `integer-divide-by-zero` with our own handlers, plus a logging
      `__aeabi_idiv0` that can ship in release. The PC's `_ftol` wraps out-of-range floats where VFP saturates.
   4. An on-console alignment-fault fixup handler as a safety net. Luma dispatches user exception handlers; the main
      thread's handler is the default; save the VFP registers first. Measure the cost per fault.
-  5. Coverage scenarios for limit breaks, summons and enemy skills, and visits to many fields.
+  5. Coverage scenarios for limit breaks, summons and enemy skills, and visits to many fields. First: a Braver
+     scenario (fill Cloud's limit gauge over the GDB stub in the 2nd battle). It becomes the fix2 detector fixture
+     (the console faulted at pc 0x003E3120 in TransformVectorToInt32; the fix2 .3dsx and ELF are in
+     ~/.local/share/ff7-3ds/fixtures).
 - The guards in the opening (movie with 3D models over it) vanish and reappear on hardware. The movie itself holds 15 fps
   (5–9 ms decode, about 5 ms upload), with some seconds at 13–14 frames; the models follow the movie's frame number.
   Check: compare the model positions per movie frame between Azahar and hardware.

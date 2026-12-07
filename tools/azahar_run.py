@@ -125,9 +125,15 @@ def ini_set(text, section, key, value):
 
 
 def find_validation():
+    """AZAHAR_VALIDATION if set; else the strict-alignment build (tools/azahar-strict) if it was built; else the
+    official extracted AppImage in ~/.local/share/ff7-3ds/azahar-validation; else the old /tmp location."""
     env = os.environ.get("AZAHAR_VALIDATION")
     if env:
         return env
+    home = os.path.expanduser("~/.local/share/ff7-3ds")
+    for cand in (os.path.join(home, "azahar-strict/dist/strict"), os.path.join(home, "azahar-validation")):
+        if os.path.exists(os.path.join(cand, "squashfs-root/AppRun")):
+            return cand
     hits = sorted(glob.glob("/tmp/ff7-3ds-validation.*"))
     return hits[-1] if hits else "/tmp/ff7-3ds-validation.SZM7iijr"
 

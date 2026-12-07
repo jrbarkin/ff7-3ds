@@ -1,0 +1,47 @@
+diff --git a/src/core/arm/dynarmic/arm_dynarmic.cpp b/src/core/arm/dynarmic/arm_dynarmic.cpp
+index 216b4094c..1cc986897 100644
+--- a/src/core/arm/dynarmic/arm_dynarmic.cpp
++++ b/src/core/arm/dynarmic/arm_dynarmic.cpp
+@@ -4,6 +4,8 @@
+ 
+ #include <csignal>
+ #include <cstring>
++#include <mutex>
++#include <unordered_set>
+ #include <dynarmic/interface/A32/a32.h>
+ #include <dynarmic/interface/optimization_flags.h>
+ #include "common/assert.h"
+@@ -90,6 +92,25 @@ public:
+         svc_context.CallSVC(swi);
+     }
+ 
++    // ALIGNFAULT patch: dynarmic reports accesses that would raise an alignment fault (data
++    // abort, DFSR=1) on the ARM11 (SCTLR.U=1). Log each guest PC once; the access then proceeds
++    // exactly as before.
++    void AlignmentFault(VAddr pc, VAddr vaddr, Dynarmic::A32::AlignmentFaultKind kind) override {
++        static std::mutex seen_mutex;
++        static std::unordered_set<VAddr> seen_pcs;
++        {
++            std::scoped_lock lock{seen_mutex};
++            if (!seen_pcs.insert(pc).second) {
++                return;
++            }
++        }
++        LOG_ERROR(Core_ARM11,
++                  "ALIGNFAULT pc=0x{:08X} addr=0x{:08X} size={} kind={} (would fault on ARM11 "
++                  "hardware)",
++                  pc, vaddr, Dynarmic::A32::AlignmentFaultSize(kind),
++                  Dynarmic::A32::AlignmentFaultKindName(kind));
++    }
++
+     void ExceptionRaised(VAddr pc, Dynarmic::A32::Exception exception) override {
+         switch (exception) {
+         case Dynarmic::A32::Exception::UndefinedInstruction:
+@@ -365,6 +386,7 @@ std::unique_ptr<Dynarmic::A32::Jit> ARM_Dynarmic::MakeJit() {
+     }
+     config.coprocessors[15] = std::make_shared<DynarmicCP15>(cp15_state);
+     config.define_unpredictable_behaviour = true;
++    config.detect_alignment_faults = true; // ALIGNFAULT patch
+ 
+     // Multi-process state
+     config.processor_id = GetID();

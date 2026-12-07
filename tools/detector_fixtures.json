@@ -1,0 +1,38 @@
+[
+  {
+    "name": "alpha2-boot-panic",
+    "file": "v0.1.0-alpha.2.3dsx",
+    "sha256": "ec740ec85aa76b4b6e29c1864246e2a0173a3f4d1f6afd13f44cb6826631c46f",
+    "source": "release v0.1.0-alpha.2, asset ff7-3ds.3dsx",
+    "scenario": "tools/scenarios/first_battle.json",
+    "hardware": "New 3DS, 2026-12-06: kernel panic inside the fs module at boot (Luma ARM11 prefetch abort); the game wrote 4 bytes of a .P mesh file from NULL; the same build also has the first-battle vldr fault (NormalizeVectorFixed), which the console never reached",
+    "expect": [
+      {
+        "kind": "unmapped",
+        "what": "ReadBlock",
+        "addr": "0x00000000",
+        "size": "4"
+      },
+      {
+        "kind": "alignfault",
+        "what": "vldr",
+        "pc": "0x003E589C"
+      }
+    ]
+  },
+  {
+    "name": "fix1-battle-vldr",
+    "file": "fix1.3dsx",
+    "sha256": "2c3f23e64eb3c18567f7d8c5d84b67935fb73cec8ea3edba712a134af61c452e",
+    "source": "local build, not published: alpha.2 plus the file-layer fix (port/3ds/file_fdcache.c), before the psx.cpp fixes",
+    "scenario": "tools/scenarios/first_battle.json",
+    "hardware": "New 3DS, 2026-12-06: data abort, alignment fault (DFSR 1) at pc 0x003E589C, FAR 0x004EB1CE, vldr s15, [r0, #4] in NormalizeVectorFixed, at the start of the first battle",
+    "expect": [
+      {
+        "kind": "alignfault",
+        "what": "vldr",
+        "pc": "0x003E589C"
+      }
+    ]
+  }
+]

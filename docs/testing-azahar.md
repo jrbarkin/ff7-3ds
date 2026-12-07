@@ -17,7 +17,9 @@ quota-limited tmpfs `/tmp` fails. `tools/azahar_boot.sh` now does the same. Xvfb
 per-run `TMPDIR` for the same reason (xkbcomp fails to start Xvfb when `/tmp` is full; Xvfb start is
 also retried).
 
-Environment: `AZAHAR_VALIDATION` (folder with `squashfs-root/AppRun` and `xvfb/`), `AZAHAR_PROFILE`,
+Environment: `AZAHAR_VALIDATION` (folder with `squashfs-root/AppRun` and `xvfb/`; if unset, the harness uses the
+strict-alignment build in `~/.local/share/ff7-3ds/azahar-strict/dist/strict` when it exists, else the official
+AppImage in `~/.local/share/ff7-3ds/azahar-validation`), `AZAHAR_PROFILE`,
 `AZAHAR_LOG_FILTER` (default `*:Info Debug.Emulated:Debug`, so MEMDEBUG reports show up).
 
 Outputs in the run folder: `top-NNN.png`/`bottom-NNN.png` (or `-<name>`), `ff7.log` (the game's
@@ -220,3 +222,27 @@ that crashed the first hardware runs (2026-12-06):
   release build and exits 1 on a site that would fault. The instrumented build runs slower, so timed scenario steps
   late in a run can time out; the sites logged up to that point still count. The detector only sees code that
   runs, so what it covers depends on the scenarios.
+
+### Strict-alignment emulator
+
+[tools/azahar-strict](../tools/azahar-strict/README.md) builds Azahar 2127.1 from source with a small dynarmic
+patch. Every instruction that would raise an ARM11 alignment fault logs
+`ALIGNFAULT pc=... addr=... size=... kind=...` once per pc, and the access then runs as before.
+`azahar_log_check.py` fails a run on such a line. The harness uses this build by default once it exists, so
+every scenario checks the release build's instructions exactly, with no instrumented build and no line mapping.
+The regression ran within about 2 s of the unpatched build's 6.5 minutes. Rebuild it with
+`tools/azahar-strict/build.sh`; check it with `tools/azahar-strict/selftest/run_selftests.sh`.
+The ALIGNCHECK build above still helps: it shows misaligned accesses that compile to plain loads today, which a
+compiler change could turn into faulting ones.
+
+### Detector fixtures
+
+`tools/detector_fixtures.py` runs builds that are known to have crashed a real 3DS (`tools/detector_fixtures.json`;
+the `.3dsx` files are kept out of git in `~/.local/share/ff7-3ds/fixtures`) and requires each detector to still
+fire on them:
+
+- alpha.2 must log the unmapped NULL read behind its boot panic.
+- fix1 must log `ALIGNFAULT pc=0x003E589C`, the exact instruction the console faulted on.
+
+Run it after changing the harness, the log check or the emulator build. A Braver fixture (fix2) waits for a scenario
+that reaches a limit break.
