@@ -6,6 +6,36 @@ All notable changes to this project are documented here. The format follows
 
 ## [Unreleased]
 
+## [0.1.0-alpha.2] - 2026-12-06 - Native 3DS controls
+
+Still verified in the Azahar emulator only; **not yet run on a real console**.
+
+### Changed
+
+- Input is native to the 3DS: the buttons, Circle Pad and touch screen drive the game's own button actions directly.
+  The PC keyboard, joystick and mouse emulation is gone (`tools/input_check.py` verifies that none is linked).
+  The default mapping is unchanged: A = OK, B = Cancel, X = Menu, Y = Switch, L/R, ZL/ZR, START, SELECT.
+- The game's controller settings screen remaps the 3DS buttons; the mapping is saved on the SD card
+  ([docs/input.md](docs/input.md)).
+- Releases are published as the latest release even while in alpha, so the README's FBI QR code always resolves.
+
+### Added
+
+- Naming screens use the 3DS system keyboard, pre-filled with the default name
+  ([docs/text-entry.md](docs/text-entry.md)).
+- Button references in the game's text and menus are drawn as 3DS button glyphs that follow the current mapping
+  ([docs/button-prompts.md](docs/button-prompts.md)).
+
+### Fixed
+
+- A plain `make` after a debug build could leave the debug `.3dsx` at the repository root; the root file now always
+  matches the build just made.
+
+## [0.1.0-alpha.1] - 2026-12-06 - First public preview
+
+The first public release. Verified in the Azahar emulator through the first battle; **not yet run on a real
+console**. Releases ship the program and the builder, never game data.
+
 ### Added
 
 - `tools/prepare_sd.py` finds the Steam Edition by itself (Linux, Flatpak, Windows default folders and registry,
@@ -16,13 +46,6 @@ All notable changes to this project are documented here. The format follows
   release workflow from `tools/builder/`. The Python-only zip stays for advanced users.
 - FBI QR codes: `tools/make_qr.py` (segno), the README's "Install with FBI (QR)" for the latest release and one per
   release in the release notes (`ff7-3ds-<version>-cia-qr.png`).
-
-## [0.1.0-alpha.1] - 2026-12-06 - First public preview
-
-The first public release. Verified in the Azahar emulator through the first battle; **not yet run on a real
-console**. Releases ship the program and the builder, never game data.
-
-### Added
 
 - A native 3DS port of the reconstructed PC source of Final Fantasy VII (`game/`, from ff7-pc-decomp), with the
   platform layer in `port/`: a Citro3D graphics driver on the PICA200, NDSP sound effects, Ogg music (Tremor),
