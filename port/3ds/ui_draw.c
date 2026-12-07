@@ -13,6 +13,7 @@
 #include "platform.h"
 #include "input_native.h"
 #include "ui_state.h"
+#include "ui_gamegfx.h"
 
 #define READ_EVERY 6 /* frames between snapshot reads */
 
@@ -22,6 +23,7 @@
 #define LABEL COL(0x8F, 0xB4, 0xE8, 255)
 #define DIM COL(0x80, 0x90, 0xB0, 255)
 #define GOLD COL(0xF5, 0xC8, 0x4A, 255)
+#define GAME_TEXT_DY 0 /* the game font cell sits this much lower than the system font line */
 
 static struct {
     int up;
@@ -31,6 +33,7 @@ static struct {
     int tab;  /* 0 items, 1 materia, 2 key items */
     int page;
     int touchDown;
+    int blinkFrame; /* counts drawn frames, for the full limit gauge */
     int tx, ty;
 } u;
 
@@ -46,9 +49,9 @@ static const Btn k_btn[B_COUNT] = {
     { 258, 214, 60, 24, "Mark", -1, B_MARK },                  /* performance log marker: "this felt slow" */
     { 2, 194, 62, 17, "L2", PLAT_ACT_CAMERA, B_L2 },           /* Old 3DS only: no ZL, CAMERA is unbound */
     { 68, 194, 62, 17, "R2", PLAT_ACT_TARGET, B_R2 },          /* Old 3DS only: no ZR, TARGET is unbound */
-    { 134, 28, 44, 14, "Items", -1, B_TAB0 },
-    { 180, 28, 44, 14, "Materia", -1, B_TAB1 },
-    { 226, 28, 44, 14, "Key", -1, B_TAB2 },
+    { 134, 28, 46, 14, "Items", -1, B_TAB0 },
+    { 182, 28, 58, 14, "Materia", -1, B_TAB1 },
+    { 242, 28, 30, 14, "Key", -1, B_TAB2 },
     { 274, 28, 20, 14, "<", -1, B_PREV },
     { 296, 28, 20, 14, ">", -1, B_NEXT },
 };
@@ -75,27 +78,77 @@ static void frame_box(float x, float y, float w, float h, u32 c)
  * light border. Panels are drawn by the frame code below, which sets win_tl.. from the snapshot first. */
 static u32 win_c[4]; /* tl, tr, bl, br */
 
+/* The frame of the game's windows, measured on the game's own battle HUD windows (a 320x240 top-screen capture, the
+ * three-pixel bevel of the btl_win edge tiles; the greys are entries of btl_win_l.tex's palette): from the outside
+ * in, the top edge is 148, 222, 74, the bottom edge 74, 222, 148, the left edge 123, 198, 49 and the right edge
+ * 49, 198, 123. The corners are cut by one pixel. */
+static const unsigned char k_edge_top[3] = { 148, 222, 74 }, k_edge_bot[3] = { 74, 222, 148 },
+                           k_edge_left[3] = { 123, 198, 49 }, k_edge_right[3] = { 49, 198, 123 };
+#define GREY(v) COL((v), (v), (v), 255)
+
 static void window(float x, float y, float w, float h)
 {
+    int i;
     C2D_DrawRectangle(x, y, 0, w, h, win_c[0], win_c[1], win_c[2], win_c[3]);
-    frame_box(x, y, w, h, LIGHT);
-    frame_box(x + 1, y + 1, w - 2, h - 2, COL(0x50, 0x60, 0xA0, 255));
+    for (i = 0; i < 3; i++) {
+        rect(x + i, y + 1, 1, h - 2, GREY(k_edge_left[i]));
+        rect(x + w - 1 - i, y + 1, 1, h - 2, GREY(k_edge_right[i]));
+    }
+    for (i = 0; i < 3; i++) {
+        rect(x + 1, y + i, w - 2, 1, GREY(k_edge_top[i]));
+        rect(x + 1, y + h - 1 - i, w - 2, 1, GREY(k_edge_bot[i]));
+    }
+    { /* the cut corners show the page behind, as the game's rounded windows show the scene */
+        u32 bg = COL(0x06, 0x08, 0x14, 255);
+        rect(x, y, 1, 1, bg); rect(x + w - 1, y, 1, 1, bg); rect(x, y + h - 1, 1, 1, bg); rect(x + w - 1, y + h - 1, 1, 1, bg);
+    }
 }
 
-static void bar(float x, float y, float w, float h, float frac, u32 top, u32 bot)
+/* Gauge colours as the game draws them. HP and MP: Menu_DrawResourceGauge1x (menu_text_primitives.cpp:2536): a
+ * track that fades from 0x500000 at the top to black at the bottom (alpha 0x80, one pixel taller than the fill), and
+ * the fill running from the gauge colour at its left end to 0xC8C8C8 at the right end of the fill (so the fade
+ * shortens with the fill); HP colour 0x0080FF and MP 0x00FF80 (Battle_DrawPartyMemberHpMpGauges1x,
+ * battle_hud_lists.cpp:290-306). The limit bar: Menu_DrawGaugeBar1x (menu_text_primitives.cpp:2965), the upper half
+ * fading black to the colour and the lower half 0x808080 to the colour, colour 0x802050 (battle_hud_lists.cpp:519);
+ * when the limit is full it blinks through g_BtlGaugeStatusColors (battle_hud_lists.cpp:72). */
+#define GAUGE_HP 0x0080FF
+#define GAUGE_MP 0x00FF80
+#define GAUGE_LIMIT 0x802050
+#define GAUGE_ENEMY 0xC80000 /* the game's "falling" gauge colour (0x80C80000); it draws no enemy gauge */
+#define GAUGE_TRACK_TOP COL(0x50, 0, 0, 0x80)
+#define GAUGE_TRACK_BOT COL(0, 0, 0, 0x80)
+#define GAUGE_FILL_END 0xC8C8C8
+#define RGB(c) COL(((c) >> 16) & 255, ((c) >> 8) & 255, (c) & 255, 255)
+
+static float clamp01(float f) { return f < 0 ? 0 : f > 1 ? 1 : f; }
+
+static void gauge(float x, float y, float w, float h, float frac, unsigned rgb)
 {
-    if (frac < 0) frac = 0;
-    if (frac > 1) frac = 1;
-    rect(x, y, w, h, COL(0x0A, 0x0E, 0x1E, 255));
-    if (frac > 0) C2D_DrawRectangle(x, y, 0, w * frac, h, top, top, bot, bot);
+    float fw = w * clamp01(frac);
+    C2D_DrawRectangle(x, y, 0, w, h + 1, GAUGE_TRACK_TOP, GAUGE_TRACK_TOP, GAUGE_TRACK_BOT, GAUGE_TRACK_BOT);
+    if (fw >= 1) C2D_DrawRectangle(x, y, 0, fw, h, RGB(rgb), RGB(GAUGE_FILL_END), RGB(rgb), RGB(GAUGE_FILL_END));
+}
+
+static void limit_gauge(float x, float y, float w, float h, float frac, unsigned rgb)
+{
+    float fw = w * clamp01(frac), hh = h / 2;
+    u32 c = RGB(rgb), a = COL(0x80, 0x80, 0x80, 0x90), k = COL(0, 0, 0, 0x90);
+    C2D_DrawRectangle(x, y, 0, w, h, COL(0, 0, 0, 0x60), COL(0, 0, 0, 0x60), COL(0, 0, 0, 0x60), COL(0, 0, 0, 0x60));
+    if (fw < 1) return;
+    C2D_DrawRectangle(x, y, 0, fw, hh, k, k, c, c);
+    C2D_DrawRectangle(x, y + hh, 0, fw, h - hh, a, a, c, c);
 }
 
 enum { AL_L, AL_C, AL_R };
-static void text(const char *s, float x, float y, float sc, u32 col, int align, float maxw)
+
+/* Text in the game's menu font (palette colour ci, GG_*) when its graphics are loaded, else the system font at
+ * scale sc in colour col. The game font is one fixed size (12 pixel cells), so sc only matters to the fallback. */
+static void text(const char *s, float x, float y, float sc, u32 col, int ci, int align, float maxw)
 {
     C2D_Text t;
     float w, h;
     if (!s[0]) return;
+    if (gg_ready()) { gg_text(s, x, y + GAME_TEXT_DY, ci, align == AL_C ? GG_AL_C : align == AL_R ? GG_AL_R : GG_AL_L, maxw); return; }
     C2D_TextParse(&t, u.buf, s);
     C2D_TextGetDimensions(&t, sc, sc, &w, &h);
     if (maxw > 0 && w > maxw) { sc *= maxw / w; w = maxw; }
@@ -112,14 +165,21 @@ static void button(const Btn *b, int selected)
 {
     int down = hit(b);
     u32 t, bt, fg = WHITE, bord = LIGHT;
-    if (selected || down) { /* PanelButton gold */
+    if ((selected || down) && gg_ready()) { /* the game's look: the hand and yellow text on the window colours */
+        t = COL(0x2C, 0x3C, 0x8A, 255); bt = COL(0x14, 0x20, 0x58, 255); bord = COL(0xFF, 0xE0, 0x8A, 255);
+    } else if (selected || down) { /* PanelButton gold */
         t = COL(0xF0, 0xCF, 0x6A, 255); bt = COL(0xB9, 0x8A, 0x28, 255); fg = COL(0x2A, 0x1A, 0x00, 255); bord = COL(0xFF, 0xE0, 0x8A, 255);
     } else {
         t = COL(0x22, 0x30, 0x6A, 255); bt = COL(0x10, 0x1A, 0x44, 255);
     }
     C2D_DrawRectangle(b->x, b->y, 0, b->w, b->h, t, t, bt, bt);
     frame_box(b->x, b->y, b->w, b->h, bord);
-    text(b->label, b->x + b->w / 2.0f, b->y + (b->h > 20 ? 5 : 0), 0.42f, fg, AL_C, b->w - 4);
+    if ((selected || down) && gg_ready()) { /* the game's hand cursor marks the selected or pressed button */
+        gg_hand(b->x + 3, b->y + b->h / 2.0f - 3.5f, 0.5f);
+        text(b->label, b->x + 16 + (b->w - 18) / 2.0f, b->y + (b->h > 20 ? 6 : 2), 0.42f, fg, GG_YELLOW, AL_C, b->w - 20);
+        return;
+    }
+    text(b->label, b->x + b->w / 2.0f, b->y + (b->h > 20 ? 6 : 2), 0.42f, fg, selected || down ? GG_YELLOW : GG_WHITE, AL_C, b->w - 4);
 }
 
 /* ---- screens ---- */
@@ -128,13 +188,13 @@ static void header(const UiSnapshot *s)
 {
     char b[32];
     window(2, 2, 316, 22);
-    text(s->inGame && s->location[0] ? s->location : "Opening", 8, 5, 0.5f, WHITE, AL_L, 150);
+    text(s->inGame && s->location[0] ? s->location : "Opening", 8, 5, 0.5f, WHITE, GG_WHITE, AL_L, 150);
     if (s->inGame) {
         unsigned t = s->seconds;
         snprintf(b, sizeof b, "%02u:%02u:%02u", t / 3600 % 100, t / 60 % 60, t % 60);
-        text(b, 214, 6, 0.42f, LIGHT, AL_C, 70);
+        text(b, 214, 6, 0.42f, LIGHT, GG_WHITE, AL_C, 70);
         snprintf(b, sizeof b, "%u G", s->gil);
-        text(b, 312, 5, 0.45f, GOLD, AL_R, 80);
+        text(b, 312, 5, 0.45f, GOLD, GG_YELLOW, AL_R, 80);
     }
 }
 
@@ -148,26 +208,28 @@ static void party_cards(const UiSnapshot *s)
         int low;
         window(2, y, 128, 52);
         if (!m->valid) continue;
-        text(m->name, 8, y + 1, 0.45f, WHITE, AL_L, 76);
+        text(m->name, 8, y + 3, 0.45f, WHITE, GG_WHITE, AL_L, 76);
         snprintf(b, sizeof b, "Lv %d", m->level);
-        text(b, 124, y + 2, 0.38f, DIM, AL_R, 40);
-        low = m->hp * 4 <= m->mhp; /* low HP turns yellow like the companion's bars */
-        text("HP", 8, y + 14, 0.36f, LABEL, AL_L, 0);
-        bar(26, y + 18, 56, 6, (float)m->hp / m->mhp, low ? COL(0xE0, 0xB0, 0x20, 255) : COL(0x5E, 0xC8, 0xF0, 255),
-            low ? COL(0xF0, 0xD0, 0x60, 255) : COL(0x2F, 0x6F, 0xD8, 255));
+        text(b, 124, y + 3, 0.38f, DIM, GG_CYAN, AL_R, 40);
+        low = m->hp * 4 <= m->mhp; /* HP at or under a quarter turns yellow, as in the game's battle HUD */
+        text("HP", 8, y + 14, 0.36f, LABEL, GG_CYAN, AL_L, 0);
+        gauge(32, y + 18, 50, 5, (float)m->hp / m->mhp, GAUGE_HP);
         snprintf(b, sizeof b, "%d", m->hp);
-        text(b, 124, y + 13, 0.38f, low ? GOLD : WHITE, AL_R, 38);
-        text("MP", 8, y + 26, 0.36f, LABEL, AL_L, 0);
-        bar(26, y + 30, 56, 6, (float)m->mp / m->mmp, COL(0x7C, 0xE0, 0x7C, 255), COL(0x2E, 0x9E, 0x4E, 255));
+        text(b, 124, y + 14, 0.38f, low ? GOLD : WHITE, low ? GG_YELLOW : GG_WHITE, AL_R, 38);
+        text("MP", 8, y + 25, 0.36f, LABEL, GG_CYAN, AL_L, 0);
+        gauge(32, y + 29, 50, 5, (float)m->mp / m->mmp, GAUGE_MP);
         snprintf(b, sizeof b, "%d", m->mp);
-        text(b, 124, y + 25, 0.38f, WHITE, AL_R, 38);
-        text("LMT", 8, y + 38, 0.36f, LABEL, AL_L, 0);
-        bar(26, y + 42, 56, 6, m->limit / 255.0f, COL(0xF0, 0x7F, 0xB0, 255), COL(0xC0, 0x30, 0x6E, 255));
+        text(b, 124, y + 25, 0.38f, WHITE, GG_WHITE, AL_R, 38);
+        text("LMT", 8, y + 36, 0.36f, LABEL, GG_CYAN, AL_L, 0);
+        {
+            static const unsigned blink[4] = { 0x000080, 0x800080, 0x800000, 0x804000 }; /* g_BtlGaugeStatusColors */
+            limit_gauge(32, y + 40, 50, 6, m->limit / 255.0f, m->limit >= 255 ? blink[(u.blinkFrame >> 3) & 3] : GAUGE_LIMIT);
+        }
         if (m->limit >= 255) {
-            text("LIMIT", 124, y + 37, 0.38f, COL(0xFF, 0x90, 0xC8, 255), AL_R, 40);
+            text("LIMIT", 124, y + 36, 0.38f, COL(0xFF, 0x90, 0xC8, 255), GG_RED, AL_R, 40);
         } else {
             snprintf(b, sizeof b, "Lv %d", m->limitLevel);
-            text(b, 124, y + 37, 0.38f, DIM, AL_R, 40);
+            text(b, 124, y + 36, 0.38f, DIM, GG_CYAN, AL_R, 40);
         }
     }
 }
@@ -195,33 +257,33 @@ static void tab_panel(const UiSnapshot *s)
     for (i = 0; i < LIST_ROWS && from + i < n; i++) {
         float y = LIST_Y + i * ROW_H;
         const UiRow *r = &rows[from + i];
-        text(r->name, 138, y, 0.4f, LIGHT, AL_L, u.tab == 2 ? 170 : 128);
-        if (u.tab == 0) { snprintf(b, sizeof b, "%d", r->qty); text(b, 312, y, 0.4f, WHITE, AL_R, 36); }
-        else if (u.tab == 1) { snprintf(b, sizeof b, "%d AP", r->qty); text(b, 312, y, 0.36f, DIM, AL_R, 46); }
+        text(r->name, 138, y, 0.4f, LIGHT, GG_WHITE, AL_L, u.tab == 2 ? 170 : 128);
+        if (u.tab == 0) { snprintf(b, sizeof b, "%d", r->qty); text(b, 312, y, 0.4f, WHITE, GG_WHITE, AL_R, 36); }
+        else if (u.tab == 1) { snprintf(b, sizeof b, "%d AP", r->qty); text(b, 312, y, 0.36f, DIM, GG_CYAN, AL_R, 46); }
         rect(136, y + ROW_H - 1, 178, 1, COL(255, 255, 255, 0x30));
     }
-    if (n == 0) text("(none)", 225, 110, 0.45f, DIM, AL_C, 0);
+    if (n == 0) text("(none)", 225, 110, 0.45f, DIM, GG_CYAN, AL_C, 0);
     snprintf(b, sizeof b, "%d/%d", u.page + 1, pages);
-    text(b, 312, 198, 0.34f, DIM, AL_R, 0);
+    text(b, 312, 198, 0.34f, DIM, GG_CYAN, AL_R, 0);
 }
 
 static void enemy_panel(const UiSnapshot *s)
 {
     int i, k = 0;
     window(132, 26, 186, 186);
-    text("Enemies", 138, 29, 0.42f, LABEL, AL_L, 0);
+    text("Enemies", 138, 29, 0.42f, LABEL, GG_CYAN, AL_L, 0);
     for (i = 0; i < 6; i++) {
         const UiEnemy *e = &s->enemy[i];
         float y = 46 + k * 28;
         char b[24];
         if (!e->valid) continue;
-        text(e->name, 138, y, 0.45f, e->hp > 0 ? WHITE : DIM, AL_L, 110);
+        text(e->name, 138, y, 0.45f, e->hp > 0 ? WHITE : DIM, e->hp > 0 ? GG_WHITE : GG_GREY, AL_L, 110);
         snprintf(b, sizeof b, "%d/%d", e->hp, e->mhp);
-        text(b, 312, y + 1, 0.38f, LIGHT, AL_R, 64);
-        bar(138, y + 15, 174, 6, (float)e->hp / e->mhp, COL(0xE0, 0x50, 0x50, 255), COL(0xA0, 0x20, 0x20, 255));
+        text(b, 312, y + 1, 0.38f, LIGHT, GG_WHITE, AL_R, 64);
+        gauge(138, y + 15, 174, 5, (float)e->hp / e->mhp, GAUGE_ENEMY);
         k++;
     }
-    if (!k) text("(no enemy data)", 225, 110, 0.42f, DIM, AL_C, 0);
+    if (!k) text("(no enemy data)", 225, 110, 0.42f, DIM, GG_CYAN, AL_C, 0);
 }
 
 /* WorldMap.java draws the real map bitmap; here a grid of the 9x7 map blocks with the party marker.
@@ -231,7 +293,7 @@ static void world_panel(const UiSnapshot *s)
     int i;
     float mx = 138, my = 46, mw = 174, mh = 135;
     window(132, 26, 186, 186);
-    text("World Map", 138, 29, 0.42f, LABEL, AL_L, 0);
+    text("World Map", 138, 29, 0.42f, LABEL, GG_CYAN, AL_L, 0);
     rect(mx, my, mw, mh, COL(0x14, 0x30, 0x58, 255));
     for (i = 1; i < 9; i++) rect(mx + mw * i / 9.0f, my, 1, mh, COL(255, 255, 255, 0x18));
     for (i = 1; i < 7; i++) rect(mx, my + mh * i / 7.0f, mw, 1, COL(255, 255, 255, 0x18));
@@ -246,15 +308,15 @@ static void world_panel(const UiSnapshot *s)
         rect(mx + fx * mw - 3, my + fz * mh - 3, 7, 7, COL(0xE0, 0x28, 0x28, 255));
         frame_box(mx + fx * mw - 3, my + fz * mh - 3, 7, 7, WHITE);
         snprintf(b, sizeof b, "x %d  z %d", s->worldX >> 3, s->worldZ >> 3);
-        text(b, 225, 190, 0.36f, DIM, AL_C, 0);
+        text(b, 225, 190, 0.36f, DIM, GG_CYAN, AL_C, 0);
     }
 }
 
 static void logo_panel(const UiSnapshot *s)
 {
     window(2, 28, 316, 182);
-    text("FINAL FANTASY VII", 160, 80, 0.9f, WHITE, AL_C, 296);
-    text(s->mode == UI_MODE_OTHER ? "Opening" : "Waiting for a game", 160, 130, 0.45f, DIM, AL_C, 0);
+    text("FINAL FANTASY VII", 160, 80, 0.9f, WHITE, GG_WHITE, AL_C, 296);
+    text(s->mode == UI_MODE_OTHER ? "Opening" : "Waiting for a game", 160, 130, 0.45f, DIM, GG_CYAN, AL_C, 0);
 }
 
 /* ---- touch ---- */
@@ -302,6 +364,7 @@ void plat_ui_init(void)
 void plat_ui_shutdown(void)
 {
     if (!u.up) return;
+    gg_shutdown();
     C2D_TextBufDelete(u.buf);
     C2D_Fini();
     u.up = 0;
@@ -316,6 +379,7 @@ void plat_ui_frame(void *bottom_target)
     if (!u.read || ++u.frame >= READ_EVERY) { u.frame = 0; u.read = 1; ui_state_read(&u.snap); }
     for (i = 0; i < 4; i++) win_c[i] = COL(s->winColor[i][0], s->winColor[i][1], s->winColor[i][2], 255);
     touch(s);
+    u.blinkFrame++;
 
     C2D_TextBufClear(u.buf);
     C2D_Prepare();

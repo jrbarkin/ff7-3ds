@@ -15,6 +15,7 @@
 #include "ff7/battle.h"
 #include "platform.h"
 #include "lib/api/movie.h"
+#include "lib/api/token.h"
 #include "ui_state.h"
 
 extern "C" {
@@ -166,6 +167,11 @@ void ui_state_read(UiSnapshot *s)
         UiRow *r = &s->keys[s->nKeys++];
         ff7_text((const unsigned char *)Kernel_LookupUiText(KERNEL_TEXT_KEY_ITEM, i, 8), 24, r->name, sizeof r->name);
     }
+}
+
+const unsigned char *ui_text_spacing(void)
+{
+    return g_pTextSpacing;
 }
 
 } /* extern "C" */

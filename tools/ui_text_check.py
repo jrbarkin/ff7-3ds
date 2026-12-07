@@ -42,7 +42,8 @@ MAX_CINEMATIC_INK = 0.002  # fraction of bright pixels (dim title text only)
 
 
 def is_ink(p):
-    return min(p) > 110 or (p[2] > 150 and p[0] > 100)  # white, pale blue or gold, brighter than the panel
+    # white, pale blue or gold, brighter than the panel; and the game font's cyan (0,230,230) and dim grey (106)
+    return min(p) > 95 or (p[2] > 150 and p[0] > 100) or (p[1] > 150 and p[2] > 150 and p[0] < 60)
 
 
 def luma(p):

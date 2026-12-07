@@ -254,6 +254,49 @@ def main():
         r = run("proto_abi_check.py")
         check("proto_abi_check: no ARM ABI mismatches in game/ and port/", r.returncode == 0, r.stdout[-2000:] + r.stderr)
 
+        # ui_font_check: the same string drawn on both screens passes; a different one fails; gauges and the frame
+        # bevel are sampled against the decomp's colours.
+        def shot_pair(top_cols, hp_colours, frame):
+            bot = Image.new("RGB", (320, 240), (0, 0, 150))
+            top = Image.new("RGB", (400, 240), (30, 40, 30))
+            name = [(0, 0, 2, 7), (4, 0, 6, 2), (4, 3, 5, 4), (4, 6, 6, 8), (9, 0, 10, 8), (12, 0, 14, 3), (12, 5, 14, 8),
+                    (17, 0, 19, 8), (21, 3, 23, 8), (26, 0, 28, 8), (30, 1, 33, 2), (30, 6, 33, 7)]
+            db, dt = ImageDraw.Draw(bot), ImageDraw.Draw(top)
+            for (a, b, c, d) in name:
+                db.rectangle([8 + a, 33 + b, 8 + c, 33 + d], fill=(255, 255, 255))
+            for (a, b, c, d) in top_cols:
+                dt.rectangle([40 + 14 + a, 175 + b, 40 + 14 + c, 175 + d], fill=(230, 230, 230))
+            for img, x0, y, w, off in ((bot, 32, 46, 50, 0), (top, 40 + 144, 182, 60, 0)):
+                for i in range(w):
+                    t = i / float(w)
+                    for k, hp in enumerate(hp_colours):
+                        c = tuple(int(hp[j] + (0xC8 - hp[j]) * t) for j in range(3))
+                        img.putpixel((x0 + i, y + 2 + off) if img is bot else (x0 + i, y), c)
+                        break
+            for img, x, y, order in ((bot, 160, 26, (148, 222, 74)), (top, 40 + 150, 166, (148, 222, 74))):
+                for k, v in enumerate(order if frame else (10, 10, 10)):
+                    img.putpixel((x, y + k), (v, v, v))
+            # MP rows for the bottom/top pairs
+            for img, x0, y, w in ((bot, 32, 57, 50), (top, 40 + 207, 182, 30)):
+                for i in range(w):
+                    t = i / float(w)
+                    img.putpixel((x0 + i, y + 2 if img is bot else y), tuple(int(c0 + (0xC8 - c0) * t) for c0 in (0x00, 0xFF, 0x80)))
+            return bot, top
+
+        name_cols = [(0, 0, 2, 7), (4, 0, 6, 2), (4, 3, 5, 4), (4, 6, 6, 8), (9, 0, 10, 8), (12, 0, 14, 3), (12, 5, 14, 8),
+                     (17, 0, 19, 8), (21, 3, 23, 8), (26, 0, 28, 8), (30, 1, 33, 2), (30, 6, 33, 7)]
+        other = [(0, 0, 6, 1), (0, 3, 6, 4), (0, 7, 6, 8), (8, 0, 9, 8), (11, 2, 20, 3), (11, 5, 20, 6), (22, 0, 24, 8),
+                 (26, 4, 33, 5)]
+        for label, cols, frame, want in (("same string, right gauges and frame", name_cols, True, 0),
+                                         ("other string", other, True, 1), ("no frame bevel", name_cols, False, 1)):
+            b, t = shot_pair(cols, [(0x00, 0x80, 0xFF)], frame)
+            d = os.path.join(tmp, "uifont-" + label.replace(" ", "_").replace(",", ""))
+            os.makedirs(d)
+            b.save(os.path.join(d, "bottom-x.png"))
+            t.save(os.path.join(d, "top-x.png"))
+            r = run("ui_font_check.py", d, "x")
+            check("ui_font_check: " + label, (r.returncode == 0) == (want == 0), r.stdout + r.stderr)
+
     print("ci_selftests: %s" % ("all passed" if not failures else "%d failed" % len(failures)))
     return 1 if failures else 0
 

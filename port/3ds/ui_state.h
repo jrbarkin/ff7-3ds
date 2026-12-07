@@ -80,6 +80,10 @@ typedef struct UiSnapshot {
 /* Re-read the decomp globals into *s (the caller throttles; the lists cost a few hundred lookups). */
 void ui_state_read(UiSnapshot *s);
 
+/* The game's glyph advance table (kernel/window.bin metrics, g_pTextSpacing: per FF7 text code, bits 7..5 lead, bits
+ * 4..0 width), or NULL until the kernel files are loaded. */
+const unsigned char *ui_text_spacing(void);
+
 #ifdef __cplusplus
 }
 #endif
