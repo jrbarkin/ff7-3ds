@@ -14,7 +14,6 @@
 #include "lib/enums/graphics.h"
 #include <stdlib.h>
 #include "ff7/api/menu.h"
-#define FF7_GFX_EMITFLATRECT_FLOAT_Z
 #include "lib/api/graphics.h"
 #include "lib/api/token.h"
 #include "ff7/savemap.h"
@@ -103,9 +102,6 @@ unsigned char g_MenuNonTopLevelScreenFlag = 0;
 // clang-format on
 #pragma intrinsic(abs, memcpy, memset)
 
-int __cdecl Gfx_EmitFlatRect(int x, int y, int width, int height,
-                             unsigned int colour, int flags, float z,
-                             int surface);
 /* PORT: the quad width of the four over-wide glyphs M, W, m, w (menu_text_primitives.cpp). */
 int PortMenuGlyphQuadWidth2x(int spacingIndex, int quadWidth);
 
@@ -512,7 +508,7 @@ void __cdecl Menu_DrawHorizontalRule2x(int x0, int x1, int y, int colour)
     if (Menu_IsTextSubsystemReady() == 0) {
         return;
     }
-    Gfx_EmitFlatRect(x0, y, x1 - x0, 2, colour, 0, 0, (int)g_MenuFlatRectGraphicsObject);
+    Gfx_EmitFlatRectFloatZ(x0, y, x1 - x0, 2, colour, 0, 0, (int)g_MenuFlatRectGraphicsObject);
 }
 
 /*
@@ -600,7 +596,7 @@ void __cdecl Menu_FillRectShorts2x(short *rect, unsigned int colour, float z)
     if (Menu_IsTextSubsystemReady() == 0) {
         return;
     }
-    Gfx_EmitFlatRect(rect[0], rect[1], rect[2], rect[3], colour, 0, z, (int)g_MenuFlatRectGraphicsObject);
+    Gfx_EmitFlatRectFloatZ(rect[0], rect[1], rect[2], rect[3], colour, 0, z, (int)g_MenuFlatRectGraphicsObject);
 }
 
 /*
@@ -2566,7 +2562,7 @@ void __cdecl Menu_DrawHorizontalRule1x(int x0, int x1, int y, int colour)
     x0 += g_MenuViewportX;
     x1 += g_MenuViewportX;
     y += g_MenuViewportY;
-    Gfx_EmitFlatRect(x0, y, x1 - x0, 1, colour, 0, 0, (int)g_MenuFlatRectGraphicsObject);
+    Gfx_EmitFlatRectFloatZ(x0, y, x1 - x0, 1, colour, 0, 0, (int)g_MenuFlatRectGraphicsObject);
 }
 
 /*
@@ -2579,7 +2575,7 @@ void __cdecl Menu_FillRectShorts1x(short *rect, unsigned int colour, float z)
     if (Menu_IsTextSubsystemReady() == 0) {
         return;
     }
-    Gfx_EmitFlatRect(rect[0] + g_MenuViewportX, rect[1] + g_MenuViewportY, rect[2], rect[3], colour, 0, z, (int)g_MenuFlatRectGraphicsObject);
+    Gfx_EmitFlatRectFloatZ(rect[0] + g_MenuViewportX, rect[1] + g_MenuViewportY, rect[2], rect[3], colour, 0, z, (int)g_MenuFlatRectGraphicsObject);
 }
 
 /*

@@ -13,7 +13,6 @@
 #include "lib/types/graphics.h"
 #include "lib/enums/graphics.h"
 #include "ff7/api/highway.h"
-#define FF7_GFX_EMITFLATRECT_FLOAT_Z
 #include "lib/api/graphics.h"
 #include "lib/pfile.h"
 
@@ -49,9 +48,6 @@ const char *g_HighwaySpriteTimNames2[3] = {
 };
 // clang-format on
 
-/* float z makes integer literal 0 emit VC5's 5-byte push 0.0f instead of 2-byte push 0. */
-int __cdecl Gfx_EmitFlatRect(int x, int y, int width, int height, unsigned int colour, int flags,
-                             float z, int surface);
 
 #pragma intrinsic(abs)
 } // extern "C"
@@ -455,7 +451,7 @@ void HighwayRenderOwner::drawFade()
         colour[1] = 0;
         colour[2] = 0;
         colour[3] = this->fadeAlpha;
-        Gfx_EmitFlatRect(0, 0, 640, 480, *(unsigned int *)colour, 0, 0,
+        Gfx_EmitFlatRectFloatZ(0, 0, 640, 480, *(unsigned int *)colour, 0, 0,
                          (int)this->renderObject);
         Gfx_SetScenePassCall(1, (struct GfxEngineContext *)GetEngineContext());
         Gfx_DrawRenderObjectCall(this->renderObject, GetEngineContext());

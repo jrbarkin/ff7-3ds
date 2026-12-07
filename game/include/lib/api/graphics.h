@@ -4,6 +4,7 @@
 #define LIB_API_GRAPHICS_H
 
 #include "lib/types/graphics.h"
+#include "x86_semantics.h"
 
 #ifdef __cplusplus
 extern "C" {
@@ -343,9 +344,7 @@ void __cdecl Gfx_EnqueueGroupForDepthSort(int inlineMatrix, int matrixRef, struc
 void __cdecl Gfx_EnqueuePsxPrimitiveForDepthSort(int model, int extra, int diffuse, int texAttr, struct GfxDrawListNode *node, struct GfxEngineContext *context);
 
 /* dx_mat.cpp */
-#ifndef FF7_SETPERSPECTIVE_NARROW_ABI
 void __cdecl SetPerspective(float fov, float nearPlane, float farPlane, float offsetX, float offsetY, float viewWidth, float viewHeight, struct GfxEngineContext *context);
-#endif
 /* dx_dbg.cpp */
 char *__cdecl Gfx_GetDirectXErrorString(int result);
 void __cdecl Gfx_DestroyDebugLogTarget(struct GfxDebugLogTarget *logTarget);
@@ -1537,9 +1536,15 @@ void __cdecl RotateMatrixAboutAxis(int axis, float angle, void *matrix);
 int __cdecl Matrix4x4Invert(int matrix, void *output);
 void __cdecl Gfx_SetContextMatrix(void *matrix, struct GfxEngineContext *context);
 int __cdecl Gfx_BeginSceneCall(int scene, struct GfxEngineContext *context);
-#ifndef FF7_GFX_EMITFLATRECT_FLOAT_Z
 int __cdecl Gfx_EmitFlatRect(int posX, int posY, int width, int height, int color, int reserved, int depth, int renderObj);
-#endif
+/* PORT(abi): the battle menu and highway HUD called Gfx_EmitFlatRect through their own `float z` prototype (for
+ * VC5's float push). On ARM hard-float that float went in s0 and every later stack argument moved up one slot: the
+ * callee took the render object from stale stack (0xBF800000 seen: a data abort on the console). They call this
+ * instead, which passes z's bits in the int depth slot as the PC's push did. */
+static inline int Gfx_EmitFlatRectFloatZ(int x, int y, int width, int height, unsigned int colour, int flags, float z, int surface)
+{
+    return Gfx_EmitFlatRect(x, y, width, height, (int)colour, flags, X86_FloatBits(z), surface);
+}
 
 /* dx_sfx.cpp */
 void __cdecl Gfx_ForEachPolygonSetGeometry(DxGroupCallback callback, int model);

@@ -19,7 +19,6 @@
 #include "lib/api/sound.h"
 #include "ff7/api/main.h"
 #include "lib/api/file.h"
-#define FF7_SETPERSPECTIVE_NARROW_ABI
 #include "lib/api/graphics.h"
 #include "lib/api/mem.h"
 #include "lib/codegen.h"
@@ -58,8 +57,9 @@ struct SnowboardMatrixRecord;
 // _getcwd with count 200.
 
 
-/* Integer 0 for offsetX/offsetY emits VC5's 2-byte push 0 (6A 00) instead of 5-byte float push. */
-extern void __cdecl SetPerspective(float fov, float nearPlane, float farPlane, int offsetXZero, int offsetYZero, float viewWidth, float viewHeight, struct GfxEngineContext *context);
+/* PORT(abi): this file declared SetPerspective with int offsetX/offsetY (VC5's 2-byte push 0). On ARM hard-float the
+ * ints went in r0/r1, so the callee read viewWidth/viewHeight as the offsets, two stale VFP registers as the size and
+ * r0 (0) as the context. It now uses lib/api/graphics.h's float declaration; 0 becomes 0.0f, the same bits. */
 
 
 
