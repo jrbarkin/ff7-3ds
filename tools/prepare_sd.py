@@ -22,7 +22,8 @@ It is idempotent: a file whose size and modification time already match is not c
 converted movies are skipped when up to date, and a second run changes nothing. The Steam folder is
 only ever read; --out may not be inside it. Files in <dir> that this script did not put there are left
 alone. Not copied: data/movies and lang-<xx>/movies (the raw movies; the 3DS plays the converted ones),
-layout_pc, other languages, the Windows executables and everything else.
+layout_pc, the other languages' archives (field fflevel/gflevel/sflevel/jfleve, cd cr_/disc_ fr gm sp as, menu_ fr gm sp ja,
+wm world_ fr gm sp ja, minigame high-/snowboard- fr ge sp and the f/g/s variants), the Windows executables and everything else.
 
 Options:  --only NAME... (convert only these movies, for a quick test)   --dry-run (validate and report, write nothing)   --no-movies   --lang xx (default en)
           --jobs N / --quality Q (passed to movie_convert)   --verify (check an existing <dir>, no writes)
@@ -64,6 +65,26 @@ FICLONE = 0x40049409
 
 # data folders copied as is (names as on the Steam disk)
 PLAIN_DIRS = ["battle", "cd", "field", "menu", "midi", "minigame", "sound", "wm", "music", "music_ogg", "png"]
+# The decomp hard-codes the English ("us") archive of every localized file (game/src/ff7/src/main/initpath.cpp
+# 478-556: menu/menu_us.lgp, wm/world_us.lgp, minigame/high-us.lgp, snowboard-us.lgp, cd/cr_us.lgp, cd/disc_us.lgp;
+# field/flevel.lgp at main.cpp:230), and the port's plat_map_path only maps lang-en/ (port/3ds/file_paths.c
+# 267-273), so the other languages' archives are never opened. Files matching these patterns, per data folder, are
+# not copied (about 0.55 GB). Everything else in a folder is language neutral or opened by name, so it is kept.
+OTHER_LANGUAGE = {
+    "field": re.compile(r"[fgsj]fleve?l?\.lgp", re.I),          # fflevel gflevel sflevel jfleve
+    "cd": re.compile(r"(cr|disc)_(?!us\.)\w+\.lgp", re.I),       # cr_fr cr_gm cr_sp cr_as disc_fr disc_gm disc_sp
+    "menu": re.compile(r"menu_(?!us\.)\w+\.lgp", re.I),          # menu_fr menu_gm menu_sp menu_ja
+    "wm": re.compile(r"world_(?!us\.)\w+\.lgp", re.I),           # world_fr world_gm world_sp world_ja
+    "minigame": re.compile(r"(high|snowboard)-(?!us\.)\w+\.lgp|[fgs](chocobo|condor|sub)\.lgp|condorj\.lgp", re.I),
+}
+
+
+def is_other_language(folder, name):
+    """True for another language's archive in the data folder `folder` (which the build never opens)."""
+    rx = OTHER_LANGUAGE.get(folder.lower())
+    return bool(rx and rx.fullmatch(name))
+
+
 # lang-<xx> is copied without its raw movies
 LANG_SKIP = {"movies"}
 
@@ -304,7 +325,7 @@ def validate(root, lang):
     return data, info, warnings
 
 
-def plan_dir(src, dst, skip=()):
+def plan_dir(src, dst, skip=(), folder=None):
     """Walk `src`; return (files [(src, dst, size, mtime_ns)], dirs [dst dirs]). Names keep their case."""
     files, dirs = [], [dst]
     for cur, dnames, fnames in os.walk(src):
@@ -319,6 +340,8 @@ def plan_dir(src, dst, skip=()):
             if seen.setdefault(n.lower(), n) != n:
                 raise Fail(f"{cur}: '{seen[n.lower()]}' and '{n}' differ only by case")
         for n in fnames:
+            if folder and rel == "." and is_other_language(folder, n):
+                continue
             sp = os.path.join(cur, n)
             st = os.stat(sp)
             files.append((sp, os.path.join(out, n), st.st_size, st.st_mtime_ns))
@@ -477,7 +500,7 @@ def main(argv=None):
             if src is None:
                 print(f"note: no {name} folder in the install, skipped")
                 continue
-            plan[name] = plan_dir(src, os.path.join(out, "data", os.path.basename(src)))
+            plan[name] = plan_dir(src, os.path.join(out, "data", os.path.basename(src)), folder=name)
         langdir = lookup(data, f"lang-{args.lang}")
         plan[os.path.basename(langdir)] = plan_dir(
             langdir, os.path.join(out, "data", os.path.basename(langdir)), skip=LANG_SKIP)
