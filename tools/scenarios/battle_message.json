@@ -1,0 +1,219 @@
+{
+ "steps": [
+  {
+   "wait_log": "START OF CREDITS",
+   "timeout": 90
+  },
+  {
+   "wait": 4
+  },
+  {
+   "press": "START",
+   "seconds": 0.1
+  },
+  {
+   "wait_log": "START OF MENU SYSTEM",
+   "timeout": 30
+  },
+  {
+   "wait": 5
+  },
+  {
+   "press": "DOWN",
+   "seconds": 0.15
+  },
+  {
+   "wait": 2
+  },
+  {
+   "press": "A",
+   "seconds": 0.3
+  },
+  {
+   "wait_log": "Field Start",
+   "timeout": 30
+  },
+  {
+   "wait_log": "movie: .*opening",
+   "timeout": 30
+  },
+  {
+   "wait_log": "MIDI play: 2",
+   "timeout": 200
+  },
+  {
+   "wait": 20
+  },
+  {
+   "press": "A",
+   "seconds": 0.25
+  },
+  {
+   "wait": 2
+  },
+  {
+   "press": "A",
+   "seconds": 0.25
+  },
+  {
+   "wait": 2
+  },
+  {
+   "press": "A",
+   "seconds": 0.25
+  },
+  {
+   "wait": 2
+  },
+  {
+   "wait": 3
+  },
+  {
+   "press": "UP",
+   "seconds": 1.5
+  },
+  {
+   "wait": 0.5
+  },
+  {
+   "press": "UP",
+   "seconds": 1.5
+  },
+  {
+   "wait": 0.5
+  },
+  {
+   "press": "UP",
+   "seconds": 1.5
+  },
+  {
+   "wait": 0.5
+  },
+  {
+   "press": "UP",
+   "seconds": 1.5
+  },
+  {
+   "wait": 0.5
+  },
+  {
+   "press": "UP",
+   "seconds": 1.5
+  },
+  {
+   "wait": 0.5
+  },
+  {
+   "press": "UP",
+   "seconds": 1.5
+  },
+  {
+   "wait": 0.5
+  },
+  {
+   "press": "UP",
+   "seconds": 1.5
+  },
+  {
+   "wait": 0.5
+  },
+  {
+   "press": "UP",
+   "seconds": 1.5
+  },
+  {
+   "wait": 0.5
+  },
+  {
+   "wait_log": "Begin main battle loop",
+   "timeout": 60
+  },
+  {
+   "wait": 4
+  },
+  {
+   "screenshot": "msg00"
+  },
+  {
+   "wait": 0.6
+  },
+  {
+   "screenshot": "msg01"
+  },
+  {
+   "wait": 0.6
+  },
+  {
+   "screenshot": "msg02"
+  },
+  {
+   "wait": 0.6
+  },
+  {
+   "screenshot": "msg03"
+  },
+  {
+   "wait": 0.6
+  },
+  {
+   "screenshot": "msg04"
+  },
+  {
+   "wait": 0.6
+  },
+  {
+   "screenshot": "msg05"
+  },
+  {
+   "wait": 0.6
+  },
+  {
+   "screenshot": "msg06"
+  },
+  {
+   "wait": 0.6
+  },
+  {
+   "screenshot": "msg07"
+  },
+  {
+   "wait": 0.6
+  },
+  {
+   "screenshot": "msg08"
+  },
+  {
+   "wait": 0.6
+  },
+  {
+   "screenshot": "msg09"
+  },
+  {
+   "wait": 0.6
+  },
+  {
+   "screenshot": "msg10"
+  },
+  {
+   "wait": 0.6
+  },
+  {
+   "screenshot": "msg11"
+  },
+  {
+   "wait": 0.6
+  },
+  {
+   "screenshot": "msg12"
+  },
+  {
+   "wait": 0.6
+  },
+  {
+   "screenshot": "msg13"
+  },
+  {
+   "wait": 0.6
+  }
+ ]
+}

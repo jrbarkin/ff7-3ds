@@ -28,6 +28,13 @@ Reported, per line and overall:
     glyph runs) where the port's widest ink-free run (one pixel of slack each side) is narrower than
     min(WORD_GAP, reference gap - 1), i.e. no longer reads as a space.
 Pass: the same number of text lines, mean offset <= --max-offset (1.0 px) and no missing space.
+
+Gap mode (no reference needed): tools/text_glyph_check.py PORT.png --gaps [--text "Machine Gun"] [--max-glyph 11]
+finds the first window and fails when adjacent glyphs of a text line touch.  Touching glyphs merge into one
+ink run, so a run wider than --max-glyph columns (the widest single glyph's ink at 320x240 is 10) is
+reported as touching glyphs and, with --text, the number of runs must equal the number of non-space
+characters of the line (for text whose letters never touch on the PC).  Used for the battle message
+window ("Machine Gun": the M touched the a).
 Exit status 0 on pass, 1 on fail, 2 when a window or the text lines cannot be found.
 """
 import argparse
@@ -170,10 +177,51 @@ def compare_line(ref_runs, port_runs, port_cols, base):
     return total, len(ref_ev), unmatched, gaps, missing
 
 
+def gap_mode(a):
+    port = load(a.port)
+    if a.region:
+        port = port.crop(tuple(int(v) for v in a.region.split(",")))
+    res = {"port": a.port}
+    win = find_window(port)
+    res["window_port"] = win
+    if not win:
+        res["error"] = "no window in the port frame"
+        print(json.dumps(res) if a.json else res["error"])
+        return 2
+    lines = text_lines(port, win)
+    if not lines:
+        res["error"] = "no text line in the window"
+        print(json.dumps(res) if a.json else res["error"])
+        return 2
+    bad = []
+    for i, (y0, y1, cols, base) in enumerate(lines):
+        rr = runs(cols, base)
+        for s0, e0 in rr:
+            if e0 - s0 + 1 > a.max_glyph:
+                bad.append("line %d: ink run x %d..%d is %d px wide (> %d): touching glyphs" % (i, s0, e0, e0 - s0 + 1, a.max_glyph))
+        if a.text is not None and i == 0:
+            want = len(a.text.replace(" ", ""))
+            if len(rr) != want:
+                bad.append("line 0: %d ink runs for %d glyphs of %r: glyphs touch or split" % (len(rr), want, a.text))
+        res.setdefault("lines", []).append({"line": i, "runs": rr})
+    res["touching"] = bad
+    res["pass"] = not bad
+    if a.json:
+        print(json.dumps(res))
+    else:
+        for b in bad:
+            print(b)
+        print("glyph gaps: %s" % ("PASS" if not bad else "FAIL"))
+    return 0 if not bad else 1
+
+
 def main():
     ap = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     ap.add_argument("port")
-    ap.add_argument("ref")
+    ap.add_argument("ref", nargs="?")
+    ap.add_argument("--gaps", action="store_true", help="gap mode: no reference, fail when glyphs of a line touch")
+    ap.add_argument("--text", help="gap mode: the expected text of the (first) line")
+    ap.add_argument("--max-glyph", type=int, default=11, help="gap mode: widest ink run of one glyph")
     ap.add_argument("--ref-crop", help="L,T,R,B crop of the reference before scaling (window frame)")
     ap.add_argument("--region", help="L,T,R,B in 320x240 game-area pixels: look for the window only there")
     ap.add_argument("--max-offset", type=float, default=1.0)
@@ -181,6 +229,10 @@ def main():
     ap.add_argument("--json", action="store_true")
     a = ap.parse_args()
 
+    if a.gaps:
+        return gap_mode(a)
+    if not a.ref:
+        ap.error("REF.png is required unless --gaps is given")
     crop = tuple(int(v) for v in a.ref_crop.split(",")) if a.ref_crop else None
     port, ref = load(a.port), load(a.ref, crop)
     if a.region:
