@@ -67,7 +67,7 @@ def window_blue(p):
 def party_cards_present(img):
     """Three stacked blue windows at x 2..130 (y 28/83/138, 52 high) with dark gaps between them."""
     px = img.load()
-    cards = all(window_blue(px[66, y]) for y in (40, 95, 150))
+    cards = all(window_blue(px[90, y]) for y in (40, 95, 150))  # x 90: right of the names and gauges, left of the numbers
     gaps = all(max(px[66, y]) < 0x30 for y in (81, 136))
     return cards and gaps
 
