@@ -96,7 +96,17 @@ Open:
 | field | 39.9 | 19.1 | 2.3 | 1.3 | 2.5 | 0.6 | 4.4 | 9.5 |
 | battle | 76.3 | 54.4 | 0.8 | 1.5 | 2.1 | 0.8 | 6.8 | 9.9 |
 
-All values are mean ms per frame. The game's own logic dominates. The graphics stack (d3d, driver, tex, render
+All values are mean ms per frame.
+
+**Correction (2026-12-07, after the logic split and the Phase 1 design review): the game's own logic does NOT
+dominate.** Most of "logic" is the game's frame limiter busy-waiting (Azahar: battle 50 ms, field 16.5 ms per frame);
+steady battle logic is about 3 ms and field logic about 1.5 ms. (The earlier "10.5 ms battle rest" was one 4.8 s load
+frame averaged in.) The slowness is pacing: frame time = the game's target + the port's present (end scene,
+bottom-screen UI, `C3D_FrameEnd`), which runs after the limiter window closes. The release-build hardware logs fit
+this to a median 0.06 ms (test4: fields 36.1 = 33.3 + 2.5, battles 70.7 = 66.7 + 4.0), so the game clock runs at
+89-94% of PC speed. Time saved inside the window (d3d, driver, gte) only turns into more spin. Fix in progress:
+one pacer (an experiment reaches 30/15/60 fps in Azahar; to be confirmed on hardware). The original reading
+follows. The graphics stack (d3d, driver, tex, render
 and the hooked GTE work) is about 9 of 40 ms in fields and about 11 of 76 ms in battles, so a rewrite alone can
 win at most about 25% in fields and 15% in battles. The battle "logic" (54 ms) probably hides GTE-style math in
 battle effects that the coarse hooks don't reach. Next:
