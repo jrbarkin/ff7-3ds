@@ -90,31 +90,17 @@
   },
   {
    "press": "A",
-   "seconds": 0.25
+   "seconds": 0.1
+  },
+  {
+   "wait_log": "shell: Quit opens the HOME Menu",
+   "timeout": 20
   },
   {
    "wait": 3
   },
   {
-   "screenshot": "quit-dialog"
-  },
-  {
-   "press": "LEFT",
-   "seconds": 0.1
-  },
-  {
-   "wait": 1
-  },
-  {
-   "screenshot": "quit-yes"
-  },
-  {
-   "press": "A",
-   "seconds": 0.25
-  },
-  {
-   "wait_log": "shutdown: complete",
-   "timeout": 40
+   "screenshot": "after-quit"
   }
  ]
 }

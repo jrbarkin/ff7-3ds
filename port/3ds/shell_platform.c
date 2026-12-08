@@ -168,6 +168,14 @@ int plat_should_quit(void)
     return g_quit_requested;
 }
 
+void plat_open_home_menu(int engineContext)
+{
+    (void)engineContext;
+    plat_log("shell: Quit opens the HOME Menu");
+    aptJumpToHomeMenu(); /* returns when the player comes back; if they choose Close, aptMainLoop ends the main loop */
+    plat_log("shell: back from the HOME Menu");
+}
+
 void plat_set_shutting_down(void)
 {
     g_shutting_down = 1;

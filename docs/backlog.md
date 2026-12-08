@@ -76,7 +76,7 @@ Open:
 ## From the fourth New 3DS run (2026-12-07, eaea23f test build)
 
 - Confirmed on hardware: Braver, Ice (the Magic-menu fix), Big Shot, the reactor up to the Guard Scorpion, saving.
-- Fixed: the HOME then Close freeze (no GPU waits at shutdown, gpu_guard.h), still to confirm on hardware; the
+- Fixed: the HOME then Close freeze (no GPU waits at shutdown, gpu_guard.h), confirmed on hardware with test5; the
   "Opening" flash during battle transitions.
 - Open:
   - **Battle loads take 3 s, and 8 s or more for the reactor battles and the Guard Scorpion,** with music stutter.
@@ -86,7 +86,8 @@ Open:
     over Cloud). The chord should consume SELECT.
   - **Performance:** fields 26.6 fps, battles 14.0 fps (game 56.9 ms per frame); see the graphics stack track.
   - Fixed after this run: Menu > Quit froze on the "return to Windows?" question (its own loop never read the
-    buttons or ran APT). The quit_menu.json scenario and the unpolled-input assert cover it.
+    buttons or ran APT). Quit now opens the HOME Menu instead (owner decision); quit_menu.json checks it, and the
+    unpolled-input assert catches any other loop like that one. Still to confirm on hardware.
 
 ## Graphics rewrite, Phase 0: where the frame goes (2026-12-07, PERF_DETAIL, Azahar)
 

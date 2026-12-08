@@ -264,9 +264,10 @@ longer owns. Azahar never hangs there, so:
   unguarded C3D_FrameSync fails it.
 - `tools/exit_check.py --static` fails if a port file calls one of those functions without including
   `gpu_guard.h`. It runs in `ci_selftests.py`.
-- `tools/scenarios/quit_menu.json` quits through the game's own menu (Quit, then Yes in the "return to Windows?"
-  box) and must reach `shutdown: complete`. That box runs its own loop, which froze the console until it read the
-  3DS buttons and ran APT itself. Tap LEFT for less than 200 ms: the menu repeats a held button after 200 ms.
+- `tools/scenarios/quit_menu.json` chooses Quit in the game's menu, which must log
+  `shell: Quit opens the HOME Menu`. Quit opens the HOME Menu like the HOME button (the PC's "return to Windows?"
+  box is not used). Azahar has no HOME Menu, so the game stays suspended there and the run ends without
+  `shutdown: complete`; HOME then Close is checked on hardware.
 - Every harness run fails on any `ASSERT FAILED` line in `ff7.log` (`report.json`: `game_asserts`); the port only
   logs those on bugs. This includes `input: ASSERT FAILED 180 frames presented without reading the 3DS buttons`:
   a loop that presents frames without `plat_input_poll` never sees a button and blocks HOME.

@@ -33,6 +33,9 @@ uint64_t plat_ticks_us(void);
 const char *plat_root_dir(void);
 /* Nonzero once the OS or the user (START+SELECT) asked the app to exit. */
 int plat_should_quit(void);
+/* The game menu's Quit: opens the HOME Menu like the HOME button (the system's Close then quits). Takes and ignores
+ * the engine context, so it can stand in for the PC's quit-confirm callback. */
+void plat_open_home_menu(int engineContext);
 
 /* PORT(shell): set once the main loop has ended. From then on nothing may wait on the GPU: after HOME then Close
  * the app no longer owns it and a wait never returns. Graphics code checks plat_shutting_down(). */

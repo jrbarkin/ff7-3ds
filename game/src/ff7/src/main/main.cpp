@@ -1210,7 +1210,10 @@ void __cdecl App_Bootstrap(int first, int second)
         /* App_OnActivateApp and App_AllowCtrlQQuit ignore the trailing engine-context argument */
         engineCtxPtr->onActivateApp = (void (__cdecl *)(int, int))App_OnActivateApp;
         engineCtxPtr->onDeviceChange = App_OnDeviceChangeMessage;
-        engineCtxPtr->quitConfirmRun = (GfxModeCallback)Menu_QuitConfirmDialogRun;
+        /* PORT(shell): the menu's Quit opens the HOME Menu, exactly like the HOME button, and the system's own Close
+         * quits. The PC asked "Do you want to quit playing Final Fantasy VII and return to Windows?" in its own
+         * dialog (Menu_QuitConfirmDialogRun), which means nothing on a 3DS (owner decision, 2026-12-07). */
+        engineCtxPtr->quitConfirmRun = (GfxModeCallback)plat_open_home_menu;
         engineCtxPtr->allowCtrlQQuit = (int (__cdecl *)(int))App_AllowCtrlQQuit;
         engineCtxPtr->activeModule.onMouse = App_OnMouseMessage;
         engineCtxPtr->activeModule.onKey = App_OnKeyMessage;
