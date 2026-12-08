@@ -85,6 +85,24 @@ Open:
   - **The perf-marker chord L+R+SELECT also reaches the game,** where SELECT toggles FF7's field pointer (the hand
     over Cloud). The chord should consume SELECT.
   - **Performance:** fields 26.6 fps, battles 14.0 fps (game 56.9 ms per frame); see the graphics stack track.
+  - Fixed after this run: Menu > Quit froze on the "return to Windows?" question (its own loop never read the
+    buttons or ran APT). The quit_menu.json scenario and the unpolled-input assert cover it.
+
+## Graphics rewrite, Phase 0: where the frame goes (2026-12-07, PERF_DETAIL, Azahar)
+
+| context | frame | logic | gte | d3d | driver | tex | render | wait |
+|---|---|---|---|---|---|---|---|---|
+| field | 39.9 | 19.1 | 2.3 | 1.3 | 2.5 | 0.6 | 4.4 | 9.5 |
+| battle | 76.3 | 54.4 | 0.8 | 1.5 | 2.1 | 0.8 | 6.8 | 9.9 |
+
+All values are mean ms per frame. The game's own logic dominates. The graphics stack (d3d, driver, tex, render
+and the hooked GTE work) is about 9 of 40 ms in fields and about 11 of 76 ms in battles, so a rewrite alone can
+win at most about 25% in fields and 15% in battles. The battle "logic" (54 ms) probably hides GTE-style math in
+battle effects that the coarse hooks don't reach. Next:
+- a hardware session with the PERF_DETAIL build (Azahar's split may not match the console);
+- a finer split of battle logic before committing to the graphics rewrite for speed.
+
+Full screen, the HUD option and stereo still need graphics work as features.
 
 ## From the pre-hardware sweep (2026-12-07)
 
