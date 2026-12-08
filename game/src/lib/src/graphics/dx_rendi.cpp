@@ -5,6 +5,7 @@
 //   through DrawPrimitive, with a software fallback path.
 
 /* C++ TU (retail .cpp); extern "C" keeps C symbol linkage. */
+#include "platform.h" /* PORT(perf): PERF_SCOPE, empty unless -DPERF_DETAIL */
 #include "lib/api/mem.h"
 #include "lib/pfile.h"
 #include "lib/api/graphics.h"
@@ -697,6 +698,7 @@ void __cdecl Gfx_SubmitPolygonSetFallback(GfxPolygonSet *drawGroup, GfxEngineCon
 // FUNCTION: FF7 0x0068bbe3
 void __cdecl D3D5SubmitPolygonSet(struct GfxPolygonSet *drawGroup, struct GfxEngineContext *context)
 {
+    PERF_SCOPE(PLAT_PERF_GTE);
     int headerPresent;
     int shouldDraw;
     int count;

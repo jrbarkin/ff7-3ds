@@ -126,6 +126,7 @@ struct NPalette final : StubComDirectDrawPalette {
     }
     int SetEntries(int, int start, int cnt, int entries) override
     {
+    PERF_SCOPE(PLAT_PERF_D3D);
         if (!entries || start < 0 || cnt < 0 || start + cnt > 256)
             return DDERR_INVALIDPARAMS;
         memcpy(e[start], (const void *)(intptr_t)entries, (size_t)cnt * 4);
@@ -290,6 +291,7 @@ struct NSurface final : StubComDirectDrawSurface, StubComDirect3DTexture2 {
     }
     int Lock(void *rect, void *desc, int flags, int) override
     {
+    PERF_SCOPE(PLAT_PERF_D3D);
         if (!alloc())
             return DDERR_OUTOFMEMORY;
         lockFlags = flags;
@@ -320,6 +322,7 @@ struct NSurface final : StubComDirectDrawSurface, StubComDirect3DTexture2 {
     }
     int Unlock(int) override
     {
+    PERF_SCOPE(PLAT_PERF_D3D);
         /* Pixels written to the back buffer through Lock/Unlock are drawn over the frame as it stands (the
          * Direct3D path draws through Citro3D, so the surface memory is only a staging copy). A lock that changed
          * nothing draws nothing: redrawing the read-back frame cost about 0.2 s per lock in Azahar (a 640x480
@@ -568,6 +571,7 @@ void NSurface::convert(bool force)
 
 int NSurface::Load(int other)
 {
+    PERF_SCOPE(PLAT_PERF_D3D);
     NSurface *o = from_tex_face(other);
     TRACE("Load dst %p src %p (%dx%d mem %p)", (void *)this, (void *)o, o ? o->w : 0, o ? o->h : 0, o ? (void *)o->mem : 0);
     if (!o)
@@ -704,6 +708,7 @@ void NSurface::readback_into_mem()
 
 int NSurface::Blt(void *dstRect, int srcSurface, void *srcRect, int flags, void *fx)
 {
+    PERF_SCOPE(PLAT_PERF_D3D);
     const int *dr = (const int *)dstRect, *sr = (const int *)srcRect;
     NSurface *s = from_dd_face(srcSurface);
     if (!alloc())
@@ -787,6 +792,7 @@ int NSurface::Blt(void *dstRect, int srcSurface, void *srcRect, int flags, void 
 
 int NSurface::BltFast(int x, int y, int srcSurface, int srcRect, int trans)
 {
+    PERF_SCOPE(PLAT_PERF_D3D);
     NSurface *s = from_dd_face(srcSurface);
     if (!s)
         return 0;
@@ -811,6 +817,7 @@ struct NDirectDraw final : StubComDirectDraw {
     }
     int CreateSurface(void *desc, void *out, int) override
     {
+    PERF_SCOPE(PLAT_PERF_D3D);
         const DDSD *d = (const DDSD *)desc;
         NSurface *s = new NSurface();
         if (!s)
@@ -1093,6 +1100,7 @@ static void build_state(GfxnState *s)
 /* One DrawPrimitive / DrawIndexedPrimitive. vtxType: 1 D3DVERTEX, 2 D3DLVERTEX, 3 D3DTLVERTEX. */
 static int draw(int prim, int vtxType, int pv, int nv, int pi, int ni)
 {
+    PERF_SCOPE(PLAT_PERF_D3D);
     if (!pv || nv <= 0)
         return 0;
     if (D.offscreen || !gfxn_ready())
@@ -1175,6 +1183,7 @@ struct NDevice2 final : StubComDirect3DDevice2 {
     }
     int BeginScene() override
     {
+    PERF_SCOPE(PLAT_PERF_D3D);
         gfxn_frame_begin();
         return 0;
     }
@@ -1193,6 +1202,7 @@ struct NDevice2 final : StubComDirect3DDevice2 {
     }
     int SetRenderTarget(int target, int) override
     {
+    PERF_SCOPE(PLAT_PERF_D3D);
         /* The only render target the port has is the screen. Draws aimed at any other surface (the engine's
          * render-a-model-into-a-texture slots) are dropped instead of painted over the screen. */
         NSurface *s = from_dd_face(target);

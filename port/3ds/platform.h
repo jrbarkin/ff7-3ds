@@ -97,8 +97,40 @@ enum {
     PLAT_PERF_TEX,    /* texture uploads */
     PLAT_PERF_MOVIE,  /* movie decode and RGB conversion */
     PLAT_PERF_OTHER,
-    PLAT_PERF_NPHASE
+    PLAT_PERF_NBASE, /* the phases above have a CSV column in every build */
+#if defined(PERF_DETAIL) && !defined(PERF_OFF)
+    /* -DPERF_DETAIL sub-phases that split "game" (nested inside it, so game is what remains: logic) */
+    PLAT_PERF_D3D = PLAT_PERF_NBASE, /* our D3D5/DirectDraw entry points (gfx_com.cpp) */
+    PLAT_PERF_DRIVER,                /* gfx_c3d.cpp per-draw CPU work, nested in d3d */
+    PLAT_PERF_GTE,                   /* the decomp's CPU geometry work: skeleton/matrix build, lighting, polygon-set submit */
+#endif
+    PLAT_PERF_NPHASE = PLAT_PERF_NBASE
+#if defined(PERF_DETAIL) && !defined(PERF_OFF)
+                       + 3
+#endif
 };
+
+/* Per-frame counters (PERF_DETAIL), summed per second into extra CSV columns. */
+enum { PLAT_CTR_DRAW, PLAT_CTR_VERT, PLAT_CTR_TEXBIND, PLAT_CTR_STATE, PLAT_CTR_RT, PLAT_CTR_N };
+
+#if defined(PERF_DETAIL) && !defined(PERF_OFF)
+extern uint32_t plat_perf_ctr[PLAT_CTR_N], plat_perf_hooks;
+#define PERF_COUNT(i, n) (plat_perf_ctr[i] += (uint32_t)(n))
+void plat_perf_dbegin(int phase); /* lean sub-phase hooks: one tick read each, cost calibrated at session start */
+void plat_perf_dend(void);
+#ifdef __cplusplus
+struct PerfScope {
+    explicit PerfScope(int p) { plat_perf_dbegin(p); }
+    ~PerfScope() { plat_perf_dend(); }
+};
+#define PERF_CAT2(a, b) a##b
+#define PERF_CAT(a, b) PERF_CAT2(a, b)
+#define PERF_SCOPE(p) PerfScope PERF_CAT(perf_scope_, __LINE__)(p)
+#endif
+#else
+#define PERF_COUNT(i, n) ((void)0)
+#define PERF_SCOPE(p) ((void)0)
+#endif
 
 #ifdef PERF_OFF
 #define plat_perf_frame_begin() ((void)0)

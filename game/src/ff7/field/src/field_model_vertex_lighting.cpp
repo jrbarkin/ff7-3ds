@@ -3,6 +3,7 @@
 // adding colour biases and alpha, applying point and polygon lighting, and allocating textured
 // polygon slots.
 /* C++ TU (retail .cpp); extern "C" keeps C symbol linkage. */
+#include "platform.h" /* PORT(perf): PERF_SCOPE, empty unless -DPERF_DETAIL */
 #include "ff7/types/field.h"
 #include "lib/pfile.h"
 #include "lib/types/graphics.h"
@@ -685,6 +686,7 @@ void __cdecl Field_ApplyPolygonSetLightingGatedCallback(GfxLightPolygonSet *cont
 // FUNCTION: FF7 0x0064c382
 void __cdecl Field_ApplyPolygonSetLightingGated(GfxPolygonSet *polySet, GfxLightPolygonSet *lightSet)
 {
+    PERF_SCOPE(PLAT_PERF_GTE);
     struct {
         float pointColor[4];
         float floorColor[4];
@@ -854,6 +856,7 @@ void __cdecl Field_ApplyPolygonSetLightingUngatedCallback(GfxLightPolygonSet *li
 // FUNCTION: FF7 0x0064ca65
 void __cdecl Field_ApplyPolygonSetLightingUngated(GfxPolygonSet *polySet, GfxLightPolygonSet *lightSet)
 {
+    PERF_SCOPE(PLAT_PERF_GTE);
     struct {
         int diffuseVertexBgra;
         float diffuseUnpackedColor[4];

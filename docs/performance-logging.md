@@ -51,6 +51,22 @@ Rows are formatted into a RAM buffer on the game thread (integer formatting only
 
 The logger times its own hooks (ticks spent inside `plat_perf_*`, including the once-a-second formatting) and writes the per-frame mean as `ovh_us`. The figure includes the SD-read and credit hooks, the once-a-second row formatting, the marker poll and the context read. It does not include the two tick reads inside `pfd_read`, the writer thread (file I/O, on the main core while the game waits) or SD contention it adds. Azahar numbers are emulated; measure on Old 3DS hardware before trusting the budget. Budget: under 100 us per frame. `perf_report.py` prints the session mean.
 
+## PERF_DETAIL: splitting "game"
+
+Build with `EXTRA_DEFS=-DPERF_DETAIL` (output in `build/target-PERF_DETAIL`) adds sub-phases nested inside `game`, so `game_ms` becomes what is left: the decomp's logic. Without the define the hooks are empty macros (`PERF_SCOPE`, `PERF_COUNT` in `platform.h`) and the release binary and CSV are unchanged.
+
+| phase | what |
+| --- | --- |
+| `d3d` | our D3D5/DirectDraw entry points in `gfx_com.cpp`: `DrawPrimitive`/`DrawIndexedPrimitive` (including the CPU vertex transform in `draw()`), `BeginScene`, `SetRenderTarget`, surface `Lock`/`Unlock`/`Blt`/`BltFast`/`Load`, palette `SetEntries`, `CreateSurface`. `SetRenderState`/`SetTransform`/viewport calls are not timed (a tick read costs more than the call); they stay in `game` |
+| `driver` | `gfx_c3d.cpp` `gfxn_draw` (index and vertex conversion, state setup, command emission), `gfxn_clear`, `gfxn_set_target`; nested in `d3d` when called from there, so `d3d_ms` excludes it |
+| `gte` | the decomp's CPU geometry work at coarse level: `Anim_DrawSkeletonFrame`, `Anim_BakeFrameMatrices`/`Anim_BakeAllFrameMatrices`, `D3D5SubmitPolygonSet`, `D3D5CompileGroupBatch`, `Gfx_LightBuildModelVertexRecords`, `Field_ApplyPolygonSetLightingGated`/`Ungated`, `Field_ApplyCachedVertexLighting`. Never per vertex or per GTE primitive. GTE-style math reached from anywhere else (battle effects, world map, minigames, scripts) is NOT in `gte`; it stays in `game` |
+
+`tex` (uploads) and `wait` (GPU blocked in `BeginScene`) still nest inside these and are charged to themselves. All phases sum to the frame time.
+
+Extra columns at the END of the row (after `note`): `d3d_ms,driver_ms,gte_ms` (means per frame), then per-second totals `draws,verts,tex_binds,state_changes,rt_switches,hooks`. `draws`/`verts` are `gfxn_draw` calls and source vertices that passed validation; `tex_binds` is a change of bound texture; `state_changes` is a change of the GPU state record (depth, blend, alpha, cull) between two draws; `rt_switches` is a real change of render target. Texture uploads are the existing `tex_n`/`tex_kb`. Spike and marker rows do not carry the extra columns. `perf_report.py` prints a "Frame split" table (logic, gte, d3d, driver, tex, render, wait, other) and a counters table per context when they are present, and reads old sessions unchanged.
+
+Overhead of the detail hooks: each `PERF_SCOPE` costs two single tick reads (`plat_perf_dbegin`/`dend`, no self-timing). The per-hook cost is calibrated once at session start (512 begin/end pairs) and charged to `ovh_us` as `hooks * cost`, so the column stays honest in a PERF_DETAIL build. Under Azahar a hook calibrates to about 1.6 us (emulated svc cost), about 550 hooks per field frame and 400 per battle frame, so `ovh_us` reads 0.9 ms (field) and 0.65 ms (battle); the frame-time difference against a release build on the same scenario is within run noise (field 25.1 vs 25.0 fps, battle 13.1 vs 13.0). Real hardware has not been measured.
+
 ## Reading a session
 
 ```

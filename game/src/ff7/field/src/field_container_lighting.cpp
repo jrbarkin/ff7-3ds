@@ -5,6 +5,7 @@
 //   the lighting.
 
 /* C++ TU (retail .cpp); extern "C" keeps C symbol linkage. */
+#include "platform.h" /* PORT(perf): PERF_SCOPE, empty unless -DPERF_DETAIL */
 #include "ff7/types/field.h"
 #include "lib/types/graphics.h"
 #include "lib/types/polygon.h"
@@ -145,6 +146,7 @@ int __cdecl Field_UpdateContainerLighting(FieldModelInstance *model, FieldLightS
 // FUNCTION: FF7 0x0064fbf4
 void __cdecl Field_ApplyCachedVertexLighting(GfxPolygonSet *polySet, FieldLightSource *light, int bankIndex, int subIndex, int useCache)
 {
+    PERF_SCOPE(PLAT_PERF_GTE);
     GfxEngineContext *ctx;
     GfxPolygonSetEntry *group;
     FieldLightPosition *dst;
