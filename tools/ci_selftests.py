@@ -317,6 +317,15 @@ def main():
         check("exit_check: clean shutdown passes", r.returncode == 0, r.stdout + r.stderr)
         r = run("exit_check.py", os.path.join(tmp, "ex_dirty"))
         check("exit_check: GPU call during shutdown fails", r.returncode == 1 and "C3D_FrameEnd in gfxn_present" in r.stdout, r.stdout + r.stderr)
+        # ui_page_check: a title-panel page after gameplay has started fails; a steady field page passes
+        for label, page, want in (("steady field", "field", 0), ("transitional other", "other", 1)):
+            d = os.path.join(tmp, "page-" + label.replace(" ", "_"))
+            os.makedirs(d)
+            with open(os.path.join(d, "ff7.log"), "w") as fh:
+                fh.write("ui: page opening (game mode 1)\nui: layout 1 (game mode 3, movie 0, started 1)\n"
+                         "ui: page %s (game mode 9)\n" % page)
+            r = run("ui_page_check.py", d)
+            check("ui_page_check: " + label, (r.returncode == 0) == (want == 0), r.stdout + r.stderr)
 
     print("ci_selftests: %s" % ("all passed" if not failures else "%d failed" % len(failures)))
     return 1 if failures else 0
