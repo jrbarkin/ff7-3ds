@@ -523,6 +523,7 @@ void gfxn_present(void)
     if (plat_shutting_down()) return;
     if (!g.ready)
         return;
+    plat_note_present();
     plat_perf_phase_begin(PLAT_PERF_RENDER);
     if (!g.inFrame)
         gfxn_frame_begin(); /* an empty frame still swaps, which also paces the caller */

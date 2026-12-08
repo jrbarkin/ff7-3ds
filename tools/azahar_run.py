@@ -968,6 +968,14 @@ def cmd_run(a):
         found = None
         report["azahar_log"] = {"ok": False, "error": str(e)}
     report["ok"] = report["ok"] and report["azahar_log"]["ok"]
+    # The port's own asserts ("... ASSERT FAILED ..." in ff7.log: file layer, mesh bank, GPU at shutdown, input not
+    # polled) are bugs by definition; none appears in a normal run.
+    try:
+        asserts = [l for l in (out / "ff7.log").read_text(errors="replace").splitlines() if "ASSERT FAILED" in l]
+    except OSError:
+        asserts = []
+    report["game_asserts"] = asserts[:20]
+    report["ok"] = report["ok"] and not asserts
     (out / "report.json").write_text(json.dumps(report, indent=2))
     print(json.dumps({k: v for k, v in report.items() if k != "steps"}, indent=2))
     return 0 if report["ok"] else 1

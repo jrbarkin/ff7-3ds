@@ -1,0 +1,120 @@
+{
+ "steps": [
+  {
+   "wait_log": "START OF CREDITS",
+   "timeout": 90
+  },
+  {
+   "wait": 4
+  },
+  {
+   "press": "START",
+   "seconds": 0.1
+  },
+  {
+   "wait_log": "START OF MENU SYSTEM",
+   "timeout": 30
+  },
+  {
+   "wait": 5
+  },
+  {
+   "press": "DOWN",
+   "seconds": 0.15
+  },
+  {
+   "wait": 2
+  },
+  {
+   "press": "A",
+   "seconds": 0.3
+  },
+  {
+   "wait_log": "Field Start",
+   "timeout": 30
+  },
+  {
+   "wait_log": "movie: .*opening",
+   "timeout": 30
+  },
+  {
+   "wait_log": "MIDI play: 2",
+   "timeout": 200
+  },
+  {
+   "wait": 20
+  },
+  {
+   "press": "A",
+   "seconds": 0.25
+  },
+  {
+   "wait": 2
+  },
+  {
+   "press": "A",
+   "seconds": 0.25
+  },
+  {
+   "wait": 2
+  },
+  {
+   "press": "A",
+   "seconds": 0.25
+  },
+  {
+   "wait": 2
+  },
+  {
+   "wait": 3
+  },
+  {
+   "press": "X",
+   "seconds": 0.25
+  },
+  {
+   "wait": 3
+  },
+  {
+   "screenshot": "menu"
+  },
+  {
+   "press": "UP",
+   "seconds": 0.15
+  },
+  {
+   "wait": 1
+  },
+  {
+   "screenshot": "menu-quit"
+  },
+  {
+   "press": "A",
+   "seconds": 0.25
+  },
+  {
+   "wait": 3
+  },
+  {
+   "screenshot": "quit-dialog"
+  },
+  {
+   "press": "LEFT",
+   "seconds": 0.1
+  },
+  {
+   "wait": 1
+  },
+  {
+   "screenshot": "quit-yes"
+  },
+  {
+   "press": "A",
+   "seconds": 0.25
+  },
+  {
+   "wait_log": "shutdown: complete",
+   "timeout": 40
+  }
+ ]
+}

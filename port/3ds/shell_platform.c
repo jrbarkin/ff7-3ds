@@ -178,6 +178,23 @@ int plat_shutting_down(void)
     return g_shutting_down;
 }
 
+static unsigned g_presents_since_poll;
+static int g_poll_assert_logged;
+
+void plat_note_input_poll(void)
+{
+    g_presents_since_poll = 0;
+}
+
+void plat_note_present(void)
+{
+    if (++g_presents_since_poll == 180 && !g_poll_assert_logged) {
+        g_poll_assert_logged = 1;
+        plat_log("input: ASSERT FAILED 180 frames presented without reading the 3DS buttons: a loop that does not call "
+                 "plat_input_poll (it also blocks HOME)");
+    }
+}
+
 /* gpu_guard.h: a blocking GPU call reached during shutdown is skipped and reported once per call site. */
 int plat_gpu_call_at_shutdown(const char *where)
 {

@@ -54,6 +54,11 @@ char *plat_map_path(const char *game_path, char *out, unsigned cap);
 /* Read the hardware once per frame. The shell calls it before each game frame. The rest of the
  * native input contract (action map, touch, controls.cfg) is port/3ds/input_native.h. */
 void plat_input_poll(void);
+/* A loop that presents frames without calling plat_input_poll never sees a button and blocks HOME (the quit dialog
+ * froze the console). gfxn_present counts presents since the last poll; at 180 it logs one
+ * "input: ASSERT FAILED ..." line, which every harness run fails on (report.json game_asserts). */
+void plat_note_present(void);
+void plat_note_input_poll(void);
 
 /* ---- graphics (game/src/lib/src/graphics, port/3ds/gfx_*) --------------- */
 

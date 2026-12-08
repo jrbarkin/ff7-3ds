@@ -173,6 +173,8 @@ GfxRenderObject *g_MenuWinBlend1GraphicsObject = 0;
 
 /* PORT: SendMessageA(hwnd, WM_CLOSE) -> RequestEngineQuit (the WM_CLOSE handler's body); Sleep -> svcSleepThread. */
 #include <3ds/svc.h>
+#include <windows.h>
+#include "platform.h"
 
 
 // Scale three vectors by g_MenuDepth and offset each by the matching
@@ -875,6 +877,16 @@ void __cdecl Menu_QuitConfirmDialogRun(struct GfxEngineContext *engineContext)
     Menu_SaveViewportRect(engineContext);
     Menu_DialogInitSession();
     do {
+        /* PORT(input): this dialog runs its own loop inside one main-loop frame. On the PC Input_Update read the
+         * controls itself; here only plat_input_poll reads the 3DS buttons (hidScanInput), and only aptMainLoop
+         * (shell_apt_running) handles HOME. Without both the dialog never saw a press and the console had to be
+         * switched off (hardware, 2026-12-07). A close request from the system answers Yes. */
+        plat_input_poll();
+        if (!shell_apt_running() || plat_should_quit()) {
+            g_MenuQuitConfirmCursor = 0;
+            g_MenuQuitConfirmDone = 1;
+            break;
+        }
         Input_Update(0);
         Gfx_AdvanceDrawPoolGeneration(engineContext->drawPool);
         Gfx_ResetRenderObjectPool(engineContext->renderObjectBank);

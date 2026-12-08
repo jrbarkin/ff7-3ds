@@ -205,6 +205,7 @@ void plat_input_poll(void)
 
     ensure_up();
     hidScanInput();
+    plat_note_input_poll();
     s.held = hidKeysHeld();
     s.down = hidKeysDown();
     s.capture_used = 0;
