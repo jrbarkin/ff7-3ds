@@ -39,59 +39,33 @@ static int in_game_mode(int m)
            m == GAME_MODE_MENU_AFTER_BATTLE;
 }
 
+/* The page the bottom screen draws for this snapshot, named after the draw code's own choice (ui_draw.c
+ * plat_ui_frame): cinematic draws nothing, opening and other draw logo_panel, the rest draw the party cards. */
+static void page_log(const UiSnapshot *s, int gm)
+{
+    static char shown[16];
+    const char *name;
+    if (s->layout == UI_LAYOUT_CINEMATIC) name = "cinematic";
+    else if (s->layout == UI_LAYOUT_OPENING) name = "opening";
+    else if (!in_game_mode(s->gameMode)) name = "other";
+    else if (s->mode == UI_MODE_BATTLE) name = "battle";
+    else if (s->mode == UI_MODE_WORLD) name = "world";
+    else if (s->mode == UI_MODE_MENU) name = "menu";
+    else name = "field";
+    if (strcmp(shown, name)) {
+        strcpy(shown, name);
+        plat_log("ui: page %s (game mode %d)", name, gm);
+    }
+}
+
 #define CALM_READS 3 /* consecutive snapshot reads in a game module with no FMV before gameplay counts as started */
 static int s_calm, s_started, s_last = -1;
+static UiSnapshot s_good; /* the last snapshot read in a real game mode after gameplay started */
+static int s_have_good;
 
-void ui_state_read(UiSnapshot *s)
+static void fill_game(UiSnapshot *s, int gm)
 {
-    int gm = (int)g_EngineGameMode;
     int i;
-    memset(s, 0, sizeof(*s));
-    s->gameMode = gm;
-    /* The game's menu and battle windows draw from g_MenuCornerColor* (BGR + alpha: new-game defaults, a load, the
-     * Config menu; the savemap's windowColors were all zero in a new-game run until a save, so they are no source).
-     * The decomp's names are swapped on the vertical edge: the vertex at the bottom-left takes g_MenuCornerColorTR
-     * and the one at the top-right takes g_MenuCornerColorBL (message_window_draw.cpp). */
-    {
-        const unsigned char *c[4] = { g_MenuCornerColorTL, g_MenuCornerColorBL, g_MenuCornerColorTR, g_MenuCornerColorBR };
-        for (i = 0; i < 4; i++) { /* winColor order: tl, tr (pos), bl (pos), br */
-            s->winColor[i][0] = c[i][2];
-            s->winColor[i][1] = c[i][1];
-            s->winColor[i][2] = c[i][0];
-        }
-    }
-    {
-        static unsigned char last[4][3];
-        if (memcmp(last, s->winColor, sizeof last)) {
-            memcpy(last, s->winColor, sizeof last);
-            plat_log("ui: window colours tl %d,%d,%d tr %d,%d,%d bl %d,%d,%d br %d,%d,%d",
-                     s->winColor[0][0], s->winColor[0][1], s->winColor[0][2], s->winColor[1][0], s->winColor[1][1],
-                     s->winColor[1][2], s->winColor[2][0], s->winColor[2][1], s->winColor[2][2], s->winColor[3][0],
-                     s->winColor[3][1], s->winColor[3][2]);
-        }
-    }
-    switch (gm) {
-    case GAME_MODE_FIELD: s->mode = UI_MODE_FIELD; break;
-    case GAME_MODE_BATTLE: s->mode = UI_MODE_BATTLE; break;
-    case GAME_MODE_WORLD_MAP: s->mode = UI_MODE_WORLD; break;
-    case GAME_MODE_MENU: case GAME_MODE_MENU_AFTER_BATTLE: s->mode = UI_MODE_MENU; break;
-    default: s->mode = UI_MODE_OTHER; break;
-    }
-    s->movie = !Movie_IsNotPlaying(); /* the decomp's own FMV state (g_Movie_isPlaying) */
-    /* Gameplay has started once the field, a battle or the world map has been running with no FMV on screen.
-     * The new-game savemap already holds a party (Cloud as the placeholder "Ex-SOLDIER") during the title, NEW GAME
-     * and the opening movie, so the savemap alone says nothing. Sticky: menus and the credits keep it. */
-    if (!s->movie && (gm == GAME_MODE_FIELD || gm == GAME_MODE_BATTLE || gm == GAME_MODE_WORLD_MAP)) {
-        if (++s_calm >= CALM_READS) s_started = 1;
-    } else if (s->movie || !in_game_mode(gm)) {
-        s_calm = 0;
-    }
-    s->layout = s->movie ? UI_LAYOUT_CINEMATIC : !s_started ? UI_LAYOUT_OPENING
-              : s->mode == UI_MODE_BATTLE ? UI_LAYOUT_BATTLE : UI_LAYOUT_FIELD;
-    if (s->layout != s_last) {
-        plat_log("ui: layout %d (game mode %d, movie %d, started %d)", s->layout, gm, s->movie, s_started);
-        s_last = s->layout;
-    }
     /* Nothing to show until a game is under way (title, credits and the opening leave the savemap holding
      * whatever was there). */
     if (!s_started || s->movie || !in_game_mode(gm)) return;
@@ -167,6 +141,67 @@ void ui_state_read(UiSnapshot *s)
         UiRow *r = &s->keys[s->nKeys++];
         ff7_text((const unsigned char *)Kernel_LookupUiText(KERNEL_TEXT_KEY_ITEM, i, 8), 24, r->name, sizeof r->name);
     }
+}
+
+void ui_state_read(UiSnapshot *s)
+{
+    int gm = (int)g_EngineGameMode;
+    int i;
+    memset(s, 0, sizeof(*s));
+    s->gameMode = gm;
+    /* The game's menu and battle windows draw from g_MenuCornerColor* (BGR + alpha: new-game defaults, a load, the
+     * Config menu; the savemap's windowColors were all zero in a new-game run until a save, so they are no source).
+     * The decomp's names are swapped on the vertical edge: the vertex at the bottom-left takes g_MenuCornerColorTR
+     * and the one at the top-right takes g_MenuCornerColorBL (message_window_draw.cpp). */
+    {
+        const unsigned char *c[4] = { g_MenuCornerColorTL, g_MenuCornerColorBL, g_MenuCornerColorTR, g_MenuCornerColorBR };
+        for (i = 0; i < 4; i++) { /* winColor order: tl, tr (pos), bl (pos), br */
+            s->winColor[i][0] = c[i][2];
+            s->winColor[i][1] = c[i][1];
+            s->winColor[i][2] = c[i][0];
+        }
+    }
+    {
+        static unsigned char last[4][3];
+        if (memcmp(last, s->winColor, sizeof last)) {
+            memcpy(last, s->winColor, sizeof last);
+            plat_log("ui: window colours tl %d,%d,%d tr %d,%d,%d bl %d,%d,%d br %d,%d,%d",
+                     s->winColor[0][0], s->winColor[0][1], s->winColor[0][2], s->winColor[1][0], s->winColor[1][1],
+                     s->winColor[1][2], s->winColor[2][0], s->winColor[2][1], s->winColor[2][2], s->winColor[3][0],
+                     s->winColor[3][1], s->winColor[3][2]);
+        }
+    }
+    switch (gm) {
+    case GAME_MODE_FIELD: s->mode = UI_MODE_FIELD; break;
+    case GAME_MODE_BATTLE: s->mode = UI_MODE_BATTLE; break;
+    case GAME_MODE_WORLD_MAP: s->mode = UI_MODE_WORLD; break;
+    case GAME_MODE_MENU: case GAME_MODE_MENU_AFTER_BATTLE: s->mode = UI_MODE_MENU; break;
+    default: s->mode = UI_MODE_OTHER; break;
+    }
+    s->movie = !Movie_IsNotPlaying(); /* the decomp's own FMV state (g_Movie_isPlaying) */
+    /* Gameplay has started once the field, a battle or the world map has been running with no FMV on screen.
+     * The new-game savemap already holds a party (Cloud as the placeholder "Ex-SOLDIER") during the title, NEW GAME
+     * and the opening movie, so the savemap alone says nothing. Sticky: menus and the credits keep it. */
+    if (!s->movie && (gm == GAME_MODE_FIELD || gm == GAME_MODE_BATTLE || gm == GAME_MODE_WORLD_MAP)) {
+        if (++s_calm >= CALM_READS) s_started = 1;
+    } else if (s->movie || !in_game_mode(gm)) {
+        s_calm = 0;
+    }
+    s->layout = s->movie ? UI_LAYOUT_CINEMATIC : !s_started ? UI_LAYOUT_OPENING
+              : s->mode == UI_MODE_BATTLE ? UI_LAYOUT_BATTLE : UI_LAYOUT_FIELD;
+    if (s->layout != s_last) {
+        plat_log("ui: layout %d (game mode %d, movie %d, started %d)", s->layout, gm, s->movie, s_started);
+        s_last = s->layout;
+    }
+    if (s_started && !s->movie && !in_game_mode(gm) && s_have_good) {
+        /* A transitional game mode (the swirl into a battle, the battle load) keeps the last real page and its data:
+         * the cards are not drawn empty and the title panel does not show. Before gameplay starts nothing changes. */
+        *s = s_good;
+    } else {
+        fill_game(s, gm);
+        if (s_started && !s->movie && s->inGame) { s_good = *s; s_have_good = 1; }
+    }
+    page_log(s, gm);
 }
 
 const unsigned char *ui_text_spacing(void)
