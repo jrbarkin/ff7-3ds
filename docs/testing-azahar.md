@@ -249,6 +249,22 @@ that crashed the first hardware runs (2026-12-06):
   late in a run can time out; the sites logged up to that point still count. The detector only sees code that
   runs, so what it covers depends on the scenarios.
 
+### Quitting (the exit path)
+
+The harness normally kills the emulator, so the quit path ran for the first time on hardware, and HOME then Close
+froze the console. The game's teardown presents one last frame, and C3D_FrameBegin waits for a GPU the app no
+longer owns. Azahar never hangs there, so:
+
+- `port/3ds/gpu_guard.h` redefines C3D_FrameBegin, C3D_FrameEnd, C3D_FrameSync and C3D_RenderTargetDelete. Once the
+  main loop has ended (`plat_set_shutting_down`), any such call is skipped and logged as
+  `gfx: ASSERT FAILED GPU call during shutdown: ...`. Planned shutdown paths skip their GPU work with
+  `plat_shutting_down()`.
+- `tools/scenarios/quit_title.json` quits from the title with START+SELECT and waits for `shutdown: complete`.
+  `tools/exit_check.py RUN_DIR` passes only with that line and no assert line. A probe build with one deliberately
+  unguarded C3D_FrameSync fails it.
+- `tools/exit_check.py --static` fails if a port file calls one of those functions without including
+  `gpu_guard.h`. It runs in `ci_selftests.py`.
+
 ### Companion UI checks
 
 - **`tools/ui_font_check.py RUN_DIR [NAME]`** (default `battle-start`) checks that the bottom-screen companion UI
@@ -268,6 +284,8 @@ that crashed the first hardware runs (2026-12-06):
   `text_glyph_check.py --gaps --box L,T,R,B` checks any bottom-screen text area.
 - **`tools/ui_gradient_check.py`** checks the window corner colours.
 - **`tools/ui_layouts_check.py`** and **`tools/ui_text_check.py`** check layouts and legibility.
+- **`tools/ui_page_check.py RUN_DIR`** fails if the title panel is drawn after gameplay has started. It reads the
+  `ui: page NAME` lines; run it on a `first_battle.json` run, whose swirl into battle used to show "Opening".
 
 ### Semantic differences and ABI mismatches
 

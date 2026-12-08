@@ -317,6 +317,17 @@ def main():
         check("exit_check: clean shutdown passes", r.returncode == 0, r.stdout + r.stderr)
         r = run("exit_check.py", os.path.join(tmp, "ex_dirty"))
         check("exit_check: GPU call during shutdown fails", r.returncode == 1 and "C3D_FrameEnd in gfxn_present" in r.stdout, r.stdout + r.stderr)
+        # exit_check --static: a port file calling a blocking GPU function must include gpu_guard.h (the real tree must pass).
+        sd = os.path.join(tmp, "ex_static")
+        os.makedirs(sd)
+        with open(os.path.join(sd, "bad.c"), "w") as fh:
+            fh.write("#include <citro3d.h>\nvoid f(void) { C3D_FrameSync(); }\n")
+        with open(os.path.join(sd, "good.cpp"), "w") as fh:
+            fh.write("#include <citro3d.h>\n#include \"gpu_guard.h\"\nvoid g(void) { C3D_FrameEnd(0); }\n")
+        r = run("exit_check.py", "--static", sd)
+        check("exit_check --static: unguarded file fails", r.returncode == 1 and "bad.c" in r.stdout and "good.cpp" not in r.stdout, r.stdout + r.stderr)
+        r = run("exit_check.py", "--static")
+        check("exit_check --static: port/3ds has no unguarded blocking GPU call", r.returncode == 0, r.stdout + r.stderr)
         # ui_page_check: a title-panel page after gameplay has started fails; a steady field page passes
         for label, page, want in (("steady field", "field", 0), ("transitional other", "other", 1)):
             d = os.path.join(tmp, "page-" + label.replace(" ", "_"))

@@ -8,6 +8,9 @@ All notable changes to this project are documented here. The format follows
 
 ### Fixed
 
+- Quitting with HOME then Close froze the console, leaving the HOME Menu stuck on the game's banner. After the main
+  loop ends, the game no longer waits on the GPU, which it no longer owns.
+- The bottom screen no longer flashes its title panel ("Opening") during the swirl into a battle and the battle load.
 - A crash risk on hardware when opening the battle Magic menu, and two more in the snowboard, submarine and
   highway minigames. Some files declared a function with a `float` parameter where its definition has an `int`.
   That is harmless on x86, but on the 3DS it shifts every later argument, so the function read its data from stale

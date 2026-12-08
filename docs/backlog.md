@@ -73,6 +73,19 @@ Open:
     touch must never be the only path. A read-only Opus design spike first: route the game's own HUD draws vs
     rebuild natively.
 
+## From the fourth New 3DS run (2026-12-07, eaea23f test build)
+
+- Confirmed on hardware: Braver, Ice (the Magic-menu fix), Big Shot, the reactor up to the Guard Scorpion, saving.
+- Fixed: the HOME then Close freeze (no GPU waits at shutdown, gpu_guard.h), still to confirm on hardware; the
+  "Opening" flash during battle transitions.
+- Open:
+  - **Battle loads take 3 s, and 8 s or more for the reactor battles and the Guard Scorpion,** with music stutter.
+    The game thread loads and starves the music. Profile the SD reads and decompression with the perf log.
+  - **Saving takes about 6 s.** File writes go straight through pfd_write; buffer them.
+  - **The perf-marker chord L+R+SELECT also reaches the game,** where SELECT toggles FF7's field pointer (the hand
+    over Cloud). The chord should consume SELECT.
+  - **Performance:** fields 26.6 fps, battles 14.0 fps (game 56.9 ms per frame); see the graphics stack track.
+
 ## From the pre-hardware sweep (2026-12-07)
 
 Fixed:

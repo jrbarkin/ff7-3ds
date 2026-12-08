@@ -178,6 +178,24 @@ int plat_shutting_down(void)
     return g_shutting_down;
 }
 
+/* gpu_guard.h: a blocking GPU call reached during shutdown is skipped and reported once per call site. */
+int plat_gpu_call_at_shutdown(const char *where)
+{
+    static const char *seen[16];
+    static unsigned nseen;
+    unsigned i;
+    if (!g_shutting_down)
+        return 0;
+    for (i = 0; i < nseen; i++) {
+        if (strcmp(seen[i], where) == 0)
+            return 1;
+    }
+    if (nseen < 16)
+        seen[nseen++] = where;
+    plat_log("gfx: ASSERT FAILED GPU call during shutdown: %s", where);
+    return 1;
+}
+
 void shell_boot(void)
 {
     bool is_new = false;
