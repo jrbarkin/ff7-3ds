@@ -410,6 +410,7 @@ void __cdecl Battle_FrameLimiterWait(struct GfxEngineContext *ctx)
 {
     double elapsed;
     struct Timestamp64 tickDelta;
+    PERF_SCOPE(PLAT_PERF_L4); /* PORT(perf): the game's busy-wait on the timestamp counter */
     elapsed = 0;
     ReadTimestampCounter(&g_BattleFrameLimiterTimestamp);
     Sub64(&g_BattleFrameLimiterTimestamp, &g_BattleFrameLimiterLastTimestamp, &tickDelta);
@@ -524,20 +525,25 @@ void __cdecl Battle_ModuleFrame(struct GfxEngineContext *ctx)
             Gfx_SetDrawEnabled(1);
             Battle_RunPhaseMachine(ctx);
         }
-        Battle_DrawLayer(0, 3);
-        Battle_DrawLayer(0, 0);
-        Gfx_SetScenePassCall(1, (struct GfxEngineContext *)ctx);
-        GfxFlushFrameDrawList(ctx);
-        Battle3d_SweepActorDrawTable(1);
-        Battle_DrawHudSprites(1);
-        Gfx_EndSortedDrawFrame(ctx);
-        Battle_DrawLayer(0, 1);
-        Battle_DrawLayer(g_BattleIsRunning, 2);
+        {
+            PERF_SCOPE(PLAT_PERF_L3);
+            Battle_DrawLayer(0, 3);
+            Battle_DrawLayer(0, 0);
+            Gfx_SetScenePassCall(1, (struct GfxEngineContext *)ctx);
+            GfxFlushFrameDrawList(ctx);
+            Battle3d_SweepActorDrawTable(1);
+            { PERF_SCOPE(PLAT_PERF_L5); Battle_DrawHudSprites(1); }
+            Gfx_EndSortedDrawFrame(ctx);
+            Battle_DrawLayer(0, 1);
+            Battle_DrawLayer(g_BattleIsRunning, 2);
+        }
         if (g_BattleIsRunning != 0) {
+            PERF_SCOPE(PLAT_PERF_L3);
             Battle3d_UpdateCameraNode();
         }
         GfxSetViewportRect(g_BattleViewportOriginX, g_BattleViewportOriginY, g_BattleViewportWidth, g_BattleViewportHeight, ctx);
         if (g_MenuEntryState == MENU_ENTRY_BATTLE_UI) {
+            PERF_SCOPE(PLAT_PERF_L5); /* the four UI passes: command menu, windows, input */
             Menu_SetTextSubsystemReady(0);
             frame.uiPassCount = 4;
             for (frame.uiPass = 0; frame.uiPass < frame.uiPassCount; frame.uiPass++) {
@@ -594,6 +600,7 @@ static __inline void __cdecl Battle_RunPhaseMachine(struct GfxEngineContext *ctx
     } frame; /* Stack frame layout: see FRAME UNION in lib/codegen.h. */
 
     frame.done = 0;
+    PERF_COUNT(PLAT_CTR_STEP, 1);
     while (frame.done == 0) {
         switch (g_BattlePhase) {
         case BATTLE_PHASE_INIT:
@@ -688,7 +695,7 @@ static __inline void __cdecl Battle_RunPhaseMachine(struct GfxEngineContext *ctx
         case BATTLE_PHASE_ACTION_QUEUE:
             if (gBattleAiGlobals.flags == 0 || g_BattleActionQueueResult == 0) {
                 g_BattleActionQueueMode = (gBattleAiGlobals.flags & (BATTLE_OUTCOME_OVER | BATTLE_OUTCOME_FLED | 0x01)) ? 1 : 7;
-                g_BattleActionQueueResult = Battle_RunActionQueue(g_BattleActionQueueMode);
+                { PERF_SCOPE(PLAT_PERF_L1); g_BattleActionQueueResult = Battle_RunActionQueue(g_BattleActionQueueMode); }
                 if (g_BattleSweepComplete != 0) {
                     g_BattleSweepComplete = 0;
                     g_BattleState.selectedTargetIndex = -1;

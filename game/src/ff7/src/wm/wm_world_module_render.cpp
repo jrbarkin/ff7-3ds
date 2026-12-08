@@ -540,6 +540,7 @@ void __cdecl World_DrawStageModels(GfxEngineContext *drawContext)
 // FUNCTION: FF7 0x0074c7e4
 void __cdecl World_WaitForFrameInterval(struct GfxEngineContext *ctx)
 {
+    PERF_SCOPE(PLAT_PERF_L4); /* PORT(perf): the game's busy-wait on the timestamp counter (frame pacing) */
     struct {
         Timestamp64 delta;
         double elapsed;

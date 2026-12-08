@@ -45,7 +45,7 @@ typedef struct {
     uint32_t ph[PLAT_PERF_NPHASE]; /* ticks */
     uint32_t tex_n, tex_bytes, sd_n, sd_bytes, sd_ticks, ovh_ticks;
 #ifdef PERF_DETAIL
-    uint32_t ctr[PLAT_CTR_N], hooks;
+    uint32_t ctr[PLAT_CTR_ALL], hooks;
 #endif
     uint16_t hist[HIST_N];
 } Slot;
@@ -85,7 +85,7 @@ static struct {
 } P;
 
 #ifdef PERF_DETAIL
-uint32_t plat_perf_ctr[PLAT_CTR_N], plat_perf_hooks;
+uint32_t plat_perf_ctr[PLAT_CTR_ALL], plat_perf_hooks;
 static void calibrate_hooks(void);
 static uint32_t s_hook_ticks_x16; /* calibrated cost of one dbegin/dend hook, in 1/16 tick */
 #endif
@@ -144,7 +144,7 @@ static const char k_columns[] =
     "input_ms,game_ms,render_ms,wait_ms,sound_ms,tex_ms,movie_ms,other_ms,"
     "tex_n,tex_kb,sd_n,sd_kb,sd_ms,heap_kb,linear_free_kb,tex_mem_kb,ovh_us,note"
 #ifdef PERF_DETAIL
-    ",d3d_ms,driver_ms,gte_ms,draws,verts,tex_binds,state_changes,rt_switches,hooks"
+    ",d3d_ms,driver_ms,gte_ms,draws,verts,tex_binds,state_changes,rt_switches,hooks,l1_ms,l2_ms,l3_ms,l4_ms,l5_ms,steps"
 #endif
     "\n";
 
@@ -254,7 +254,7 @@ static void emit_second(const Slot *s)
     q = put_mem(q, (uint32_t)((uint64_t)s->ovh_ticks * 1000u / TICKS_PER_MS / n));
     COMMA(q); /* note (empty) */
 #ifdef PERF_DETAIL
-    for (i = PLAT_PERF_NBASE; i < PLAT_PERF_NPHASE; i++) {
+    for (i = PLAT_PERF_NBASE; i < PLAT_PERF_L1; i++) {
         COMMA(q);
         q = put_ms(q, (uint32_t)((uint64_t)s->ph[i] * 1000u / TICKS_PER_MS / n));
     }
@@ -264,6 +264,12 @@ static void emit_second(const Slot *s)
     }
     COMMA(q);
     q = put_u(q, s->hooks);
+    for (i = PLAT_PERF_L1; i < PLAT_PERF_NPHASE; i++) { /* logic sub-phases, appended last */
+        COMMA(q);
+        q = put_ms(q, (uint32_t)((uint64_t)s->ph[i] * 1000u / TICKS_PER_MS / n));
+    }
+    COMMA(q);
+    q = put_u(q, s->ctr[PLAT_CTR_STEP]);
 #endif
     *q++ = '\n';
     P.len += (uint32_t)(q - p);
@@ -410,6 +416,13 @@ static void start_session(void)
     }
     P.t_start = P.t_last_frame = P.t_sec = P.t_flush = svcGetSystemTick();
     P.mark = P.t_start;
+    /* SD reads (and their hook cost) from before the session started belong to no frame: boot loads 150k tiny
+     * reads, and counting their hook time against the first two frames gave ovh 111 ms on a 35 ms frame. */
+    __atomic_store_n(&P.f_ovh, 0, __ATOMIC_RELAXED);
+    __atomic_store_n(&P.f_sd_n, 0, __ATOMIC_RELAXED);
+    __atomic_store_n(&P.f_sd_bytes, 0, __ATOMIC_RELAXED);
+    __atomic_store_n(&P.f_sd_ticks, 0, __ATOMIC_RELAXED);
+    P.f_tex_n = P.f_tex_bytes = 0;
 #ifdef PERF_DETAIL
     calibrate_hooks();
 #endif
@@ -635,7 +648,7 @@ void plat_perf_frame_begin(void)
     s->ovh_ticks += fovh;
     P.f_tex_n = P.f_tex_bytes = 0;
 #ifdef PERF_DETAIL
-    for (i = 0; i < PLAT_CTR_N; i++) {
+    for (i = 0; i < PLAT_CTR_ALL; i++) {
         s->ctr[i] += plat_perf_ctr[i];
         plat_perf_ctr[i] = 0;
     }

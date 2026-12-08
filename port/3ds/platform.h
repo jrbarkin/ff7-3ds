@@ -111,18 +111,28 @@ enum {
     PLAT_PERF_D3D = PLAT_PERF_NBASE, /* our D3D5/DirectDraw entry points (gfx_com.cpp) */
     PLAT_PERF_DRIVER,                /* gfx_c3d.cpp per-draw CPU work, nested in d3d */
     PLAT_PERF_GTE,                   /* the decomp's CPU geometry work: skeleton/matrix build, lighting, polygon-set submit */
+    /* Logic sub-phases, meaning per context (docs/performance-logging.md): battle L1 scripts+AI, L2 effects+tasks,
+     * L3 scene/actor/camera, L5 UI; field L1 scripts+entities, L2 model update, L3 render setup;
+     * L4 is the game's own frame-pacing busy-wait in every context (battle, field, menu, world) */
+    PLAT_PERF_L1,
+    PLAT_PERF_L2,
+    PLAT_PERF_L3,
+    PLAT_PERF_L4,
+    PLAT_PERF_L5,
 #endif
     PLAT_PERF_NPHASE = PLAT_PERF_NBASE
 #if defined(PERF_DETAIL) && !defined(PERF_OFF)
-                       + 3
+                       + 8
 #endif
 };
 
 /* Per-frame counters (PERF_DETAIL), summed per second into extra CSV columns. */
-enum { PLAT_CTR_DRAW, PLAT_CTR_VERT, PLAT_CTR_TEXBIND, PLAT_CTR_STATE, PLAT_CTR_RT, PLAT_CTR_N };
+enum { PLAT_CTR_DRAW, PLAT_CTR_VERT, PLAT_CTR_TEXBIND, PLAT_CTR_STATE, PLAT_CTR_RT, PLAT_CTR_N,
+       PLAT_CTR_STEP = PLAT_CTR_N, /* game logic steps (a lagging frame runs two); its CSV column is last */
+       PLAT_CTR_ALL };
 
 #if defined(PERF_DETAIL) && !defined(PERF_OFF)
-extern uint32_t plat_perf_ctr[PLAT_CTR_N], plat_perf_hooks;
+extern uint32_t plat_perf_ctr[PLAT_CTR_ALL], plat_perf_hooks;
 #define PERF_COUNT(i, n) (plat_perf_ctr[i] += (uint32_t)(n))
 void plat_perf_dbegin(int phase); /* lean sub-phase hooks: one tick read each, cost calibrated at session start */
 void plat_perf_dend(void);

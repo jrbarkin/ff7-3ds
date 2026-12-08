@@ -4,6 +4,7 @@
 //   banks, and binds party and enemy actors to their models before starting their scripts. Also
 //   builds the formation table and places the party in the opening layout.
 /* C++ TU (retail .cpp); extern "C" keeps C symbol linkage. */
+#include "platform.h" /* PORT(perf): PERF_SCOPE, empty unless -DPERF_DETAIL */
 #include "ff7/types/battle.h"
 #include "lib/pfile.h"
 #include "ff7/types/battle_actors.h"
@@ -1727,7 +1728,7 @@ void __cdecl Battle_Step3dFrame(void)
     Battle_PollMagicEffectThreadDefault();
     g_BattleOverlayDrawListHead = (g_BattleDrawFrameParity != 0 ? 0x80184000u : 0x80168000u);
     Battle3d_ProfileSectionMark(1);
-    Battle_StepMessageWindowQueue();
+    { PERF_SCOPE(PLAT_PERF_L5); Battle_StepMessageWindowQueue(); }
     Battle_Update3dScene();
     for (i = 0; i < 10; i++) {
         if ((unsigned char)g_BattleActorRecords[i].isDirty == 0) {
@@ -1740,10 +1741,10 @@ void __cdecl Battle_Step3dFrame(void)
             g_BattleSequenceStepReady = 0;
         }
     }
-    Battle_ServiceTurnQueueAndEscape();
+    { PERF_SCOPE(PLAT_PERF_L1); Battle_ServiceTurnQueueAndEscape(); }
     Battle3d_ProfileSectionMark(2);
     if (Gfx_IsDrawEnabled() != 0) {
-        Menu_DrawBattleWindowSet(g_BattleCurrentOrderingTable + BATTLE_OT_AFTER_SORTED_29);
+        { PERF_SCOPE(PLAT_PERF_L5); Menu_DrawBattleWindowSet(g_BattleCurrentOrderingTable + BATTLE_OT_AFTER_SORTED_29); }
     }
     if (g_BattlePsxHookCalled == 0) {
         Gfx_PsxHookNoOp_1(1);
@@ -1796,7 +1797,9 @@ void __cdecl Battle3d_UpdateCameraNode(void)
 // FUNCTION: FF7 0x0042d992
 void __cdecl Battle_Update3dScene(void)
 {
-    Battle3d_UpdateAndDrawStage();
+    /* PORT(perf): battle logic phases, per call of each top-level group (docs/performance-logging.md):
+       L1 scripts+AI, L2 effects+tasks, L3 scene/actor draw submission, L4 camera, L5 UI */
+    { PERF_SCOPE(PLAT_PERF_L3); Battle3d_UpdateAndDrawStage(); }
     if (g_BattleEnterFramesToWait != 0) {
         g_BattleEnterFramesToWait--;
     }
@@ -1807,40 +1810,37 @@ void __cdecl Battle_Update3dScene(void)
         break;
     case BATTLE_SCENE_STATE_OPENING_WAIT_PARTY:
         if (g_BattleIsRunning != 0) {
-            Battle_RunEnemyActorScripts();
-            Battle_RunOverlayTaskSlots();
+            { PERF_SCOPE(PLAT_PERF_L1); Battle_RunEnemyActorScripts(); }
+            { PERF_SCOPE(PLAT_PERF_L2); Battle_RunOverlayTaskSlots(); }
         }
-        Battle3d_QueueEnemyActorDraws();
-        Battle3d_SweepActorDrawTable(0);
+        { PERF_SCOPE(PLAT_PERF_L3); Battle3d_QueueEnemyActorDraws(); Battle3d_SweepActorDrawTable(0); }
         break;
     default:
         if (g_BattleIsRunning != 0) {
-            Battle_RunPartyActorScripts();
-            Battle_RunEnemyActorScripts();
-            Battle3d_RunPendingActorEffect(g_Battle3dPendingActorEffect);
-            Battle_RunOverlayTaskSlots();
+            { PERF_SCOPE(PLAT_PERF_L1); Battle_RunPartyActorScripts(); Battle_RunEnemyActorScripts(); }
+            { PERF_SCOPE(PLAT_PERF_L2); Battle3d_RunPendingActorEffect(g_Battle3dPendingActorEffect); Battle_RunOverlayTaskSlots(); }
         }
         Battle_PollMagicEffectThreadDefault();
-        Battle3d_QueueAllActorDraws();
-        Battle3d_SweepActorDrawTable(0);
-        Battle3d_DrainSceneMessageQueue();
+        { PERF_SCOPE(PLAT_PERF_L3); Battle3d_QueueAllActorDraws(); Battle3d_SweepActorDrawTable(0); }
+        { PERF_SCOPE(PLAT_PERF_L5); Battle3d_DrainSceneMessageQueue(); }
     }
     Battle_PollMagicEffectThreadDefault();
     g_BattleOverlay_Short = g_BattleScene.targetMask;
     Battle3d_HandleEndOfBattleTransitions();
     if (g_BattleIsRunning != 0) {
+        PERF_SCOPE(PLAT_PERF_L3);
         Battle_RunCameraChannels(g_BattleCameraTargetIndex, g_BattleActorRecords[g_BattleActiveActorId].effectId);
         if (Gfx_IsDrawEnabled() != 0) {
             Battle_PublishCameraForFrame(g_BattleCameraTargetIndex);
         }
     }
     Battle3d_SyncActorIdlePoses();
-    Battle_DrawHudSprites(0);
+    { PERF_SCOPE(PLAT_PERF_L5); Battle_DrawHudSprites(0); }
     SetDrawColorRGB(0, 0, 0);
     if (g_BattleIsRunning != 0) {
-        Battle_RunEffectTaskSlots();
+        { PERF_SCOPE(PLAT_PERF_L2); Battle_RunEffectTaskSlots(); }
     }
-    Battle_RunMainTaskSlots();
+    { PERF_SCOPE(PLAT_PERF_L2); Battle_RunMainTaskSlots(); }
 }
 
 // Runs the pending actor effect when requested, then clears the pending-effect flag.

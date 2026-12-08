@@ -63,7 +63,21 @@ Build with `EXTRA_DEFS=-DPERF_DETAIL` (output in `build/target-PERF_DETAIL`) add
 
 `tex` (uploads) and `wait` (GPU blocked in `BeginScene`) still nest inside these and are charged to themselves. All phases sum to the frame time.
 
-Extra columns at the END of the row (after `note`): `d3d_ms,driver_ms,gte_ms` (means per frame), then per-second totals `draws,verts,tex_binds,state_changes,rt_switches,hooks`. `draws`/`verts` are `gfxn_draw` calls and source vertices that passed validation; `tex_binds` is a change of bound texture; `state_changes` is a change of the GPU state record (depth, blend, alpha, cull) between two draws; `rt_switches` is a real change of render target. Texture uploads are the existing `tex_n`/`tex_kb`. Spike and marker rows do not carry the extra columns. `perf_report.py` prints a "Frame split" table (logic, gte, d3d, driver, tex, render, wait, other) and a counters table per context when they are present, and reads old sessions unchanged.
+Extra columns at the END of the row (after `note`): `d3d_ms,driver_ms,gte_ms` (means per frame), then per-second totals `draws,verts,tex_binds,state_changes,rt_switches,hooks`. `draws`/`verts` are `gfxn_draw` calls and source vertices that passed validation; `tex_binds` is a change of bound texture; `state_changes` is a change of the GPU state record (depth, blend, alpha, cull) between two draws; `rt_switches` is a real change of render target. Texture uploads are the existing `tex_n`/`tex_kb`. Spike and marker rows do not carry the extra columns.
+
+Logic split, columns after `hooks`: `l1_ms..l5_ms,steps`. `l1..l5` are generic slots whose meaning depends on the context (`perf_report.py` names them in its "Logic split" block); `steps` is the number of logic steps run (`Battle_RunPhaseMachine` and `Field_UpdateLogic` calls, so 2 per frame on a catch-up frame). Hooks are per call of top-level groups, about 25 a battle frame:
+
+| slot | battle | field |
+| --- | --- | --- |
+| l1 | scripts+AI: party/enemy actor scripts, action queue, turn queue | scripts: `Script_UpdateFrame`, `Field_UpdateEntities` |
+| l2 | effects+tasks: overlay/effect/main task slots, actor effects | model update: `Field_UpdateModelInstances` |
+| l3 | scene+camera: stage, actor draw queue/sweep, `Battle_DrawLayer`, camera | render setup: `Field_RenderModels` |
+| l4 | pacing spin: `Battle_FrameLimiterWait` | pacing spin: `Field_ThrottleFrameRate*` (also menu `Menu_ThrottleFrameRate`, world `World_WaitForFrameInterval`) |
+| l5 | UI: command menu passes, message windows, HUD sprites | unused |
+
+l4 is the game's own busy-wait on the timestamp counter, waiting out its frame target. It is not logic and not a real cost when the frame is already slower than the target (typical on hardware), but under Azahar it was 42 ms of the 54 ms battle "logic" and 16 ms of the 19 ms field "logic". In the "Frame split" table `logic` is game plus l1..l5, so it still sums to the frame.
+
+`ovh_us` can never exceed the frame (`perf_report.py --check` exits 2 if it does). An old bug counted the hook time of about 160000 boot-time SD reads (before the session started) against the first two frames, giving 111 ms on a 35 ms frame in the `credits` row; the session start now discards counters from before it. `perf_report.py` prints a "Frame split" table (logic, gte, d3d, driver, tex, render, wait, other) and a counters table per context when they are present, and reads old sessions unchanged.
 
 Overhead of the detail hooks: each `PERF_SCOPE` costs two single tick reads (`plat_perf_dbegin`/`dend`, no self-timing). The per-hook cost is calibrated once at session start (512 begin/end pairs) and charged to `ovh_us` as `hooks * cost`, so the column stays honest in a PERF_DETAIL build. Under Azahar a hook calibrates to about 1.6 us (emulated svc cost), about 550 hooks per field frame and 400 per battle frame, so `ovh_us` reads 0.9 ms (field) and 0.65 ms (battle); the frame-time difference against a release build on the same scenario is within run noise (field 25.1 vs 25.0 fps, battle 13.1 vs 13.0). Real hardware has not been measured.
 

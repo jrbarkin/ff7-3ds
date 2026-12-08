@@ -5,6 +5,7 @@
 //   save file.
 
 /* C++ TU (retail .cpp); extern "C" keeps C symbol linkage. */
+#include "platform.h" /* PORT(perf): PERF_SCOPE, empty unless -DPERF_DETAIL */
 #include "ff7/types/field.h"
 #include "lib/codegen.h"
 #include "ff7/enums/main.h"
@@ -233,6 +234,7 @@ void __cdecl Field_ResetMapState(void)
 int __cdecl Field_UpdateLogic(void)
 {
     GfxEngineContext *ctx;
+    PERF_COUNT(PLAT_CTR_STEP, 1);
     GfxClearColorBgra color;
     int inputFlags;
 
@@ -283,6 +285,7 @@ int __cdecl Field_UpdateLogic(void)
         g_FieldMusicIdAlt = 2;
     }
     if (g_EngineGameMode != GAME_MODE_MENU) {
+        PERF_SCOPE(PLAT_PERF_L1); /* PORT(perf): field logic phases: L1 scripts+entities, L2 model update, L3 render */
         Script_UpdateFrame();
     }
     g_FieldPlayerEntityIndex = g_FieldActorState.state.playerModel;
@@ -376,7 +379,7 @@ int __cdecl Field_UpdateLogic(void)
         Field_RequestExit(2);
     }
     if (g_EngineGameMode == GAME_MODE_FIELD && g_FieldActorState.state.requestCode != FIELD_REQUEST_MAP_JUMP) {
-        Field_UpdateEntities(inputFlags);
+        { PERF_SCOPE(PLAT_PERF_L1); Field_UpdateEntities(inputFlags); }
     }
     Field_TestScriptLineTriggers((FieldScriptLineTrigger *)&g_FieldEntityState[g_FieldPlayerEntityIndex].kawaiOp1, (int)&g_FieldLines[0].pos);
     Field_FlagNearestFacedEntityOnInputEdge();

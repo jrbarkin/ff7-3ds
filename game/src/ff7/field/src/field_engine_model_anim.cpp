@@ -5,6 +5,7 @@
 //   animation players, load skeletons and transform matrices.
 
 /* C++ TU (retail .cpp); extern "C" keeps C symbol linkage. */
+#include "platform.h" /* PORT(perf): PERF_SCOPE, empty unless -DPERF_DETAIL */
 #include "field_support.h"
 #include <string.h>
 #include "lib/types/mem.h"
@@ -124,6 +125,7 @@ void __cdecl Field_DestroyEngineContextThunk(void)
 // FUNCTION: FF7 0x006384e6
 void __cdecl Field_ThrottleFrameRate(GfxEngineContext *unused)
 {
+    PERF_SCOPE(PLAT_PERF_L4); /* PORT(perf): the game's busy-wait on the timestamp counter (frame pacing) */
     double elapsed;
     int diff64[2];
     elapsed = 0;
@@ -167,6 +169,7 @@ void __cdecl Field_ThrottleFrameRate(GfxEngineContext *unused)
 // FUNCTION: FF7 0x00638655
 void __cdecl Field_ThrottleFrameRateCapped(GfxEngineContext *unused)
 {
+    PERF_SCOPE(PLAT_PERF_L4); /* PORT(perf): the game's busy-wait on the timestamp counter (frame pacing) */
     double elapsed;
     int diff64[2];
     elapsed = 0;
@@ -832,6 +835,7 @@ void __cdecl Field_UpdateModelInstances(void)
     } frame;
 #pragma pack(pop)
 
+    PERF_SCOPE(PLAT_PERF_L2); /* PORT(perf): field model update */
     frame.depth = 0;
     frame.sortCount = 0;
     if (((int)g_pFieldModelSlots) != 0) {
@@ -1314,6 +1318,7 @@ int __cdecl Field_RenderModels(GfxEngineContext *context)
     int flagBits;
     int batchIndex;
 
+    PERF_SCOPE(PLAT_PERF_L3); /* PORT(perf): field render setup: background layers, model draw, message windows */
     temp = 0;
     workStatus = 0;
     flagBits = 0;

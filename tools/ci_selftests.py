@@ -352,6 +352,19 @@ def main():
         r = run("perf_report.py", os.path.join(tmp, "new.csv"))
         check("perf_report: PERF_DETAIL split and counters", r.returncode == 0 and "Frame split" in r.stdout
               and "150.0" in r.stdout and "4500" in r.stdout and "gte" in r.stdout, r.stdout + r.stderr)
+        # logic split columns (after hooks) and the ovh-vs-frame check: ovh 111790 us on a 40 ms frame is impossible
+        lg = det + ",l1_ms,l2_ms,l3_ms,l4_ms,l5_ms,steps"
+        rowb = "second,0,battle,5,10,400.000,40,40,40,0,66.700,0,10.000,3.000,12.000,0,1.000,0,1.000,20,64,0,0,0.000,1000,2000,300,%d,"
+        tail = ",3.000,4.000,6.000,1500,45000,300,200,20,900,2.000,3.000,4.000,1.000,5.000,20\n"
+        with open(os.path.join(tmp, "lg.csv"), "w") as fh:
+            fh.write("# console=New3DS\n" + base + lg + "\n" + rowb % 50 + tail)
+        with open(os.path.join(tmp, "badovh.csv"), "w") as fh:
+            fh.write("# console=New3DS\n" + base + lg + "\n" + rowb % 111790 + tail)
+        r = run("perf_report.py", "--check", os.path.join(tmp, "lg.csv"))
+        check("perf_report: logic split", r.returncode == 0 and "Logic split" in r.stdout and "UI 5.00" in r.stdout and "pacing spin 1.00" in r.stdout
+              and "steps/frame 2.00" in r.stdout and "WARNING" not in r.stdout, r.stdout + r.stderr)
+        r = run("perf_report.py", "--check", os.path.join(tmp, "badovh.csv"))
+        check("perf_report: ovh above the frame is flagged", r.returncode == 2 and "exceeds" in r.stdout, r.stdout + r.stderr)
         r = run("perf_report.py", os.path.join(tmp, "old.csv"))
         check("perf_report: old session without detail columns", r.returncode == 0 and "Frame split" not in r.stdout and "field" in r.stdout,
               r.stdout + r.stderr)

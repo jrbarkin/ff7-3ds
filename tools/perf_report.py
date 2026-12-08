@@ -16,6 +16,12 @@ PHASES = ["input", "game", "render", "wait", "sound", "tex", "movie", "other"]
 # Columns appended by -DPERF_DETAIL builds (absent from release sessions): sub-phases of "game", then counters.
 DETAIL_PHASES = ["d3d", "driver", "gte"]
 DETAIL_COUNTERS = ["draws", "verts", "tex_binds", "state_changes", "rt_switches"]
+# Logic sub-phases appended after "hooks" (l1_ms..l5_ms) and the logic-step counter; meaning depends on the context.
+LOGIC_PHASES = ["l1", "l2", "l3", "l4", "l5"]
+LOGIC_NAMES = {
+    "battle": ["scripts+AI", "effects+tasks", "scene+camera", "pacing spin", "UI"],
+    "field": ["scripts", "model update", "render setup", "pacing spin", "-"],
+}
 
 
 def num(v):
@@ -65,7 +71,8 @@ def contexts(rows, by_sub=False):
     """Aggregate second rows per context (class, or class:sub with by_sub)."""
     agg = defaultdict(lambda: {"frames": 0, "span": 0.0, "over": 0, "max": 0.0, "p50": [], "p95": [], "w": [],
                                "ph": defaultdict(float), "ovh": 0.0, "sd_kb": 0.0, "sd_ms": 0.0, "tex_n": 0.0,
-                               "tex_kb": 0.0, "budget": 0.0, "secs": 0, "det": defaultdict(float), "det_frames": 0})
+                               "tex_kb": 0.0, "budget": 0.0, "secs": 0, "det": defaultdict(float), "det_frames": 0,
+                               "lg": defaultdict(float), "lg_frames": 0, "steps": 0.0})
     for r in rows:
         if r["kind"] != "second":
             continue
@@ -95,6 +102,11 @@ def contexts(rows, by_sub=False):
                 a["det"][p] += (f[p + "_ms"] or 0) * n
             for c in DETAIL_COUNTERS:
                 a["det"][c] += f.get(c) or 0
+        if f.get("l1_ms") is not None:  # a build with the logic split
+            a["lg_frames"] += n
+            for p in LOGIC_PHASES:
+                a["lg"][p] += (f[p + "_ms"] or 0) * n
+            a["steps"] += f.get("steps") or 0
     return agg
 
 
@@ -131,6 +143,37 @@ def print_table(rows, by_sub):
                                                                        top_phases(s["ph"])))
 
 
+def check_ovh(rows):
+    """Rows whose logger overhead exceeds the frame they were measured in (it can't: ovh is time inside the frame)."""
+    bad = []
+    for r in rows:
+        f = r["_f"]
+        if r["kind"] != "second" or not f.get("frames") or not f.get("span_ms"):
+            continue
+        frame_ms = f["span_ms"] / f["frames"]
+        if (f.get("ovh_us") or 0) / 1000.0 > frame_ms:
+            bad.append("%s t=%ss: ovh %.2f ms exceeds the %.2f ms frame" % (r["ctx"], f.get("t_s"), f["ovh_us"] / 1000.0, frame_ms))
+    return bad
+
+
+def print_logic(rows, by_sub):
+    """Per-context split of the logic (game) time into named sub-phases, for builds that carry l1..l5."""
+    agg = contexts(rows, by_sub)
+    keys = [k for k in sorted(agg, key=lambda k: -agg[k]["frames"]) if agg[k]["lg_frames"]]
+    if not keys:
+        return
+    print("\nLogic split, PERF_DETAIL (mean ms per frame; logic = the named phases + rest; gte/d3d/driver are charged to themselves)")
+    for key in keys:
+        a = agg[key]
+        n = a["lg_frames"]
+        names = LOGIC_NAMES.get(key.split(":")[0], ["l1", "l2", "l3", "l4", "l5"])
+        ph = a["ph"]["game"] / (a["frames"] or 1)
+        lg = [a["lg"][p] / n for p in LOGIC_PHASES]
+        cols = ["%s %.2f" % (nm, v) for nm, v in zip(names, lg) if nm != "-"]
+        print("%-14s logic %6.2f = %s, rest %.2f; steps/frame %.2f" % (key, ph + sum(lg), ", ".join(cols), ph,
+                                                                      a["steps"] / (a["frames"] or 1)))
+
+
 def print_detail(rows, by_sub):
     """Per-context split of the frame for PERF_DETAIL sessions: logic vs gte vs d3d vs driver vs tex vs render vs wait."""
     agg = contexts(rows, by_sub)
@@ -145,8 +188,9 @@ def print_detail(rows, by_sub):
         ph, d = s["ph"], s["det"]
         frame = agg[key]["span"] / (agg[key]["frames"] or 1)
         rest = ph["input"] + ph["sound"] + ph["movie"] + ph["other"]
+        lg = sum(agg[key]["lg"][p] for p in LOGIC_PHASES) / (agg[key]["lg_frames"] or 1) if agg[key]["lg_frames"] else 0.0
         print("%-14s %7.2f %7.2f %6.2f %6.2f %6.2f %7.2f %6.2f %6.2f %6.2f %6.2f" % (
-            key, frame, ph["game"], d["gte"], d["d3d"], d["driver"], ph["tex"], ph["render"], ph["wait"], rest,
+            key, frame, ph["game"] + lg, d["gte"], d["d3d"], d["driver"], ph["tex"], ph["render"], ph["wait"], rest,
             s["ovh_us"] / 1000.0))
     print("\nPer frame counters, PERF_DETAIL")
     print("%-14s %8s %8s %9s %8s %7s %9s" % ("context", "draws", "verts", "tex_binds", "state_chg", "rt_sw", "tex_upl"))
@@ -290,6 +334,7 @@ def main():
     ap.add_argument("sessions", nargs="*", help="session-*.csv files")
     ap.add_argument("--compare", nargs=2, metavar=("A", "B"), help="diff two sessions")
     ap.add_argument("--by-sub", action="store_true", help="split field/battle contexts by field id / formation")
+    ap.add_argument("--check", action="store_true", help="exit 2 if a row's logger overhead exceeds its frame time")
     ap.add_argument("--png", metavar="FILE", help="render charts (Pillow)")
     a = ap.parse_args()
     if a.compare:
@@ -308,11 +353,17 @@ def main():
     print()
     print_table(rows, a.by_sub)
     print_detail(rows, a.by_sub)
+    print_logic(rows, a.by_sub)
     print_spikes(rows)
     print_markers(rows)
     print_memory(rows, {})
+    bad = check_ovh(rows)
+    for b in bad:
+        print("WARNING: " + b)
     if a.png:
         render_png(rows, a.png)
+    if bad and a.check:
+        sys.exit(2)
 
 
 if __name__ == "__main__":

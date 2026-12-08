@@ -5,6 +5,7 @@
 //   helpers the menu shares.
 
 /* C++ TU (retail .cpp); extern "C" keeps C symbol linkage. */
+#include "platform.h" /* PORT(perf): PERF_SCOPE, empty unless -DPERF_DETAIL */
 #include "ff7/enums/battle.h"
 #include "lib/types/mem.h"
 #include "ff7/types/menu.h"
@@ -4092,6 +4093,7 @@ void __cdecl Menu_EmitBatchListsAndInvalidate(void)
 // FUNCTION: FF7 0x006cd91a
 void __cdecl Menu_ThrottleFrameRate(GfxEngineContext *context)
 {
+    PERF_SCOPE(PLAT_PERF_L4); /* PORT(perf): the game's busy-wait on the timestamp counter (frame pacing) */
     struct {
         Timestamp64 delta;
         double elapsed;
