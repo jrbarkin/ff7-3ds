@@ -13,6 +13,9 @@ import sys
 from collections import defaultdict
 
 PHASES = ["input", "game", "render", "wait", "sound", "tex", "movie", "other"]
+# Columns appended by -DPERF_DETAIL builds (absent from release sessions): sub-phases of "game", then counters.
+DETAIL_PHASES = ["d3d", "driver", "gte"]
+DETAIL_COUNTERS = ["draws", "verts", "tex_binds", "state_changes", "rt_switches"]
 
 
 def num(v):
@@ -62,7 +65,7 @@ def contexts(rows, by_sub=False):
     """Aggregate second rows per context (class, or class:sub with by_sub)."""
     agg = defaultdict(lambda: {"frames": 0, "span": 0.0, "over": 0, "max": 0.0, "p50": [], "p95": [], "w": [],
                                "ph": defaultdict(float), "ovh": 0.0, "sd_kb": 0.0, "sd_ms": 0.0, "tex_n": 0.0,
-                               "tex_kb": 0.0, "budget": 0.0, "secs": 0})
+                               "tex_kb": 0.0, "budget": 0.0, "secs": 0, "det": defaultdict(float), "det_frames": 0})
     for r in rows:
         if r["kind"] != "second":
             continue
@@ -86,6 +89,12 @@ def contexts(rows, by_sub=False):
         a["tex_kb"] += f["tex_kb"] or 0
         a["budget"] = f["budget_ms"] or a["budget"]
         a["secs"] += 1
+        if f.get("d3d_ms") is not None:  # a PERF_DETAIL second row
+            a["det_frames"] += n
+            for p in DETAIL_PHASES:
+                a["det"][p] += (f[p + "_ms"] or 0) * n
+            for c in DETAIL_COUNTERS:
+                a["det"][c] += f.get(c) or 0
     return agg
 
 
@@ -101,6 +110,8 @@ def summarize(a):
         "budget": a["budget"],
         "ph": {p: a["ph"][p] / n for p in PHASES},
         "ovh_us": a["ovh"] / n,
+        "det_frames": a["det_frames"],
+        "det": {k: v / a["det_frames"] for k, v in a["det"].items()} if a["det_frames"] else {},
     }
 
 
@@ -118,6 +129,33 @@ def print_table(rows, by_sub):
         print("%-14s %7d %6.1f %7.1f %7.1f %8.1f %6.1f %6.1f%%  %s" % (key, s["frames"], s["fps"], s["p50"], s["p95"],
                                                                        s["max"], s["budget"], s["over_pct"],
                                                                        top_phases(s["ph"])))
+
+
+def print_detail(rows, by_sub):
+    """Per-context split of the frame for PERF_DETAIL sessions: logic vs gte vs d3d vs driver vs tex vs render vs wait."""
+    agg = contexts(rows, by_sub)
+    keys = [k for k in sorted(agg, key=lambda k: -agg[k]["frames"]) if agg[k]["det_frames"]]
+    if not keys:
+        return
+    print("\nFrame split, PERF_DETAIL (mean ms per frame; the columns sum to the frame; logic = game minus the rest)")
+    print("%-14s %7s %7s %6s %6s %6s %7s %6s %6s %6s %6s" % ("context", "frame", "logic", "gte", "d3d", "driver", "tex",
+                                                          "render", "wait", "other", "ovh"))
+    for key in keys:
+        s = summarize(agg[key])
+        ph, d = s["ph"], s["det"]
+        frame = agg[key]["span"] / (agg[key]["frames"] or 1)
+        rest = ph["input"] + ph["sound"] + ph["movie"] + ph["other"]
+        print("%-14s %7.2f %7.2f %6.2f %6.2f %6.2f %7.2f %6.2f %6.2f %6.2f %6.2f" % (
+            key, frame, ph["game"], d["gte"], d["d3d"], d["driver"], ph["tex"], ph["render"], ph["wait"], rest,
+            s["ovh_us"] / 1000.0))
+    print("\nPer frame counters, PERF_DETAIL")
+    print("%-14s %8s %8s %9s %8s %7s %9s" % ("context", "draws", "verts", "tex_binds", "state_chg", "rt_sw", "tex_upl"))
+    for key in keys:
+        a = agg[key]
+        n = a["det_frames"]
+        d = summarize(a)["det"]
+        print("%-14s %8.1f %8.0f %9.1f %8.1f %7.2f %9.2f" % (key, d["draws"], d["verts"], d["tex_binds"],
+                                                            d["state_changes"], d["rt_switches"], a["tex_n"] / (a["frames"] or 1)))
 
 
 def print_spikes(rows, n=10):
@@ -269,6 +307,7 @@ def main():
         rows += r
     print()
     print_table(rows, a.by_sub)
+    print_detail(rows, a.by_sub)
     print_spikes(rows)
     print_markers(rows)
     print_memory(rows, {})

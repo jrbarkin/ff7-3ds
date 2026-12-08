@@ -338,7 +338,26 @@ def main():
             r = run("ui_page_check.py", d)
             check("ui_page_check: " + label, (r.returncode == 0) == (want == 0), r.stdout + r.stderr)
 
+        # perf_report: a PERF_DETAIL session prints the frame split and counters; an old session (no detail
+        # columns) still parses and prints no split.
+        base = ("kind,t_s,ctx,sub,frames,span_ms,p50_ms,p95_ms,max_ms,over,budget_ms,input_ms,game_ms,render_ms,wait_ms,"
+                "sound_ms,tex_ms,movie_ms,other_ms,tex_n,tex_kb,sd_n,sd_kb,sd_ms,heap_kb,linear_free_kb,tex_mem_kb,ovh_us,note")
+        det = ",d3d_ms,driver_ms,gte_ms,draws,verts,tex_binds,state_changes,rt_switches,hooks"
+        # 10 frames of 40 ms: game 10 (logic) + d3d 3 + driver 4 + gte 6 + tex 1 + render 3 + wait 12 + other 1 = 40
+        row = "second,0,field,5,10,400.000,40,40,40,0,33.300,0,10.000,3.000,12.000,0,1.000,0,1.000,20,64,0,0,0.000,1000,2000,300,50,"
+        with open(os.path.join(tmp, "new.csv"), "w") as fh:
+            fh.write("# console=New3DS\n" + base + det + "\n" + row + ",3.000,4.000,6.000,1500,45000,300,200,20,900\n")
+        with open(os.path.join(tmp, "old.csv"), "w") as fh:
+            fh.write("# console=New3DS\n" + base + "\n" + row + "\n")
+        r = run("perf_report.py", os.path.join(tmp, "new.csv"))
+        check("perf_report: PERF_DETAIL split and counters", r.returncode == 0 and "Frame split" in r.stdout
+              and "150.0" in r.stdout and "4500" in r.stdout and "gte" in r.stdout, r.stdout + r.stderr)
+        r = run("perf_report.py", os.path.join(tmp, "old.csv"))
+        check("perf_report: old session without detail columns", r.returncode == 0 and "Frame split" not in r.stdout and "field" in r.stdout,
+              r.stdout + r.stderr)
+
     print("ci_selftests: %s" % ("all passed" if not failures else "%d failed" % len(failures)))
+
     return 1 if failures else 0
 
 

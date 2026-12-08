@@ -410,11 +410,13 @@ void gfxn_frame_begin(void)
 /* Direct subsequent draws and clears at a texture (render-to-texture) or, with null, the top screen. */
 int gfxn_set_target(GfxnTex *t)
 {
+    PERF_SCOPE(PLAT_PERF_DRIVER);
     if (!g.ready)
         return 0;
     gfxn_frame_begin();
     if (t == g.curTarget)
         return 1;
+    PERF_COUNT(PLAT_CTR_RT, 1);
     if (t) {
         if (!t->rt) {
             t->rt = C3D_RenderTargetCreateFromTex(&t->tex, GPU_TEXFACE_2D, 0, GPU_RB_DEPTH16);
@@ -575,6 +577,7 @@ static void apply_state(const GfxnState *s)
     if (g.haveLast && memcmp(&g.last, s, sizeof(*s)) == 0 && s->tex == g.last.tex) {
         /* sampler params of the same texture can still have changed: handled in apply_tex */
     } else {
+        PERF_COUNT(PLAT_CTR_STATE, 1);
         int zfn = s->zTest ? (int)cmp_to_gpu(s->zFunc, 1) : GPU_ALWAYS;
         C3D_DepthTest(true, (GPU_TESTFUNC)zfn, s->zWrite ? GPU_WRITE_ALL : GPU_WRITE_COLOR);
         if (s->alphaTest)
@@ -638,6 +641,8 @@ static void apply_state(const GfxnState *s)
             t->curWrapU = wu;
             t->curWrapV = wv;
         }
+        if (!g.haveLast || g.last.tex != s->tex)
+            PERF_COUNT(PLAT_CTR_TEXBIND, 1);
         C3D_TexBind(0, &t->tex);
     }
     g.last = *s;
@@ -660,12 +665,15 @@ static void fill_vtx(Vtx *o, const GfxnVertex *v, const GfxnTex *t)
 
 void gfxn_draw(const GfxnState *st, int prim, const GfxnVertex *v, int nv, const uint16_t *idx, int ni)
 {
+    PERF_SCOPE(PLAT_PERF_DRIVER);
     if (plat_shutting_down()) return;
     if (!g.ready || !st || !v || nv <= 0 || nv > MAX_VERTS)
         return;
     gfxn_frame_begin();
     if (!apply_clip(st))
         return;
+    PERF_COUNT(PLAT_CTR_DRAW, 1);
+    PERF_COUNT(PLAT_CTR_VERT, nv);
     const int isLine = prim == D3DPT_LINELIST || prim == D3DPT_LINESTRIP;
     const int isPoint = prim == D3DPT_POINTLIST;
     /* Reduce every primitive type to an index list. */
@@ -787,6 +795,7 @@ void gfxn_draw(const GfxnState *st, int prim, const GfxnVertex *v, int nv, const
 
 void gfxn_clear(int clearColor, int clearDepth, uint32_t argb)
 {
+    PERF_SCOPE(PLAT_PERF_DRIVER);
     if (plat_shutting_down()) return;
     if (!g.ready || (!clearColor && !clearDepth))
         return;

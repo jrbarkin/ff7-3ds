@@ -5,6 +5,7 @@
 //   polygon sets.
 
 /* C++ TU (retail .cpp); extern "C" keeps C symbol linkage. */
+#include "platform.h" /* PORT(perf): PERF_SCOPE, empty unless -DPERF_DETAIL */
 #include "lib/api/mem.h"
 #include "lib/codegen.h"
 #include <string.h>
@@ -486,6 +487,7 @@ PolygonTransform *__cdecl Anim_BuildBoneMatrixBiased(int boneIndex, PolygonTrans
 // FUNCTION: FF7 0x006840da
 void __cdecl Anim_DrawSkeletonFrame(int frameIndex, PolygonSkeletonAnim *skeleton, PolygonBoneTransform *transform, PolygonAnimDraw *draw, GfxEngineContext *ctx)
 {
+    PERF_SCOPE(PLAT_PERF_GTE);
 #pragma pack(push, 1)
     /* Locals by stack slot: see FRAME UNION in lib/codegen.h. */
     union {
@@ -694,6 +696,7 @@ void __cdecl Anim_DrawSkeletonFrame(int frameIndex, PolygonSkeletonAnim *skeleto
 // FUNCTION: FF7 0x00684a10
 void __cdecl Anim_BakeFrameMatrices(int frameIndex, PolygonAnimBake *bake, PolygonAnimModel *model)
 {
+    PERF_SCOPE(PLAT_PERF_GTE);
 #pragma pack(push, 1)
     /* Locals by stack slot: see FRAME UNION in lib/codegen.h. */
     union {
@@ -772,6 +775,7 @@ void __cdecl Anim_BakeFrameMatrices(int frameIndex, PolygonAnimBake *bake, Polyg
 // FUNCTION: FF7 0x00684c32
 void __cdecl Anim_BakeAllFrameMatrices(PolygonAnimBake *bake, PolygonAnimModel *model)
 {
+    PERF_SCOPE(PLAT_PERF_GTE);
     int frameIndex;
 
     if (bake != 0 && model != 0 && bake->baked == 0) {

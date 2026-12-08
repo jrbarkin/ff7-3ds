@@ -44,6 +44,9 @@ typedef struct {
     uint32_t frames, over, span_us, max_us;
     uint32_t ph[PLAT_PERF_NPHASE]; /* ticks */
     uint32_t tex_n, tex_bytes, sd_n, sd_bytes, sd_ticks, ovh_ticks;
+#ifdef PERF_DETAIL
+    uint32_t ctr[PLAT_CTR_N], hooks;
+#endif
     uint16_t hist[HIST_N];
 } Slot;
 
@@ -80,6 +83,12 @@ static struct {
     LightEvent wake;
     int busy, quit;
 } P;
+
+#ifdef PERF_DETAIL
+uint32_t plat_perf_ctr[PLAT_CTR_N], plat_perf_hooks;
+static void calibrate_hooks(void);
+static uint32_t s_hook_ticks_x16; /* calibrated cost of one dbegin/dend hook, in 1/16 tick */
+#endif
 
 static char s_bufA[BUF_BYTES], s_bufB[BUF_BYTES];
 
@@ -133,7 +142,11 @@ static char *put_s(char *p, const char *s)
 static const char k_columns[] =
     "kind,t_s,ctx,sub,frames,span_ms,p50_ms,p95_ms,max_ms,over,budget_ms,"
     "input_ms,game_ms,render_ms,wait_ms,sound_ms,tex_ms,movie_ms,other_ms,"
-    "tex_n,tex_kb,sd_n,sd_kb,sd_ms,heap_kb,linear_free_kb,tex_mem_kb,ovh_us,note\n";
+    "tex_n,tex_kb,sd_n,sd_kb,sd_ms,heap_kb,linear_free_kb,tex_mem_kb,ovh_us,note"
+#ifdef PERF_DETAIL
+    ",d3d_ms,driver_ms,gte_ms,draws,verts,tex_binds,state_changes,rt_switches,hooks"
+#endif
+    "\n";
 
 static char *row_start(void)
 {
@@ -223,7 +236,7 @@ static void emit_second(const Slot *s)
     q = put_u(q, s->over);
     COMMA(q);
     q = put_ms(q, k_class[s->key >> 16].budget_us);
-    for (i = 0; i < PLAT_PERF_NPHASE; i++) {
+    for (i = 0; i < PLAT_PERF_NBASE; i++) {
         COMMA(q);
         q = put_ms(q, (uint32_t)((uint64_t)s->ph[i] * 1000u / TICKS_PER_MS / n));
     }
@@ -239,7 +252,19 @@ static void emit_second(const Slot *s)
     q = put_ms(q, ticks_to_us(s->sd_ticks));
     COMMA(q);
     q = put_mem(q, (uint32_t)((uint64_t)s->ovh_ticks * 1000u / TICKS_PER_MS / n));
+    COMMA(q); /* note (empty) */
+#ifdef PERF_DETAIL
+    for (i = PLAT_PERF_NBASE; i < PLAT_PERF_NPHASE; i++) {
+        COMMA(q);
+        q = put_ms(q, (uint32_t)((uint64_t)s->ph[i] * 1000u / TICKS_PER_MS / n));
+    }
+    for (i = 0; i < PLAT_CTR_N; i++) {
+        COMMA(q);
+        q = put_u(q, s->ctr[i]);
+    }
     COMMA(q);
+    q = put_u(q, s->hooks);
+#endif
     *q++ = '\n';
     P.len += (uint32_t)(q - p);
 }
@@ -264,7 +289,7 @@ static void emit_spike(uint32_t key, uint32_t us, const uint32_t *ph, uint32_t o
     COMMA(q);
     q = put_s(q, "1,");
     q = put_ms(q, k_class[key >> 16].budget_us);
-    for (i = 0; i < PLAT_PERF_NPHASE; i++) {
+    for (i = 0; i < PLAT_PERF_NBASE; i++) {
         COMMA(q);
         q = put_ms(q, ticks_to_us(ph[i]));
     }
@@ -349,7 +374,7 @@ static void start_session(void)
     time_t now = time(NULL);
     struct tm tm;
     bool is_new = false;
-    char hdr[384], stamp[24];
+    char hdr[768], stamp[24];
     int n;
 
     atexit(plat_perf_shutdown); /* the fatal-error path calls exit(): still write what we have */
@@ -385,6 +410,9 @@ static void start_session(void)
     }
     P.t_start = P.t_last_frame = P.t_sec = P.t_flush = svcGetSystemTick();
     P.mark = P.t_start;
+#ifdef PERF_DETAIL
+    calibrate_hooks();
+#endif
     memory_sample();
     plat_log("perf: logging to %s%s", P.path, P.th ? "" : " (no writer thread; writing inline every 5 s)");
 }
@@ -485,6 +513,44 @@ void plat_perf_credit(int phase, uint32_t ticks)
     __atomic_fetch_add(&P.f_ovh, (uint32_t)(svcGetSystemTick() - now), __ATOMIC_RELAXED);
 }
 
+#ifdef PERF_DETAIL
+/* Lean sub-phase hooks: one tick read each and no self-timing; their cost is calibrated once per session
+ * (calibrate_hooks) and charged to ovh_us as hooks * cost. Game thread only. */
+void plat_perf_dbegin(int phase)
+{
+    if (!P.up || P.failed || P.depth >= (int)sizeof P.stack)
+        return;
+    charge(svcGetSystemTick());
+    P.stack[P.depth++] = (uint8_t)phase;
+    plat_perf_hooks++;
+}
+
+void plat_perf_dend(void)
+{
+    if (!P.up || P.failed || !P.depth)
+        return;
+    charge(svcGetSystemTick());
+    P.depth--;
+    plat_perf_hooks++;
+}
+
+static void calibrate_hooks(void)
+{
+    int i;
+    uint64_t t0 = svcGetSystemTick();
+    for (i = 0; i < 512; i++) {
+        plat_perf_dbegin(PLAT_PERF_GTE);
+        plat_perf_dend();
+    }
+    s_hook_ticks_x16 = (uint32_t)(((svcGetSystemTick() - t0) * 16u) / 1024u);
+    for (i = 0; i < PLAT_PERF_NPHASE; i++)
+        P.acc[i] = 0;
+    P.depth = 0;
+    plat_perf_hooks = 0;
+    P.mark = svcGetSystemTick();
+}
+#endif
+
 void plat_perf_note_tex(uint32_t bytes)
 {
     P.f_tex_n++;
@@ -568,6 +634,16 @@ void plat_perf_frame_begin(void)
     fovh = __atomic_exchange_n(&P.f_ovh, 0, __ATOMIC_RELAXED);
     s->ovh_ticks += fovh;
     P.f_tex_n = P.f_tex_bytes = 0;
+#ifdef PERF_DETAIL
+    for (i = 0; i < PLAT_CTR_N; i++) {
+        s->ctr[i] += plat_perf_ctr[i];
+        plat_perf_ctr[i] = 0;
+    }
+    s->hooks += plat_perf_hooks;
+    s->ovh_ticks += (uint32_t)(((uint64_t)plat_perf_hooks * s_hook_ticks_x16) >> 4);
+    fovh += (uint32_t)(((uint64_t)plat_perf_hooks * s_hook_ticks_x16) >> 4);
+    plat_perf_hooks = 0;
+#endif
 
     if (us > SPIKE_US && P.spikes_this_sec < SPIKES_PER_SEC) {
         P.spikes_this_sec++;

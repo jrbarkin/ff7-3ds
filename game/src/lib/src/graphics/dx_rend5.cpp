@@ -4,6 +4,7 @@
 //   polygon-set groups into vertex and index batches, applies render states, and draws the batch
 //   groups.
 /* C++ TU (retail .cpp); extern "C" keeps C symbol linkage. */
+#include "platform.h" /* PORT(perf): PERF_SCOPE, empty unless -DPERF_DETAIL */
 #include "lib/types/graphics.h"
 #include "lib/codegen.h"
 #include "lib/types/polygon.h"
@@ -149,6 +150,7 @@ int __cdecl D3D5AllocBatch(void)
 // FUNCTION: FF7 0x006a354f
 int __cdecl D3D5CompileGroupBatch(int groupIndex, PolygonFileArrays *batchState)
 {
+    PERF_SCOPE(PLAT_PERF_GTE);
     GfxColorSourceGroup *colorSrc;
     int rangeFail;
     int faceCount;

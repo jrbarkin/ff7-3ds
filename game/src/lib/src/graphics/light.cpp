@@ -5,6 +5,7 @@
 //   The rest of the file applies these matrices to model vertices and cached products.
 
 /* C++ TU (retail .cpp); extern "C" keeps C symbol linkage. */
+#include "platform.h" /* PORT(perf): PERF_SCOPE, empty unless -DPERF_DETAIL */
 #include "lib/api/mem.h"
 #include <string.h>
 #include "lib/crt.h"
@@ -249,6 +250,7 @@ void __cdecl Gfx_LightMultiplyTransposedWithAmbient(GfxLightMatrixA *rotation, P
 // FUNCTION: FF7 0x0069c41f
 int __cdecl Gfx_LightBuildModelVertexRecords(GfxLightRange *range, PolygonFileArrays *source)
 {
+    PERF_SCOPE(PLAT_PERF_GTE);
     int result;
     int colorBase;
     int elemCount;
