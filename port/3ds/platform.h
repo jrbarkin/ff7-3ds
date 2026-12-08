@@ -34,6 +34,11 @@ const char *plat_root_dir(void);
 /* Nonzero once the OS or the user (START+SELECT) asked the app to exit. */
 int plat_should_quit(void);
 
+/* PORT(shell): set once the main loop has ended. From then on nothing may wait on the GPU: after HOME then Close
+ * the app no longer owns it and a wait never returns. Graphics code checks plat_shutting_down(). */
+void plat_set_shutting_down(void);
+int plat_shutting_down(void);
+
 /* MEMDEBUG builds: scan every live heap block's canary (port/3ds/shell_memdebug.c). */
 void memdebug_check_all(void);
 

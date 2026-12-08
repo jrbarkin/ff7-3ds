@@ -141,6 +141,7 @@ int main(int argc, char **argv)
                 }
             }
         }
+        plat_set_shutting_down(); /* PORT(shell): from here on nothing may wait on the GPU: after HOME then Close the app no longer owns it, and a wait never returns (the console froze on hardware) */
         plat_perf_shutdown(); /* final flush: the HOME-close and quit path ends here */
         if (ctx->activeModule.exit != 0) {
             ctx->activeModule.exit(ctx);
@@ -155,6 +156,7 @@ int main(int argc, char **argv)
     plat_sound_shutdown();
     plat_ui_shutdown();
     plat_gfx_shutdown();
+    plat_log("shutdown: complete");
     return result;
 }
 } /* extern "C" */

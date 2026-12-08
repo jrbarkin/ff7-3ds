@@ -307,6 +307,17 @@ def main():
         r = run("ui_polish_check.py", os.path.join(tmp, "nonexistent"), "--static-only")
         check("ui_polish_check: the real gg_text draws unscaled", r.returncode == 0, r.stdout + r.stderr)
 
+        # exit_check: a clean shutdown passes; a GPU call reached during shutdown fails and is listed.
+        for name, text in (("ex_clean", "boot ok\nshutdown: complete\n"),
+                           ("ex_dirty", "boot ok\ngfx: ASSERT FAILED GPU call during shutdown: C3D_FrameEnd in gfxn_present\nshutdown: complete\n")):
+            os.makedirs(os.path.join(tmp, name))
+            with open(os.path.join(tmp, name, "ff7.log"), "w") as fh:
+                fh.write(text)
+        r = run("exit_check.py", os.path.join(tmp, "ex_clean"))
+        check("exit_check: clean shutdown passes", r.returncode == 0, r.stdout + r.stderr)
+        r = run("exit_check.py", os.path.join(tmp, "ex_dirty"))
+        check("exit_check: GPU call during shutdown fails", r.returncode == 1 and "C3D_FrameEnd in gfxn_present" in r.stdout, r.stdout + r.stderr)
+
     print("ci_selftests: %s" % ("all passed" if not failures else "%d failed" % len(failures)))
     return 1 if failures else 0
 

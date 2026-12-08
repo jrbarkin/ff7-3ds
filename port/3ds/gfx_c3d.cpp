@@ -17,6 +17,25 @@
 #include "platform.h"
 #include "gfx_shbin.h"
 
+/* PORT(shell): after HOME then Close the app no longer owns the GPU, so a wait on it (C3D_FrameBegin with SYNCDRAW,
+ * C3D_FrameEnd, C3D_FrameSync, C3D_RenderTargetDelete) never returns and the console froze. Those calls go through this
+ * guard: at shutdown the call is skipped and reported once per call site. Returns 1 when the call must be skipped. */
+static int gpu_call_at_shutdown(const char *where)
+{
+    static const char *seen[16];
+    static unsigned nseen;
+    if (!plat_shutting_down())
+        return 0;
+    for (unsigned i = 0; i < nseen; i++) {
+        if (strcmp(seen[i], where) == 0)
+            return 1;
+    }
+    if (nseen < 16)
+        seen[nseen++] = where;
+    plat_log("gfx: ASSERT FAILED GPU call during shutdown: %s", where);
+    return 1;
+}
+
 /* D3D5 enum values (game/include/lib/enums/graphics.h), restated so this file stays free of decomp headers. */
 enum { D3DCMP_NEVER = 1, D3DCMP_LESS, D3DCMP_EQUAL, D3DCMP_LESSEQUAL, D3DCMP_GREATER, D3DCMP_NOTEQUAL, D3DCMP_GREATEREQUAL, D3DCMP_ALWAYS };
 enum { D3DPT_POINTLIST = 1, D3DPT_LINELIST, D3DPT_LINESTRIP, D3DPT_TRIANGLELIST, D3DPT_TRIANGLESTRIP, D3DPT_TRIANGLEFAN };
@@ -153,7 +172,7 @@ static void bgt_flush(unsigned frame)
 static void free_doomed(void)
 {
     for (unsigned i = 0; i < g.doomedCount; i++) {
-        if (g.doomed[i]->rt)
+        if (g.doomed[i]->rt && !plat_shutting_down())
             C3D_RenderTargetDelete(g.doomed[i]->rt);
         C3D_TexDelete(&g.doomed[i]->tex);
         plat_perf_tex_mem(-(int32_t)(g.doomed[i]->tw * g.doomed[i]->th * (g.doomed[i]->fmt == GFXN_TEX_RGBA8 ? 4 : 2)));
@@ -274,24 +293,28 @@ int gfxn_init(void)
 void gfxn_exit(void)
 {
     if (g.ready) {
-        if (g.inFrame)
+        if (g.inFrame && !plat_shutting_down())
             C3D_FrameEnd(0);
-        C3D_FrameSync();
+        if (!plat_shutting_down())
+            C3D_FrameSync();
         free_doomed();
         linearFree(g.ring[0]);
         linearFree(g.ring[1]);
         shaderProgramFree(&g.prog);
         DVLB_Free(g.dvlb);
-        C3D_RenderTargetDelete(g.target);
+        if (!plat_shutting_down())
+            C3D_RenderTargetDelete(g.target);
         if (g.ssRt) {
-            C3D_RenderTargetDelete(g.ssRt);
+            if (!plat_shutting_down())
+                C3D_RenderTargetDelete(g.ssRt);
             C3D_TexDelete(&g.ss->tex);
             free(g.ss);
             g.ss = NULL;
             g.ssRt = NULL;
         }
         if (g.bottom)
-            C3D_RenderTargetDelete(g.bottom);
+            if (!plat_shutting_down())
+                C3D_RenderTargetDelete(g.bottom);
         C3D_Fini();
         g.ready = 0;
     }
@@ -384,10 +407,12 @@ static void pipeline_state(void)
 
 void gfxn_frame_begin(void)
 {
+    if (plat_shutting_down()) return;
     if (!g.ready || g.inFrame)
         return;
     plat_perf_phase_begin(PLAT_PERF_WAIT); /* blocks until the GPU and vblank allow a new frame */
-    C3D_FrameBegin(C3D_FRAME_SYNCDRAW);
+    if (!gpu_call_at_shutdown("C3D_FrameBegin in gfxn_frame_begin"))
+        C3D_FrameBegin(C3D_FRAME_SYNCDRAW);
     plat_perf_phase_end(PLAT_PERF_WAIT);
     free_doomed(); /* the previous frame's draw has finished */
     g.inFrame = 1;
@@ -514,6 +539,7 @@ int gfxn_readback(uint32_t *argb, unsigned *stamp)
 
 void gfxn_present(void)
 {
+    if (plat_shutting_down()) return;
     if (!g.ready)
         return;
     plat_perf_phase_begin(PLAT_PERF_RENDER);
@@ -542,7 +568,8 @@ void gfxn_present(void)
     GSPGPU_FlushDataCache(g.ring[g.ringIdx], g.ringUsed);
     if (g.bottom)
         plat_ui_frame(g.bottom); /* last draw of the frame; gfxn_frame_begin restores top-screen state */
-    C3D_FrameEnd(0);
+    if (!gpu_call_at_shutdown("C3D_FrameEnd in gfxn_present"))
+        C3D_FrameEnd(0);
     g.inFrame = 0;
     plat_perf_phase_end(PLAT_PERF_RENDER);
 }
@@ -652,6 +679,7 @@ static void fill_vtx(Vtx *o, const GfxnVertex *v, const GfxnTex *t)
 
 void gfxn_draw(const GfxnState *st, int prim, const GfxnVertex *v, int nv, const uint16_t *idx, int ni)
 {
+    if (plat_shutting_down()) return;
     if (!g.ready || !st || !v || nv <= 0 || nv > MAX_VERTS)
         return;
     gfxn_frame_begin();
@@ -778,6 +806,7 @@ void gfxn_draw(const GfxnState *st, int prim, const GfxnVertex *v, int nv, const
 
 void gfxn_clear(int clearColor, int clearDepth, uint32_t argb)
 {
+    if (plat_shutting_down()) return;
     if (!g.ready || (!clearColor && !clearDepth))
         return;
     gfxn_frame_begin();
@@ -904,7 +933,8 @@ void gfxn_tex_destroy(GfxnTex *t)
         unsigned cap = g.doomedCap ? g.doomedCap * 2 : 64;
         GfxnTex **n = (GfxnTex **)realloc(g.doomed, cap * sizeof(*n));
         if (!n) {
-            C3D_FrameSync();
+            if (!plat_shutting_down())
+                C3D_FrameSync();
             C3D_TexDelete(&t->tex);
             free(t);
             return;

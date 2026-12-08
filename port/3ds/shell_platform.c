@@ -17,6 +17,7 @@ static int g_log_lock_ready;
 static FILE *g_log_file;
 static int g_log_tried;
 static volatile int g_quit_requested;
+static volatile int g_shutting_down;
 
 static void log_lock_once(void)
 {
@@ -165,6 +166,16 @@ int plat_should_quit(void)
         g_quit_requested = 1;
     }
     return g_quit_requested;
+}
+
+void plat_set_shutting_down(void)
+{
+    g_shutting_down = 1;
+}
+
+int plat_shutting_down(void)
+{
+    return g_shutting_down;
 }
 
 void shell_boot(void)
