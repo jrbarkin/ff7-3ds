@@ -144,7 +144,8 @@ static const char k_columns[] =
     "input_ms,game_ms,render_ms,wait_ms,sound_ms,tex_ms,movie_ms,other_ms,"
     "tex_n,tex_kb,sd_n,sd_kb,sd_ms,heap_kb,linear_free_kb,tex_mem_kb,ovh_us,note"
 #ifdef PERF_DETAIL
-    ",d3d_ms,driver_ms,gte_ms,draws,verts,tex_binds,state_changes,rt_switches,hooks,l1_ms,l2_ms,l3_ms,l4_ms,l5_ms,steps"
+    ",d3d_ms,driver_ms,gte_ms,draws,verts,tex_binds,state_changes,rt_switches,hooks,l1_ms,l2_ms,l3_ms,l4_ms,l5_ms,steps,"
+    "vsync_ms,gpuwait_ms,resolve_ms,ui_ms,frame_end_ms,gpu_ms,vb1,vb2,vb3,vb4,vb5,vb6,vt_tl,vt_lv,vt_v,pr_list,pr_strip,pr_fan,pr_line"
 #endif
     "\n";
 
@@ -264,12 +265,22 @@ static void emit_second(const Slot *s)
     }
     COMMA(q);
     q = put_u(q, s->hooks);
-    for (i = PLAT_PERF_L1; i < PLAT_PERF_NPHASE; i++) { /* logic sub-phases, appended last */
+    for (i = PLAT_PERF_L1; i < PLAT_PERF_VSYNC; i++) { /* logic sub-phases */
         COMMA(q);
         q = put_ms(q, (uint32_t)((uint64_t)s->ph[i] * 1000u / TICKS_PER_MS / n));
     }
     COMMA(q);
     q = put_u(q, s->ctr[PLAT_CTR_STEP]);
+    for (i = PLAT_PERF_VSYNC; i < PLAT_PERF_NPHASE; i++) { /* Stage 0 splits, appended last */
+        COMMA(q);
+        q = put_ms(q, (uint32_t)((uint64_t)s->ph[i] * 1000u / TICKS_PER_MS / n));
+    }
+    COMMA(q);
+    q = put_ms(q, s->ctr[PLAT_CTR_GPU_US] / n);
+    for (i = PLAT_CTR_VB1; i < PLAT_CTR_ALL; i++) {
+        COMMA(q);
+        q = put_u(q, s->ctr[i]);
+    }
 #endif
     *q++ = '\n';
     P.len += (uint32_t)(q - p);

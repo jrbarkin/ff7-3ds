@@ -1165,6 +1165,7 @@ static int draw(int prim, int vtxType, int pv, int nv, int pi, int ni)
         st.clip[3] = (int16_t)D.vp->h;
     }
     TRACE("draw prim %d vt %d nv %d ni %d tex %p gtex %p v0 %g %g %g %g uv %g %g", prim, vtxType, nv, ni, (void *)D.tex, (void *)st.tex, in[0].x, in[0].y, in[0].z, in[0].rhw, in[0].u, in[0].v);
+    PERF_COUNT(vtxType == 3 ? PLAT_CTR_VT_TL : vtxType == 2 ? PLAT_CTR_VT_LV : PLAT_CTR_VT_V, 1);
     gfxn_draw(&st, prim, out, nv, pi ? (const uint16_t *)(intptr_t)pi : nullptr, pi ? ni : 0);
     D.drawn++;
     return 0;

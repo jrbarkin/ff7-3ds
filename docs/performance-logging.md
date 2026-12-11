@@ -77,6 +77,23 @@ Logic split, columns after `hooks`: `l1_ms..l5_ms,steps`. `l1..l5` are generic s
 
 l4 is the game's own busy-wait on the timestamp counter, waiting out its frame target. It is not logic and not a real cost when the frame is already slower than the target (typical on hardware), but under Azahar it was 42 ms of the 54 ms battle "logic" and 16 ms of the 19 ms field "logic". In the "Frame split" table `logic` is game plus l1..l5, so it still sums to the frame.
 
+### Pacing columns and the double-pacer detector (Stage 0)
+
+More PERF_DETAIL columns, appended after `steps` (release rows are unchanged; spike and marker rows do not carry them):
+
+| column | meaning |
+| --- | --- |
+| `vsync_ms`, `gpuwait_ms` | the two parts of `wait` in `gfxn_frame_begin`: `C3D_FrameSync()` (vblank), then `C3D_FrameBegin(0)` (the previous frame's GPU queue). Together they are what `C3D_FRAME_SYNCDRAW` does (citro3d `C3D_FrameBegin`), which release keeps. Nested in `wait`, so `wait_ms` keeps only what is left |
+| `resolve_ms`, `ui_ms`, `frame_end_ms` | the parts of `render` in `gfxn_present`: render-target resolve and ring flush, `plat_ui_frame` (bottom screen), `C3D_FrameEnd`. Nested in `render`, so `render_ms` keeps what is left; the whole present is `render_ms + resolve_ms + ui_ms + frame_end_ms` |
+| `gpu_ms` | mean per frame of `C3D_GetDrawingTime()` sampled after `C3D_FrameBegin`, i.e. the GPU time of the previous frame |
+| `vb1..vb6` | per-second counts of presented frames by the vblanks since the previous present (`C3D_FrameCounter(0)` sampled at the end of `gfxn_present`); `vb6` is six or more |
+| `vt_tl`, `vt_lv`, `vt_v` | per-second draws by vertex type: transformed (`D3DTLVERTEX`), lit (`D3DLVERTEX`), untransformed (`D3DVERTEX`) |
+| `pr_list`, `pr_strip`, `pr_fan`, `pr_line` | per-second draws by primitive: triangle list, strip, fan, lines (list and strip; points are not counted) |
+
+`perf_report.py` prints a "Pacing" table per context from the steady seconds (the first and last second of each stretch of consecutive seconds, and any second holding a frame over 200 ms, are dropped): median frame, target (`budget_ms`), render (the whole present), the residual `frame - target - render`, how many steady seconds have |residual| under 0.5 ms, the vblank histogram, `gpu_ms` and `steps/s`, plus the render and wait splits. The vblank, gpu and split columns show `-` for sessions that lack them; release sessions still get the median, residual and detector.
+
+**Double-pacer detector.** The game's frame limiter measures its window from the frame-start timestamp to its busy-wait, and the port's present runs after that window, so a double-paced frame is the target plus the render time. A context is flagged "DOUBLE PACER" when at least half of its steady seconds (and at least 5 of them) have |frame - target - render| under 0.5 ms. `--check` exits 2 with the message when any context is flagged. `movie` is skipped (the movie clock paces it). A pacer that quantises to vblanks (frame = the target rounded up to whole vblanks, render inside it) leaves a residual of minus the render time and is not flagged. `tools/ci_selftests.py` has synthetic fixtures for an Azahar-shaped, a hardware-shaped and a vblank-quantised session.
+
 `ovh_us` can never exceed the frame (`perf_report.py --check` exits 2 if it does). An old bug counted the hook time of about 160000 boot-time SD reads (before the session started) against the first two frames, giving 111 ms on a 35 ms frame in the `credits` row; the session start now discards counters from before it. `perf_report.py` prints a "Frame split" table (logic, gte, d3d, driver, tex, render, wait, other) and a counters table per context when they are present, and reads old sessions unchanged.
 
 Overhead of the detail hooks: each `PERF_SCOPE` costs two single tick reads (`plat_perf_dbegin`/`dend`, no self-timing). The per-hook cost is calibrated once at session start (512 begin/end pairs) and charged to `ovh_us` as `hooks * cost`, so the column stays honest in a PERF_DETAIL build. Under Azahar a hook calibrates to about 1.6 us (emulated svc cost), about 550 hooks per field frame and 400 per battle frame, so `ovh_us` reads 0.9 ms (field) and 0.65 ms (battle); the frame-time difference against a release build on the same scenario is within run noise (field 25.1 vs 25.0 fps, battle 13.1 vs 13.0). Real hardware has not been measured.

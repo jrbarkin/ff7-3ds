@@ -152,7 +152,7 @@ Every step gates on a GFX_TRACE/frame_compare pixel-identity check against the c
 
 Design it into the performance track's graphics stack from the start rather than retrofit it. When it's time, a dedicated Opus agent researches and designs the best 3DS-specific approach: PICA stereo rendering, slider behaviour, per-model versus per-layer depth, and the comfort limits of the 3DS parallax barrier. The notes below are only starting points:
 - One simulation step, one recorded draw list, replayed to the left and right eye targets (the same immutable snapshot for both eyes); osGet3DSliderState() scales the eye separation; slider 0, or a 2DS, renders mono with no cost.
-- 3D models (field characters, battle, world map): per-eye off-axis projection. Needs the GPU-side transforms (performance item 2); doing CPU transforms twice would double the CPU cost.
+- 3D models (field characters, battle, world map): per-eye off-axis projection. No GPU-side transform rewrite is needed: every vertex reaches the shader as (x*w, y*w, z*w, w) (`gfx_com.cpp` `draw()`), so an eye shift folds into the projection uniform (`gfx_c3d.cpp`); the CPU transform runs once.
 - Field backgrounds: pre-rendered tiles carry depth (FF7 sorts models against tile z), so assign per-layer or per-tile parallax for a "pop-up book" depth, tuned against the models' depth.
 - Movies, dialogue windows, menus and text at the screen plane (zero parallax) for readability; the battle HUD at the screen plane.
 - Compatible with the supersampled 640x480 target (render the target per eye); the 800x240 wide mode is not (wide and stereo are mutually exclusive).

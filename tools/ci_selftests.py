@@ -369,6 +369,40 @@ def main():
         check("perf_report: old session without detail columns", r.returncode == 0 and "Frame split" not in r.stdout and "field" in r.stdout,
               r.stdout + r.stderr)
 
+        # Double-pacer detector (Stage 0). Synthetic seconds shaped like three situations: an Azahar PERF_DETAIL run
+        # (battle 77 = 66.7 + ~8, field ~38 = 33.3 + ~4.5; render split into resolve/ui/frame_end), a hardware
+        # release run (field 36.1 = 33.3 + 2.5, battle 70.7 = 66.7 + 4.0), and a vblank-quantised run whose frame
+        # is the target rounded up to whole vblanks with the render inside it (field 33.4, battle 66.9).
+        def pacing_csv(name, plan, detail):
+            hdr = base + (det + ",l1_ms,l2_ms,l3_ms,l4_ms,l5_ms,steps,vsync_ms,gpuwait_ms,resolve_ms,ui_ms,frame_end_ms,"
+                          "gpu_ms,vb1,vb2,vb3,vb4,vb5,vb6,vt_tl,vt_lv,vt_v,pr_list,pr_strip,pr_fan,pr_line" if detail else "")
+            lines = ["# console=New3DS", hdr]
+            for ctx, budget, frame, render in plan:
+                for t in range(12):
+                    n = 20
+                    fr = frame + (0.1 if t % 2 else -0.1)  # jitter well inside the 0.5 ms tolerance
+                    # base columns: input game render wait sound tex movie other (all but render are filler that sums)
+                    r_base = render if not detail else render - 4.0
+                    line = "second,%d,%s,0,%d,%.3f,%.1f,%.1f,%.1f,0,%.3f,0,%.3f,%.3f,%.3f,0,0,0,0,0,0,0,0,0,1000,2000,300,50," % (
+                        t, ctx, n, n * fr, fr, fr, fr, budget, 5.0, r_base, 1.0)
+                    if detail:
+                        line += (",0,0,0,100,3000,50,20,2,900,1,1,1,1,1,20,2.0,3.0,2.0,1.5,0.5,8.0,0,0,0,0,%d,0,50,0,%d,%d,0,0,0" % (
+                            n, n, n))
+                    lines.append(line)
+            path = os.path.join(tmp, name)
+            with open(path, "w") as fh:
+                fh.write("\n".join(lines) + "\n")
+            return path
+        r = run("perf_report.py", "--check", pacing_csv("pace_azahar.csv", [("field", 33.3, 38.1, 4.5), ("battle", 66.7, 74.7, 8.0)], True))
+        check("perf_report: Azahar-shaped session flags both double pacers", r.returncode == 2 and "DOUBLE PACER: field" in r.stdout
+              and "DOUBLE PACER: battle" in r.stdout and "resolve 2.00" in r.stdout, r.stdout + r.stderr)
+        r = run("perf_report.py", "--check", pacing_csv("pace_hw.csv", [("field", 33.3, 36.1, 2.5), ("battle", 66.7, 70.7, 4.0)], False))
+        check("perf_report: hardware-shaped session flags both double pacers", r.returncode == 2 and "DOUBLE PACER: field" in r.stdout
+              and "DOUBLE PACER: battle" in r.stdout, r.stdout + r.stderr)
+        r = run("perf_report.py", "--check", pacing_csv("pace_vb.csv", [("field", 33.3, 33.4, 4.0), ("battle", 66.7, 66.9, 4.0)], False))
+        check("perf_report: vblank-quantised session is not flagged", r.returncode == 0 and "DOUBLE PACER" not in r.stdout
+              and "Pacing" in r.stdout, r.stdout + r.stderr)
+
     print("ci_selftests: %s" % ("all passed" if not failures else "%d failed" % len(failures)))
 
     return 1 if failures else 0

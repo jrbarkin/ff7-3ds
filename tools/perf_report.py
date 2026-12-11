@@ -72,7 +72,8 @@ def contexts(rows, by_sub=False):
     agg = defaultdict(lambda: {"frames": 0, "span": 0.0, "over": 0, "max": 0.0, "p50": [], "p95": [], "w": [],
                                "ph": defaultdict(float), "ovh": 0.0, "sd_kb": 0.0, "sd_ms": 0.0, "tex_n": 0.0,
                                "tex_kb": 0.0, "budget": 0.0, "secs": 0, "det": defaultdict(float), "det_frames": 0,
-                               "lg": defaultdict(float), "lg_frames": 0, "steps": 0.0})
+                               "lg": defaultdict(float), "lg_frames": 0, "steps": 0.0,
+                               "sp": defaultdict(float), "sp_frames": 0})
     for r in rows:
         if r["kind"] != "second":
             continue
@@ -102,6 +103,10 @@ def contexts(rows, by_sub=False):
                 a["det"][p] += (f[p + "_ms"] or 0) * n
             for c in DETAIL_COUNTERS:
                 a["det"][c] += f.get(c) or 0
+        if f.get("vsync_ms") is not None:  # a build with the wait and render splits
+            a["sp_frames"] += n
+            for c in SPLIT_COLS:
+                a["sp"][c] += (f[c] or 0) * n
         if f.get("l1_ms") is not None:  # a build with the logic split
             a["lg_frames"] += n
             for p in LOGIC_PHASES:
@@ -189,8 +194,12 @@ def print_detail(rows, by_sub):
         frame = agg[key]["span"] / (agg[key]["frames"] or 1)
         rest = ph["input"] + ph["sound"] + ph["movie"] + ph["other"]
         lg = sum(agg[key]["lg"][p] for p in LOGIC_PHASES) / (agg[key]["lg_frames"] or 1) if agg[key]["lg_frames"] else 0.0
+        # vsync+gpuwait and resolve+ui+frame_end are nested in wait and render: add them back for the totals
+        sp = {c: agg[key]["sp"][c] / agg[key]["sp_frames"] for c in SPLIT_COLS} if agg[key]["sp_frames"] else {}
+        render = ph["render"] + sum(sp.get(c, 0.0) for c in ("resolve_ms", "ui_ms", "frame_end_ms"))
+        wait = ph["wait"] + sum(sp.get(c, 0.0) for c in ("vsync_ms", "gpuwait_ms"))
         print("%-14s %7.2f %7.2f %6.2f %6.2f %6.2f %7.2f %6.2f %6.2f %6.2f %6.2f" % (
-            key, frame, ph["game"] + lg, d["gte"], d["d3d"], d["driver"], ph["tex"], ph["render"], ph["wait"], rest,
+            key, frame, ph["game"] + lg, d["gte"], d["d3d"], d["driver"], ph["tex"], render, wait, rest,
             s["ovh_us"] / 1000.0))
     print("\nPer frame counters, PERF_DETAIL")
     print("%-14s %8s %8s %9s %8s %7s %9s" % ("context", "draws", "verts", "tex_binds", "state_chg", "rt_sw", "tex_upl"))
@@ -200,6 +209,137 @@ def print_detail(rows, by_sub):
         d = summarize(a)["det"]
         print("%-14s %8.1f %8.0f %9.1f %8.1f %7.2f %9.2f" % (key, d["draws"], d["verts"], d["tex_binds"],
                                                             d["state_changes"], d["rt_switches"], a["tex_n"] / (a["frames"] or 1)))
+
+
+# Stage 0 pacing (docs/performance-logging.md "Pacing and the double-pacer detector").
+PACING_TOL_MS = 0.5       # |frame - target - render| below this is a "fit"
+PACING_MIN_STEADY = 5     # fewer steady seconds than this and a context is never flagged
+PACING_SKIP = ("movie",)  # paced by the movie clock, with a nominal budget: the equation does not apply
+PACING_SPIKE_MS = 200.0   # a second holding a frame over this is not steady
+VB_COLS = ["vb1", "vb2", "vb3", "vb4", "vb5", "vb6"]
+SPLIT_COLS = ["vsync_ms", "gpuwait_ms", "resolve_ms", "ui_ms", "frame_end_ms"]
+
+
+def median(v):
+    v = sorted(v)
+    n = len(v)
+    return 0.0 if not n else (v[n // 2] if n % 2 else (v[n // 2 - 1] + v[n // 2]) / 2.0)
+
+
+def pacing_seconds(rows):
+    """Per context class, per second: merge the sub rows of one second, then keep the steady seconds.
+    Returns {ctx: {"steady": [dict...], "total": seconds seen}}. A stretch is a run of consecutive seconds of the
+    context; the first and last second of each stretch and any second with a frame over 200 ms are dropped."""
+    by = defaultdict(dict)
+    for r in rows:
+        if r["kind"] != "second":
+            continue
+        f = r["_f"]
+        n = f.get("frames") or 0
+        t = f.get("t_s")
+        if not n or t is None or not f.get("span_ms"):
+            continue
+        d = by[r["ctx"]].setdefault(int(t), {"t": int(t), "n": 0, "span": 0.0, "max": 0.0, "budget": 0.0, "ph": defaultdict(float),
+                                              "ctr": defaultdict(float), "has": set()})
+        d["n"] += n
+        d["span"] += f["span_ms"]
+        d["max"] = max(d["max"], f.get("max_ms") or 0)
+        d["budget"] = f.get("budget_ms") or d["budget"]
+        for c in ["render_ms", "wait_ms"] + SPLIT_COLS + ["gpu_ms"]:
+            if f.get(c) is not None:
+                d["has"].add(c)
+                d["ph"][c] += f[c] * n
+        for c in VB_COLS + ["steps"]:
+            if f.get(c) is not None:
+                d["has"].add(c)
+                d["ctr"][c] += f[c]
+    out = {}
+    for ctx, secs in by.items():
+        ts = sorted(secs)
+        steady = []
+        start = 0
+        while start < len(ts):
+            end = start
+            while end + 1 < len(ts) and ts[end + 1] == ts[end] + 1:
+                end += 1
+            for t in ts[start + 1:end]:  # drop the first and last second of the stretch
+                if secs[t]["max"] <= PACING_SPIKE_MS:
+                    steady.append(secs[t])
+            start = end + 1
+        out[ctx] = {"steady": steady, "total": len(ts)}
+    return out
+
+
+def pacing_stats(steady):
+    """Aggregate numbers for one context's steady seconds."""
+    frames = sum(d["n"] for d in steady)
+    if not frames:
+        return None
+    mean = lambda c: sum(d["ph"][c] for d in steady) / frames
+    has = set().union(*(d["has"] for d in steady))
+    render = mean("render_ms")
+    split = {c: mean(c) for c in SPLIT_COLS if c in has}
+    # resolve/ui/frame_end are nested in render, so the whole present is render plus them
+    render_total = render + sum(split.get(c, 0.0) for c in ("resolve_ms", "ui_ms", "frame_end_ms"))
+    res = []
+    for d in steady:
+        rt = (d["ph"]["render_ms"] + sum(d["ph"][c] for c in ("resolve_ms", "ui_ms", "frame_end_ms"))) / d["n"]
+        res.append((d["span"] / d["n"]) - d["budget"] - rt)
+    fits = sum(1 for x in res if abs(x) < PACING_TOL_MS)
+    vb = [sum(d["ctr"][c] for d in steady) for c in VB_COLS] if "vb1" in has else None
+    return {
+        "secs": len(steady), "frame": median([d["span"] / d["n"] for d in steady]),
+        "target": steady[0]["budget"], "render": render_total, "split": split,
+        "residual": median(res), "fits": fits, "vb": vb,
+        "gpu": mean("gpu_ms") if "gpu_ms" in has else None,
+        "steps": sum(d["ctr"]["steps"] for d in steady) / len(steady) if "steps" in has else None,
+    }
+
+
+def double_pacer(rows):
+    """Contexts whose frame is the game's target plus the present: at least half of their steady seconds have
+    |frame - target - render| < 0.5 ms. Returns (stats per context, flagged context names)."""
+    stats, flagged = {}, []
+    for ctx, v in sorted(pacing_seconds(rows).items()):
+        st = pacing_stats(v["steady"])
+        if not st:
+            continue
+        st["total"] = v["total"]
+        stats[ctx] = st
+        if ctx not in PACING_SKIP and st["secs"] >= PACING_MIN_STEADY and st["fits"] * 2 >= st["secs"]:
+            flagged.append(ctx)
+    return stats, flagged
+
+
+def print_pacing(rows):
+    stats, flagged = double_pacer(rows)
+    if not stats:
+        return flagged
+    print("\nPacing (steady seconds: first and last second of each stretch and any second with a frame over %d ms dropped)" %
+          PACING_SPIKE_MS)
+    print("%-9s %6s %7s %7s %7s %9s %9s  %-28s %6s %6s  %s" % ("context", "secs", "frame", "target", "render", "residual",
+                                                              "fit<0.5", "vblanks 1/2/3/4/5/6+ %", "gpu_ms", "steps/s", "flag"))
+    for ctx, st in stats.items():
+        vb = "-"
+        if st["vb"] and sum(st["vb"]):
+            tot = float(sum(st["vb"]))
+            vb = "/".join("%d" % round(100 * x / tot) for x in st["vb"])
+        print("%-9s %6d %7.2f %7.2f %7.2f %9.2f %4d/%-4d  %-28s %6s %6s  %s" % (
+            ctx, st["secs"], st["frame"], st["target"], st["render"], st["residual"], st["fits"], st["secs"], vb,
+            "-" if st["gpu"] is None else "%.2f" % st["gpu"], "-" if st["steps"] is None else "%.1f" % st["steps"],
+            "DOUBLE PACER" if ctx in flagged else ""))
+    for ctx, st in stats.items():
+        sp = st["split"]
+        if sp:
+            print("  %s: render split %s; wait split %s" % (
+                ctx, " ".join("%s %.2f" % (c[:-3], sp[c]) for c in ("resolve_ms", "ui_ms", "frame_end_ms") if c in sp),
+                " ".join("%s %.2f" % (c[:-3], sp[c]) for c in ("vsync_ms", "gpuwait_ms") if c in sp)))
+    for ctx in flagged:
+        st = stats[ctx]
+        print("DOUBLE PACER: %s frame %.2f ms = target %.2f + render %.2f (+%.2f) in %d of %d steady seconds: the game's frame "
+              "limiter and the port's present both pace, so the present is paid on top of the target" % (
+                  ctx, st["frame"], st["target"], st["render"], st["residual"], st["fits"], st["secs"]))
+    return flagged
 
 
 def print_spikes(rows, n=10):
@@ -334,7 +474,8 @@ def main():
     ap.add_argument("sessions", nargs="*", help="session-*.csv files")
     ap.add_argument("--compare", nargs=2, metavar=("A", "B"), help="diff two sessions")
     ap.add_argument("--by-sub", action="store_true", help="split field/battle contexts by field id / formation")
-    ap.add_argument("--check", action="store_true", help="exit 2 if a row's logger overhead exceeds its frame time")
+    ap.add_argument("--check", action="store_true",
+                    help="exit 2 if a row's logger overhead exceeds its frame time or a context is double-paced")
     ap.add_argument("--png", metavar="FILE", help="render charts (Pillow)")
     a = ap.parse_args()
     if a.compare:
@@ -354,6 +495,7 @@ def main():
     print_table(rows, a.by_sub)
     print_detail(rows, a.by_sub)
     print_logic(rows, a.by_sub)
+    flagged = print_pacing(rows)
     print_spikes(rows)
     print_markers(rows)
     print_memory(rows, {})
@@ -362,7 +504,7 @@ def main():
         print("WARNING: " + b)
     if a.png:
         render_png(rows, a.png)
-    if bad and a.check:
+    if (bad or flagged) and a.check:
         sys.exit(2)
 
 

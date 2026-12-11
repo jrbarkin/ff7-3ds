@@ -119,16 +119,29 @@ enum {
     PLAT_PERF_L3,
     PLAT_PERF_L4,
     PLAT_PERF_L5,
+    /* Stage 0 splits (docs/performance-logging.md): vsync+gpuwait are nested in wait, resolve+ui+frame_end in render,
+     * so wait and render keep what is left (the call overhead). Appended last in the CSV. */
+    PLAT_PERF_VSYNC,    /* C3D_FrameSync: waiting for the vblank */
+    PLAT_PERF_GPUWAIT,  /* C3D_FrameBegin(0): waiting for the previous frame's GPU work */
+    PLAT_PERF_RESOLVE,  /* gfxn_present: render-target resolve and ring flush */
+    PLAT_PERF_UI,       /* plat_ui_frame: the bottom-screen pass */
+    PLAT_PERF_FRAMEEND, /* C3D_FrameEnd */
 #endif
     PLAT_PERF_NPHASE = PLAT_PERF_NBASE
 #if defined(PERF_DETAIL) && !defined(PERF_OFF)
-                       + 8
+                       + 13
 #endif
 };
 
 /* Per-frame counters (PERF_DETAIL), summed per second into extra CSV columns. */
 enum { PLAT_CTR_DRAW, PLAT_CTR_VERT, PLAT_CTR_TEXBIND, PLAT_CTR_STATE, PLAT_CTR_RT, PLAT_CTR_N,
-       PLAT_CTR_STEP = PLAT_CTR_N, /* game logic steps (a lagging frame runs two); its CSV column is last */
+       PLAT_CTR_STEP = PLAT_CTR_N, /* game logic steps (a lagging frame runs two); its CSV column follows the l-phases */
+       /* Stage 0 (appended after the phase splits): gpu_us is C3D_GetDrawingTime in microseconds (emitted as the mean
+        * gpu_ms); vb1..vb6 count presented frames by the vblanks they stayed on screen (vb6 = 6 or more); vt_* and pr_*
+        * count draws by vertex type and by primitive. */
+       PLAT_CTR_GPU_US, PLAT_CTR_VB1, PLAT_CTR_VB2, PLAT_CTR_VB3, PLAT_CTR_VB4, PLAT_CTR_VB5, PLAT_CTR_VB6,
+       PLAT_CTR_VT_TL, PLAT_CTR_VT_LV, PLAT_CTR_VT_V, PLAT_CTR_PR_LIST, PLAT_CTR_PR_STRIP, PLAT_CTR_PR_FAN,
+       PLAT_CTR_PR_LINE,
        PLAT_CTR_ALL };
 
 #if defined(PERF_DETAIL) && !defined(PERF_OFF)

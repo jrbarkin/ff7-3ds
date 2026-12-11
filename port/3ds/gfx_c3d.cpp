@@ -393,7 +393,21 @@ void gfxn_frame_begin(void)
     if (!g.ready || g.inFrame)
         return;
     plat_perf_phase_begin(PLAT_PERF_WAIT); /* blocks until the GPU and vblank allow a new frame */
+#ifdef PERF_DETAIL
+    /* What C3D_FRAME_SYNCDRAW does (citro3d renderqueue.c C3D_FrameBegin): C3D_FrameSync, then the GPU-queue wait.
+     * Timed apart as vsync and gpuwait; release keeps the single call. */
+    {
+        PERF_SCOPE(PLAT_PERF_VSYNC);
+        C3D_FrameSync();
+    }
+    {
+        PERF_SCOPE(PLAT_PERF_GPUWAIT);
+        C3D_FrameBegin(0);
+    }
+    PERF_COUNT(PLAT_CTR_GPU_US, (uint32_t)(C3D_GetDrawingTime() * 1000.0f)); /* the previous frame's GPU time */
+#else
     C3D_FrameBegin(C3D_FRAME_SYNCDRAW);
+#endif
     plat_perf_phase_end(PLAT_PERF_WAIT);
     free_doomed(); /* the previous frame's draw has finished */
     g.inFrame = 1;
@@ -539,21 +553,42 @@ void gfxn_present(void)
         }
     }
 #endif
-    if (g.ss) {
-        resolve_screen(); /* also leaves the top-screen target current for the UI pass */
-    } else if (g.curTarget) {
-        C3D_FrameDrawOn(g.target);
-        g.curTarget = NULL;
-        target_state();
-    }
+    {
+        PERF_SCOPE(PLAT_PERF_RESOLVE);
+        if (g.ss) {
+            resolve_screen(); /* also leaves the top-screen target current for the UI pass */
+        } else if (g.curTarget) {
+            C3D_FrameDrawOn(g.target);
+            g.curTarget = NULL;
+            target_state();
+        }
 #ifdef GFX_TRACE
-    bgt_flush(g.frameNo);
+        bgt_flush(g.frameNo);
 #endif
-    GSPGPU_FlushDataCache(g.ring[g.ringIdx], g.ringUsed);
-    if (g.bottom)
+        GSPGPU_FlushDataCache(g.ring[g.ringIdx], g.ringUsed);
+    }
+    if (g.bottom) {
+        PERF_SCOPE(PLAT_PERF_UI);
         plat_ui_frame(g.bottom); /* last draw of the frame; gfxn_frame_begin restores top-screen state */
-    C3D_FrameEnd(0);
+    }
+    {
+        PERF_SCOPE(PLAT_PERF_FRAMEEND);
+        C3D_FrameEnd(0);
+    }
     g.inFrame = 0;
+#ifdef PERF_DETAIL
+    {
+        /* vblanks since the previous present = how long the previous presented frame stayed on screen */
+        static uint32_t lastVb;
+        uint32_t vb = C3D_FrameCounter(0), d = vb - lastVb;
+        if (lastVb) {
+            if (d < 1) d = 1;
+            if (d > 6) d = 6;
+            PERF_COUNT(PLAT_CTR_VB1 + (d - 1), 1);
+        }
+        lastVb = vb ? vb : 1;
+    }
+#endif
     plat_perf_phase_end(PLAT_PERF_RENDER);
 }
 
@@ -674,6 +709,10 @@ void gfxn_draw(const GfxnState *st, int prim, const GfxnVertex *v, int nv, const
         return;
     PERF_COUNT(PLAT_CTR_DRAW, 1);
     PERF_COUNT(PLAT_CTR_VERT, nv);
+    if (prim == D3DPT_TRIANGLELIST) PERF_COUNT(PLAT_CTR_PR_LIST, 1);
+    else if (prim == D3DPT_TRIANGLESTRIP) PERF_COUNT(PLAT_CTR_PR_STRIP, 1);
+    else if (prim == D3DPT_TRIANGLEFAN) PERF_COUNT(PLAT_CTR_PR_FAN, 1);
+    else if (prim == D3DPT_LINELIST || prim == D3DPT_LINESTRIP) PERF_COUNT(PLAT_CTR_PR_LINE, 1);
     const int isLine = prim == D3DPT_LINELIST || prim == D3DPT_LINESTRIP;
     const int isPoint = prim == D3DPT_POINTLIST;
     /* Reduce every primitive type to an index list. */
