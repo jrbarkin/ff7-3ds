@@ -316,6 +316,21 @@ longer owns. Azahar never hangs there, so:
   its render object from stale stack (`unmapped Read32 @ 0xBF80002C`). It's part of `ci_selftests.py` and must
   report 0 mismatches.
 
+### Hardware sessions and crash dumps
+
+With ftpd running on the console (it shows its address), set `FF7_3DS_FTP=<ip>:<port>`:
+- `tools/hw_ftp.py push <cia> --remove <old cia>` stores a test build in `sdmc:/3ds/ff7-3ds/` and checks its size;
+- `tools/hw_ftp.py pull <label> [--elf <elf>]` fetches `ff7.log`, the newest perf session and every crash dump an
+  earlier pull hasn't taken, into `~/.local/share/ff7-3ds/hw-runs/<date>-<label>/`, and decodes each new dump.
+
+`tools/luma_dump.py <dump> [--elf <elf>]` decodes a Luma3DS ARM11 crash dump (format after TuxSH's
+luma3ds_exception_dump_parser, MIT). It names the crashed process first: our game (`FF7-3DS`, title
+`000400000F7F7300`, exit 0) or a system process such as the HOME Menu or `fs` (exit 3). It prints the cause
+(svcBreak panic or assertion, kernel panic, fault status with the faulting address) and, for our own process with
+the matching ELF, the functions and lines for pc, lr and the code addresses on the stack. It never applies our
+symbols to another process. A system process that crashes right after our game ran (the `fs` kernel panic of
+alpha.2, a HOME Menu svcBreak panic after pressing HOME) points at what the game left behind, not at a line of ours.
+
 ### Strict-alignment emulator
 
 [tools/azahar-strict](../tools/azahar-strict/README.md) builds Azahar 2127.1 from source with a small dynarmic

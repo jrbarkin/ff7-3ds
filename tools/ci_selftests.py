@@ -10,6 +10,7 @@ synthetic mode; they are only byte-compiled in CI.
 """
 import json
 import os
+import struct
 import subprocess
 import sys
 import tempfile
@@ -402,6 +403,32 @@ def main():
         r = run("perf_report.py", "--check", pacing_csv("pace_vb.csv", [("field", 33.3, 33.4, 4.0), ("battle", 66.7, 66.9, 4.0)], False))
         check("perf_report: vblank-quantised session is not flagged", r.returncode == 0 and "DOUBLE PACER" not in r.stdout
               and "Pacing" in r.stdout, r.stdout + r.stderr)
+
+        # luma_dump: a synthetic HOME Menu svcBreak panic is a system crash (exit 3); our own alignment data abort is
+        # ours (exit 0); anything else is not a dump (exit 2). Layout as Luma 1.3 writes it.
+        def luma(name, etype, regs, code_words, pname, title):
+            body = struct.pack("<23I", *regs) + struct.pack("<%dI" % len(code_words), *code_words) + bytes(16)
+            add = pname.encode().ljust(8, b"\0") + struct.pack("<Q", title)
+            hdr = struct.pack("<2I8I", 0xDEADC0DE, 0xDEADCAFE, (1 << 16) | 3, 11, etype, 40 + len(body) + 16, 92,
+                              4 * len(code_words), 16, 16)
+            path = os.path.join(tmp, name)
+            with open(path, "wb") as fh:
+                fh.write(hdr + body + add)
+            return path
+        regs = [0] * 23
+        regs[15], regs[16], regs[18] = 0x136F28, 0x60000010, 2
+        r = run("luma_dump.py", luma("menu.dmp", 2, regs, [0xE12FFF1E, 0xEF00003C], "menu", 0x0004003000008F02))
+        check("luma_dump: HOME Menu svcBreak panic is a system crash", r.returncode == 3 and "svcBreak: panic" in r.stdout
+              and "HOME Menu (USA)" in r.stdout, r.stdout + r.stderr)
+        regs = [0] * 23
+        regs[15], regs[16], regs[17], regs[19] = 0x3E3120, 0x10, 0x1, 0x80FFDA2
+        r = run("luma_dump.py", luma("ours.dmp", 3, regs, [0xEDD16A00], "FF7-3DS", 0x000400000F7F7300))
+        check("luma_dump: our alignment fault is ours", r.returncode == 0 and "OUR GAME" in r.stdout
+              and "alignment, read at 080ffda2" in r.stdout, r.stdout + r.stderr)
+        with open(os.path.join(tmp, "junk.dmp"), "wb") as fh:
+            fh.write(b"not a dump" * 8)
+        r = run("luma_dump.py", os.path.join(tmp, "junk.dmp"))
+        check("luma_dump: not a dump", r.returncode == 2, r.stdout + r.stderr)
 
     print("ci_selftests: %s" % ("all passed" if not failures else "%d failed" % len(failures)))
 
