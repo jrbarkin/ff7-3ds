@@ -40,6 +40,9 @@ All notable changes to this project are documented here. The format follows
   second eye is drawn correctly and measures its cost before depth is added. With the slider at 0, or stereo off,
   frames are drawn exactly as before. The settings, the counters and the checks are in [stereo 3D](docs/stereo.md).
   `tools/azahar_run.py` gained `--registry` and `--qt-u32` (the 3D slider is `Layout/factor_3d`) for such runs.
+  A stereo frame whose second eye might not fit in the GPU command buffer is drawn in mono instead of crashing
+  (the command buffer guard, with its own counter), and `tools/scenarios/quit_battle.json` quits in the middle of a
+  battle.
 
 - A second frame pacer to try, `pace=vblank`, off by default. Fields, battles and menus run at the speed the game
   asks for (30, 15 and 60 fps, in whole screen refreshes) instead of slower: the game's own frame limiters used to

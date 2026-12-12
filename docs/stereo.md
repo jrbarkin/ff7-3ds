@@ -44,7 +44,10 @@ The hooks:
 - **battle:** `Battle_ModuleFrame`, so battles are the first mode with stereo;
 - **field:** `Field_RenderModels`, skipped while a movie plays, and ignored unless `StereoField` is 1. Field stereo
   is off by default because Stage 5.0 measured the field's background tiles only at z < 0.01 or at 0.9999, while
-  models sit at 0.89-0.99. 5b has to sort out that depth conflict first.
+  models sit at 0.89-0.99. 5b has to sort out that depth conflict first. **The hook comes too late:** every field
+  frame has cleared and drawn its background before `Field_RenderModels` asks, so with `StereoField=1` no field
+  frame becomes stereo and the `late` counter climbs once per field frame (2939 in a `to_md1_1` run). 5b has to
+  move the request ahead of the field's first clear.
 
 Menus, movies, the battle swirl, the minigames and the world map never ask for stereo.
 
@@ -67,19 +70,38 @@ There is no VRAM for a second supersample target, so the two eyes share it one a
 So the supersample target ends the frame holding the left image, and `gfxn_readback` (the swirl's capture) reads
 what a mono frame would show.
 
-**Frames that go mono.** Two cases make a stereo frame resolve only the live image, to the left target:
+**Frames that go mono.** Three cases make a stereo frame resolve only the live image, to the left target:
 - **overflow:** the record is full. The frame goes mono and the counter goes up;
 - **hazard:** a render-to-texture draw writes a texture that a recorded draw already sampled in the same frame. The
-  replay would see the new pixels, so the frame goes mono.
+  replay would see the new pixels, so the frame goes mono;
+- **command buffer guard:** libctru's `GPUCMD_Add` calls `svcBreak` when citro3d's command buffer is full, and the
+  replay roughly doubles the frame's commands. Before the replay, the present compares what is left in the buffer
+  with what the frame has sent so far (the replay sends the recorded draws again from the same state, so it needs no
+  more than that) plus a margin: 4 KB for the second resolve and the replay's set-up, 512 bytes per recorded clear
+  (the live pass sent clears as GX fills, the replay paints them) and the largest bottom-screen UI pass seen so far.
+  A frame that would not fit goes mono. The first one logs `gfx: stereo command buffer guard: ...` once per session.
 
-Both counters must read 0.
+All three counters must read 0.
+
+**Command buffer size.** `C3D_Init` keeps its 512 KiB buffer (`GFX_CMDBUF_BYTES`, in linear memory, not VRAM). The
+largest stereo frame is about 80 KB and the largest mono frame (Stage 5.0) 80 KB, so the guard has 6x headroom
+today; a mono frame that fits 512 KiB with room for its own UI would fit a stereo frame in 1 MiB. Growing it would
+cost 512 KiB of linear memory against at least 22,885 KB free in the Stage 5a perf CSVs (`linear_free_kb`), so it is
+cheap if the guard counter ever reads above 0 in play; until then it stays as it was, and stereo off is unchanged.
+A debug build proves the guard: `EXTRA_DEFS="... -DGFX_CMDBUF_BYTES=0x10000"` (64 KiB) fits every mono frame of
+`first_battle` (57 KB at most) but not its larger stereo frames, which would hit the `svcBreak` without the guard.
 
 **Forced clear.** Both passes must start from the same image. A stereo frame whose first base event is a draw
 gets a colour and depth clear (black, far) first, recorded like any clear. 5.0 counted 81 such frames in the first
 battle; field frames all start with a clear.
 
-The counters are logged when a stretch of stereo frames ends (`gfx: stereo frames end: ...`): stereo frames, record
-entries (and the largest frame), overflow, hazard, late, forced clears, and the command-buffer high water mark.
+The counters are logged when a stretch of stereo frames ends (`gfx: stereo frames end: ...`): stereo frames (only
+the frames that stayed stereo and were replayed), record entries (and the largest frame), overflow, hazard, late,
+forced clears, the command-buffer high water mark (bytes of commands in the frame's fill, UI pass included), the
+command buffer guard, render-target switches inside stereo frames, and the largest UI pass.
+
+The PERF_DETAIL driver counters (`state`, `texbind`) count the live pass only: the replay's state changes and
+texture binds are left out, so they read the same with stereo on and off. The replay's time is in `stereo_ms`.
 
 ## Cost
 
@@ -95,7 +117,7 @@ PERF_DETAIL builds the replay is timed as `stereo_ms`, the last CSV column. It i
 next frame begin. They still hold the presented frame at that point. It then logs one line per dump:
 
 ```
-STEREO f=<frame> stereo=<0|1> slider=<0..100> diffpx=<pixels where L != R> hashL=<fnv64> hashR=<fnv64> frames=... overflow=... hazard=... late=... forced=... maxentries=...
+STEREO f=<frame> stereo=<0|1> slider=<0..100> diffpx=<pixels where L != R> hashL=<fnv64> hashR=<fnv64> frames=... overflow=... hazard=... late=... forced=... maxentries=... cmdguard=... rt=...
 ```
 
 It also writes `sdmc:/3ds/ff7-3ds/stereo/<frame>-L.bin` and `-R.bin` (240x400 RGBA8 in the GPU's tiled layout) for
@@ -124,7 +146,13 @@ and `first_battle_vblank.json`: in `pace=game` a battle runs catch-up steps when
 - Hardware: the doubled `gpu_ms`, the texture-cache clear before the second sampling of the supersample target
   (Azahar doesn't model the cache), and citro3d disabling depth access for the top target without a depth buffer
   (the bottom target is the precedent).
-- The hazard counter has never fired, because no scenario renders to a texture during a battle frame.
+- The hazard counter has never fired, and render-to-texture has never run in a stereo frame. `transition_first_battle`
+  counts 0 render-target switches in the whole run (`rt_switches` in every mode, and `rt=0` in the STEREO lines):
+  the swirl reads the screen back with `gfxn_readback` instead, and its frames don't ask for stereo.
+- **Which eye Azahar shows.** With `Layout/mono_render_option=1` Azahar's window and screenshots show a correct
+  battle image in stereo frames, but at zero disparity L == R, so that run can't tell the right buffer from the left.
+  5b's disparity makes the check meaningful.
+- **Field stereo** has never drawn a frame (the late hook above), so L == R in fields is unchecked.
 - The forced clear has never fired. Every stereo battle frame in the Azahar runs started with a clear (`forced
   clears 0`), although Stage 5.0 counted 81 battle frames that start with a draw. Those frames may come from code
   that runs before the battle module asks for stereo, or from outside `Battle_ModuleFrame`.
@@ -143,6 +171,12 @@ and `first_battle_vblank.json`: in `pace=game` a battle runs catch-up steps when
 | slider at 0 | no stereo frames and no record entries; in the matched frames L is the same as with stereo off (14 of 14); 14.96 fps in `pace=vblank` battles |
 | cost, `pace=vblank` battle (PERF_DETAIL) | `stereo_ms` 0.88; render 3.04 ms against 2.24 with stereo off; still 14.96 fps; command buffer at most 70-79 KB per frame |
 | exit | `quit_title` passes `exit_check`; `quit_menu` logs `shell: Quit opens the HOME Menu` (Azahar has no HOME Menu to close) |
+| quit in a stereo battle | `quit_battle` (slider 100): the quit lands 8 s into the battle, in a stereo frame (41 dumps, all L == R); `shutdown: complete`, `exit_check` passes |
+| command buffer guard | a 64 KiB command buffer (`-DGFX_CMDBUF_BYTES=0x10000`), `first_battle` at slider 100: the scenario passes, 325 frames go mono through the guard, 193 stay stereo (L == R in all 48 stereo dumps), at most 60,352 bytes of commands. The same build with the guard taken out panics (`svcBreak`) on its 5th stereo frame |
+| L == R, rerun of the failed `first_battle` gate run | 113 of 113 dumps L == R; overflow, hazard, late and the guard at 0; at most 96 record entries; 78,600 bytes of commands at most |
+| render-to-texture | `transition_first_battle` (run without its `burst_start`/`burst_stop` steps, which `tools/azahar_run.py` doesn't know): 0 render-target switches in the whole run, hazard 0, 55 dumps L == R |
+| field, `StereoField=1` (`to_md1_1`) | no field frame becomes stereo: `late` 2939 (the hook comes after the field's first draw). Battle frames in the same run: 503, all 125 dumps L == R, 87,624 bytes of commands at most |
+| slider at 0, `to_md1_1` and `perf_first_battle` | no stereo frames and no record entries. Both scenarios run in `pace=game`, so frames match across runs only briefly: `to_md1_1` matches 3 leading dumps (L the same as with stereo off), `perf_first_battle` none (its dumps fall on other frame numbers). Within a run, a slider-0 frame takes the mono path (no record, no replay) |
 
 The first replay drew every recorded draw from the first draw's vertex buffer. `C3D_GetBufInfo()` marks the buffer
 configuration dirty, and the replay called it only once, before its loop. That left one smeared gradient in the

@@ -102,6 +102,17 @@ static struct {
  * that starts with a draw gets a forced colour+depth clear first, recorded too, so both passes start from the same
  * image (5.0: 81 battle frames start with a draw). */
 #define STEREO_CAP 2048
+/* citro3d's GPU command buffer (linear memory). libctru's GPUCMD_Add calls svcBreak when it is full, and the replay
+ * roughly doubles a stereo frame's commands, so the present checks the room first (stereo_cmd_fits). A debug build can
+ * shrink it to prove that check: EXTRA_DEFS="-DGFX_CMDBUF_BYTES=0x10000" (64 KiB: every mono frame of first_battle
+ * fits, at most 57 KB in Stage 5.0, and its stereo battle frames, 70-79 KB, would not). */
+#ifndef GFX_CMDBUF_BYTES
+#define GFX_CMDBUF_BYTES 0x80000
+#endif
+/* Room the stereo frame needs past the replay itself: the second resolve, the replay's own target and state set-up,
+ * and per recorded clear the painted quad's state and draw (the live pass sent those as GX fills, no commands). */
+#define STEREO_CMD_MARGIN 4096u
+#define STEREO_CMD_PER_CLEAR 512u
 enum { REC_DRAW, REC_CLEAR, REC_FORCED };
 typedef struct StereoRec {
     GfxnState s;    /* includes the clip */
@@ -125,6 +136,10 @@ static struct {
     unsigned n;
     /* counters since boot */
     unsigned frames, entries, maxEntries, overflow, hazard, late, forced, cmdMax;
+    unsigned cmdGuard;     /* frames sent mono because the replay might not fit in the command buffer */
+    unsigned rtSwitches;   /* render-target switches inside stereo frames (render-to-texture while recording) */
+    unsigned uiMax;        /* the largest bottom-screen UI pass, bytes of commands (measured while Stereo=1) */
+    unsigned clears;       /* this frame's recorded clears */
     unsigned runFrames;    /* stereo frames since the module started asking */
     int lastStereo, lastWant; /* the previous presented frame */
     unsigned dumpCount;
@@ -271,7 +286,7 @@ int gfxn_init(void)
         gfxInitDefault();
         g.gfxUp = 1;
     }
-    if (!C3D_Init(0x80000)) {
+    if (!C3D_Init(GFX_CMDBUF_BYTES)) {
         plat_log("gfx: C3D_Init failed");
         return 0;
     }
@@ -728,6 +743,8 @@ static void pace_wait(void)
 }
 
 static void stereo_replay(void);
+static int stereo_cmd_fits(void);
+static unsigned cmd_used_bytes(void);
 static void stereo_frame_end(void);
 #ifdef GFX_TRACE
 static void stereo_dump(void);
@@ -786,6 +803,8 @@ int gfxn_set_target(GfxnTex *t)
     if (t == g.curTarget)
         return 1;
     PERF_COUNT(PLAT_CTR_RT, 1);
+    if (s3d.on)
+        s3d.rtSwitches++; /* PORT(stereo) */
 #ifdef STEREO_MEASURE
     sm_set_target(t != NULL);
 #endif
@@ -913,7 +932,10 @@ void gfxn_present(void)
 #endif
     {
         PERF_SCOPE(PLAT_PERF_RESOLVE);
+        if (g.ss && s3d.on && !s3d.mono && !stereo_cmd_fits())
+            s3d.mono = 1; /* PORT(stereo): the replay might overflow the command buffer (svcBreak): mono */
         if (g.ss && s3d.on && !s3d.mono) {
+            s3d.frames++;
             resolve_screen(g.targetR); /* the live draws: the right eye */
             stereo_replay();           /* the record again, the left eye, into the SS */
             resolve_screen(g.target);
@@ -931,10 +953,15 @@ void gfxn_present(void)
     }
     if (g.bottom) {
         PERF_SCOPE(PLAT_PERF_UI);
+        const unsigned before = s3d.cfg ? cmd_used_bytes() : 0;
         plat_ui_frame(g.bottom); /* last draw of the frame; gfxn_frame_begin restores top-screen state */
+        if (s3d.cfg) {
+            const unsigned ui = cmd_used_bytes() - before; /* PORT(stereo): stereo_cmd_fits keeps room for it */
+            s3d.uiMax = ui > s3d.uiMax ? ui : s3d.uiMax;
+        }
     }
     if (s3d.on && !s3d.mono) {
-        const unsigned cmd = (unsigned)(C3D_GetCmdBufUsage() * 0x80000);
+        const unsigned cmd = cmd_used_bytes();
         s3d.cmdMax = cmd > s3d.cmdMax ? cmd : s3d.cmdMax;
     }
     if (pace.on)
@@ -944,7 +971,7 @@ void gfxn_present(void)
     {
         u32 *cb, cbSize, cbOff; /* citro3d advances the buffer at every split: the frame's fill is what has gone and what is left */
         GPUCMD_GetBuffer(&cb, &cbSize, &cbOff);
-        sm_present(cbSize, cbOff, (unsigned)(C3D_GetCmdBufUsage() * 0x80000));
+        sm_present(cbSize, cbOff, (unsigned)(C3D_GetCmdBufUsage() * GFX_CMDBUF_BYTES));
     }
 #endif
     {
@@ -990,7 +1017,7 @@ static void apply_state(const GfxnState *s)
     if (g.haveLast && memcmp(&g.last, s, sizeof(*s)) == 0 && s->tex == g.last.tex) {
         /* sampler params of the same texture can still have changed: handled in apply_tex */
     } else {
-        PERF_COUNT(PLAT_CTR_STATE, 1);
+        PERF_COUNT(PLAT_CTR_STATE, !s3d.replaying); /* PORT(stereo): the driver counters count the live pass only */
         int zfn = s->zTest ? (int)cmp_to_gpu(s->zFunc, 1) : GPU_ALWAYS;
         C3D_DepthTest(true, (GPU_TESTFUNC)zfn, s->zWrite ? GPU_WRITE_ALL : GPU_WRITE_COLOR);
         if (s->alphaTest)
@@ -1055,7 +1082,7 @@ static void apply_state(const GfxnState *s)
             t->curWrapV = wv;
         }
         if (!g.haveLast || g.last.tex != s->tex)
-            PERF_COUNT(PLAT_CTR_TEXBIND, 1);
+            PERF_COUNT(PLAT_CTR_TEXBIND, !s3d.replaying);
         C3D_TexBind(0, &t->tex);
     }
     g.last = *s;
@@ -1162,6 +1189,7 @@ static void stereo_record_clear(int clearColor, int clearDepth, uint32_t argb, i
     e->ib = ib;
     e->n = 6;
     e->kind = (uint8_t)kind;
+    s3d.clears++;
     e->clearBits = (uint8_t)((clearColor ? 1 : 0) | (clearDepth ? 2 : 0));
     e->argb = argb;
 }
@@ -1175,8 +1203,7 @@ static void stereo_latch(int isClear)
     s3d.slider = s3d.sliderSet >= 0 ? s3d.sliderSet : (int)(osGet3DSliderState() * 100.0f + 0.5f);
     if (s3d.slider <= 0)
         return; /* mono: no record, no replay, g.targetR untouched */
-    s3d.on = 1;
-    s3d.frames++;
+    s3d.on = 1; /* s3d.frames counts at the present, only the frames that stay stereo */
     if (s3d.runFrames++ == 0)
         plat_log("gfx: stereo frames start (mode %d, slider %d, hardware slider %d)", s3d.want, s3d.slider,
                  (int)(osGet3DSliderState() * 100.0f + 0.5f));
@@ -1199,6 +1226,33 @@ static void stereo_rt_check(const GfxnTex *t)
             plat_log("gfx: stereo hazard: a %dx%d texture rendered to after a recorded draw sampled it, frame %u mono "
                  "(hazard %u)", t->w, t->h, g.frameNo, s3d.hazard);
     }
+}
+
+/* Bytes of GPU commands this frame so far. citro3d's frame begin rewinds the buffer, and every split moves its start
+ * on: the fill is what has gone plus the current chunk. */
+static unsigned cmd_used_bytes(void)
+{
+    u32 *cb, size, off;
+    GPUCMD_GetBuffer(&cb, &size, &off);
+    return (GFX_CMDBUF_BYTES / 4u - size + off) * 4u;
+}
+
+/* PORT(stereo): before the replay, will the rest of the frame fit in the command buffer? The replay sends the
+ * recorded draws again from the same state, so it needs at most the commands the frame has sent so far (the live
+ * base pass, plus any render-to-texture and set-up the replay skips), and past those the margin, the painted clears
+ * and the largest UI pass seen. A frame that would not fit goes mono rather than reach GPUCMD_Add's svcBreak. */
+static int stereo_cmd_fits(void)
+{
+    u32 *cb, size, off;
+    GPUCMD_GetBuffer(&cb, &size, &off);
+    const unsigned left = (size - off) * 4u;
+    const unsigned need = cmd_used_bytes() + STEREO_CMD_MARGIN + s3d.clears * STEREO_CMD_PER_CLEAR + s3d.uiMax;
+    if (left >= need)
+        return 1;
+    if (s3d.cmdGuard++ == 0)
+        plat_log("gfx: stereo command buffer guard: frame %u needs %u bytes, %u left of %u: mono (logged once; the "
+                 "counter is in the stereo frames line)", g.frameNo, need, left, (unsigned)GFX_CMDBUF_BYTES);
+    return 0;
 }
 
 /* Present of a stereo frame, between the two resolves: the record again into the SS, with the left eye's uniform
@@ -1232,8 +1286,10 @@ static void stereo_replay(void)
 static void stereo_log_counters(const char *why)
 {
     plat_log("gfx: stereo %s: frames %u, record entries %u (max %u per frame), overflow %u, hazard %u, late %u, "
-             "forced clears %u, command buffer max %u bytes",
-             why, s3d.frames, s3d.entries, s3d.maxEntries, s3d.overflow, s3d.hazard, s3d.late, s3d.forced, s3d.cmdMax);
+             "forced clears %u, command buffer max %u bytes, command buffer guard %u, render-target switches %u, "
+             "UI pass max %u bytes",
+             why, s3d.frames, s3d.entries, s3d.maxEntries, s3d.overflow, s3d.hazard, s3d.late, s3d.forced, s3d.cmdMax,
+             s3d.cmdGuard, s3d.rtSwitches, s3d.uiMax);
 }
 
 /* After C3D_FrameEnd: the module's request lasts one frame. */
@@ -1248,6 +1304,7 @@ static void stereo_frame_end(void)
     s3d.want = 0;
     s3d.decided = s3d.on = s3d.mono = 0;
     s3d.n = 0;
+    s3d.clears = 0;
 }
 
 extern "C" void plat_gfx_stereo_scene(int mode)
@@ -1300,10 +1357,10 @@ static void stereo_dump(void)
             diff += l[i] != r[i];
     }
     plat_log("STEREO f=%u stereo=%d slider=%d diffpx=%u hashL=%016llx hashR=%016llx frames=%u overflow=%u hazard=%u "
-             "late=%u forced=%u maxentries=%u",
+             "late=%u forced=%u maxentries=%u cmdguard=%u rt=%u",
              frame, R != NULL, s3d.slider, diff, (unsigned long long)fnv64w((const uint32_t *)L, bytes / 4u),
              (unsigned long long)(R ? fnv64w((const uint32_t *)R, bytes / 4u) : 0), s3d.frames, s3d.overflow, s3d.hazard, s3d.late, s3d.forced,
-             s3d.maxEntries);
+             s3d.maxEntries, s3d.cmdGuard, s3d.rtSwitches);
     const unsigned k = s3d.dumpCount / (unsigned)s3d.dump;
     if (k > 8 && k % 64)
         return;
