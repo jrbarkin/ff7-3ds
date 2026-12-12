@@ -416,6 +416,49 @@ def main():
         check("perf_report: vblank-quantised session is not flagged", r.returncode == 0 and "DOUBLE PACER" not in r.stdout
               and "Pacing" in r.stdout, r.stdout + r.stderr)
 
+        # A session that flips pace=game -> pace=vblank: marker rows with note pace=<mode> split it, and each mode gets
+        # its own tables (perf_report) and checks (pacing_check; a pace=game segment is reported, not checked).
+        def pace_split_csv(name, first, second, steps_per_20=20):
+            def body(path):
+                with open(path) as fh:
+                    return [l for l in fh.read().splitlines() if l and not l.startswith("#")]
+            a_rows, b_rows = body(pacing_csv("ps_a.csv", first, True)), body(pacing_csv("ps_b.csv", second, True))
+            hdr = a_rows[0].split(",")
+            def shifted(line, dt):
+                f = line.split(",")
+                f[1] = str(int(f[1]) + dt)
+                if steps_per_20 != 20:
+                    f[hdr.index("steps")] = str(steps_per_20)
+                return ",".join(f)
+            def marker(t, note):
+                f = [""] * len(hdr)
+                f[0], f[1], f[2], f[3], f[hdr.index("note")] = "marker", str(t), first[0][0], "0", note
+                return ",".join(f)
+            lines = ["# console=New3DS", a_rows[0]] + a_rows[1:] + [marker(12, "pace=vblank")] + [shifted(l, dt) for dt in (12, 24) for l in b_rows[1:]]
+            path = os.path.join(tmp, name)
+            with open(path, "w") as fh:
+                fh.write("\n".join(lines) + "\n")
+            return path
+        split_ok = pace_split_csv("pace_split.csv", [("field", 33.3, 38.1, 4.5)], [("field", 33.3, 33.4, 4.0)])
+        r = run("perf_report.py", "--check", split_ok)
+        check("perf_report: pace markers split the session; the pace=game double pacer is expected", r.returncode == 0
+              and "=== pace=game: t=0..11 s" in r.stdout and "=== pace=vblank: t=12..35 s" in r.stdout
+              and "DOUBLE PACER: field" in r.stdout and "not a --check failure" in r.stdout, r.stdout + r.stderr)
+        r = run("pacing_check.py", "--steps", split_ok)
+        check("pacing_check: per-mode segments; only pace=vblank is checked, steps/s within 0.1%", r.returncode == 0
+              and "pace=game segment (t=0..11 s), not checked" in r.stdout and "pace=vblank segment (t=12..35 s)" in r.stdout
+              and "steps 29.940/s" in r.stdout, r.stdout + r.stderr)
+        split_bad = pace_split_csv("pace_split_bad.csv", [("field", 33.3, 33.4, 4.0)], [("field", 33.3, 38.1, 4.5)])
+        r = run("perf_report.py", "--check", split_bad)
+        check("perf_report: a double pacer in the pace=vblank segment fails --check", r.returncode == 2
+              and "DOUBLE PACER: field" in r.stdout, r.stdout + r.stderr)
+        r = run("pacing_check.py", split_bad)
+        check("pacing_check: a slow pace=vblank segment fails", r.returncode == 1 and "FAIL (below 97%)" in r.stdout, r.stdout + r.stderr)
+        r = run("pacing_check.py", "--steps", pace_split_csv("pace_split_steps.csv", [("field", 33.3, 38.1, 4.5)],
+                                                             [("field", 33.3, 33.4, 4.0)], steps_per_20=21))
+        check("pacing_check: --steps fails one catch-up step per 20 frames", r.returncode == 1
+              and "more than 0.1% off" in r.stdout, r.stdout + r.stderr)
+
         # luma_dump: a synthetic HOME Menu svcBreak panic is a system crash (exit 3); our own alignment data abort is
         # ours (exit 0); anything else is not a dump (exit 2). Layout as Luma 1.3 writes it.
         def luma(name, etype, regs, code_words, pname, title):

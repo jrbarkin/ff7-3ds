@@ -4100,12 +4100,12 @@ void __cdecl Menu_ThrottleFrameRate(GfxEngineContext *context)
     } frame; /* Stack frame layout: see FRAME UNION in lib/codegen.h. */
 
     frame.elapsed = 0.0;
+    plat_frame_target((int)g_MenuFrameDuration); /* PORT(pace): see platform.h */
     ReadTimestampCounter(&g_MenuFrameTimestamp);
     Sub64(&g_MenuFrameTimestamp, &g_MenuPrevFrameTimestamp, &frame.delta);
     frame.elapsed = CombineSplitValueToFloat(&frame.delta) - 274088.3;
-    plat_frame_target((int)g_MenuFrameDuration, 0); /* PORT(pace): see platform.h */
     if (!g_MenuFrameThrottleFlag) {
-        if (frame.elapsed <= g_MenuFrameDuration) {
+        if (plat_frame_paced() ? !plat_frame_late() : frame.elapsed <= g_MenuFrameDuration) { /* PORT(pace) */
             while (!plat_frame_paced() && frame.elapsed < g_MenuFrameDuration) { /* PORT(pace) */
                 ReadTimestampCounter(&g_MenuFrameTimestamp);
                 Sub64(&g_MenuFrameTimestamp, &g_MenuPrevFrameTimestamp, &frame.delta);
@@ -4115,7 +4115,6 @@ void __cdecl Menu_ThrottleFrameRate(GfxEngineContext *context)
             g_MenuDuration = 0.0;
         } else {
             g_MenuDuration = frame.elapsed - g_MenuFrameDuration;
-            plat_frame_target((int)g_MenuFrameDuration, 1); /* PORT(pace): overran */
             if (Menu_GetRequestedScreen()) {
                 g_MenuFrameThrottleFlag = 1;
             } else {

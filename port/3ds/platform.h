@@ -62,15 +62,19 @@ void plat_input_poll(void);
  * "input: ASSERT FAILED ..." line, which every harness run fails on (report.json game_asserts). */
 void plat_note_present(void);
 void plat_note_input_poll(void);
+/* plat_input_poll calls so far: one per main-loop iteration (a game frame), whether or not it presents. */
+unsigned plat_input_poll_count(void);
 /* PORT(pace): one frame pacer (gfx_c3d.cpp; docs/performance-logging.md "Frame pacing"). The converted game limiters
- * (battle, both field throttles, menu) call plat_frame_target with their frame target in tick units
- * (svcGetSystemTick, the decomp's tscFrequency), and again with overran = 1 in the branch where the frame already
- * took longer than the target; overran stays set until the present. With pace=vblank plat_frame_paced() returns 1:
- * the limiters skip their busy-wait (their overrun and carry bookkeeping still runs) and gfxn_present waits for
- * N = round(target / vblank) vblanks on a grid. With pace=game (the default) it returns 0 and nothing changes.
+ * (battle, both field throttles, menu) call plat_frame_target first, with their frame target in tick units
+ * (svcGetSystemTick, the decomp's tscFrequency); it counts for the present of the same game frame only. With
+ * pace=vblank plat_frame_paced() returns 1: the limiters skip their busy-wait, take their overrun branch (the
+ * decomp's catch-up step next frame) only when plat_frame_late() returns 1 (the pacer has a whole N vblanks lost;
+ * each 1 grants one step), and gfxn_present waits for N = round(target / vblank) vblanks on a grid. With pace=game
+ * (the default) plat_frame_paced() returns 0, plat_frame_late() is not called, and nothing changes.
  * Integers only: the decomp calls these (hard-float ABI, tools/proto_abi_check.py). */
-void plat_frame_target(int ticks, int overran);
+void plat_frame_target(int ticks);
 int plat_frame_paced(void);
+int plat_frame_late(void);
 /* shell_registry.c: registry value "Pace" (Graphics key, REG_DWORD) 1 starts in pace=vblank; absent or 0: pace=game. */
 int plat_config_pace(void);
 
@@ -184,6 +188,7 @@ struct PerfScope {
 #define plat_perf_tex_mem(d) ((void)0)
 #define plat_perf_note_sd(b, t) ((void)0)
 #define plat_perf_marker() ((void)0)
+#define plat_perf_pace_marker(v) ((void)0)
 #define plat_perf_movie_active(a) ((void)0)
 #else
 /* Top of every main-loop iteration: closes the previous frame, aggregates, flushes every 5 s. */
@@ -199,6 +204,7 @@ void plat_perf_tex_mem(int32_t delta_bytes); /* texture memory created (+) or fr
 /* One SD read. Any thread. */
 void plat_perf_note_sd(uint32_t bytes, uint32_t ticks);
 void plat_perf_marker(void);                 /* "this felt slow" (L+R+SELECT and the bottom-screen Mark button) */
+void plat_perf_pace_marker(int vblank);      /* a marker row with note "pace=vblank" or "pace=game" (gfx_c3d.cpp) */
 void plat_perf_movie_active(int active);     /* tags frames as context "movie" */
 #endif
 
