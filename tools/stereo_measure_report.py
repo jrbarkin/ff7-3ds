@@ -10,7 +10,7 @@ import sys
 def last_lines(path):
     keep = {}
     for line in open(path, errors="replace"):
-        m = re.search(r"\b(SM|SMZ|SMF|SMT|SMVRAM)\b (.*)", line)
+        m = re.search(r"\b(SM|SMZ|SMF|SMT|SMTILE|SMVRAM)\b (.*)", line)
         if not m:
             continue
         tag, rest = m.groups()
@@ -19,6 +19,8 @@ def last_lines(path):
             key = (tag, f.get("cls"), f.get("tex"), f.get("ztest"), f.get("blend"), f.get("box16"), f.get("z"))
         elif tag == "SMT":
             key = (tag, f.get("field"), rest.split()[0] if "field" not in f else "")
+        elif tag == "SMTILE":
+            key = (tag, f.get("field"), f.get("layer"))
         elif tag == "SMVRAM":
             key = (tag,)
         else:

@@ -20,7 +20,24 @@ static const char *const k_cls[C_N] = {"field", "battle", "world", "menu", "mini
 /* z/w category of a base draw */
 enum { Z_PERSP, Z_BG, Z_FLAT, Z_TAGGED, Z_N };
 static const char *const k_cat[Z_N] = {"persp", "bg", "flat_untagged", "tagged_flat"};
-enum { NB = 102 }; /* 100 bins over 0..1, then z<0, then z>1 */
+/* z bins: 90 of 0.01 over 0..0.9, then 100 of 0.001 over 0.9..1 (Stage 5c.0: the field's depth lives in the last
+ * 10%), then z<0, then z>1 */
+enum { NB = 192, NB_FINE = 90 };
+static int zbin(float z)
+{
+    if (z < 0.0f)
+        return NB - 2;
+    if (z > 1.0f)
+        return NB - 1;
+    if (z < 0.9f)
+        return (int)(z * 100.0f);
+    const int b = NB_FINE + (int)((z - 0.9f) * 1000.0f);
+    return b > NB - 3 ? NB - 3 : b;
+}
+static float zbin_mid(int i)
+{
+    return i < NB_FINE ? ((float)i + 0.5f) / 100.0f : 0.9f + ((float)(i - NB_FINE) + 0.5f) / 1000.0f;
+}
 
 struct FlatKey {
     int cls, tw, th, tfmt, zTest, blend, bx0, by0, bx1, by1, zq;
@@ -51,6 +68,10 @@ static struct {
     unsigned branch[NFIELD][6];
     int branchField[NFIELD], nBranchField;
     unsigned branchAll[6];
+    /* Stage 5c.0: emitted background tiles per field and layer (1..4), binned by z like the draws */
+    int tileLayer, tileField[NFIELD], nTileField, tileChanged[NFIELD];
+    unsigned tileHist[NFIELD][4][NB], tileN[NFIELD][4];
+    int tileMin[NFIELD][4], tileMax[NFIELD][4];
 } S;
 
 static int classify(int *fieldId)
@@ -90,6 +111,31 @@ extern "C" void gfxn_sm_branch(int b)
     S.branch[i][b]++;
 }
 
+extern "C" void gfxn_sm_tile_layer(int layer) { S.tileLayer = layer; }
+
+extern "C" void gfxn_sm_tile(int zMicro)
+{
+    int f, i;
+    const int l = S.tileLayer - 1;
+    classify(&f);
+    if (l < 0 || l > 3)
+        return;
+    for (i = 0; i < S.nTileField && S.tileField[i] != f; i++) {}
+    if (i == S.nTileField) {
+        if (i == NFIELD)
+            return;
+        S.tileField[i] = f;
+        S.nTileField++;
+    }
+    if (!S.tileN[i][l] || zMicro < S.tileMin[i][l])
+        S.tileMin[i][l] = zMicro;
+    if (!S.tileN[i][l] || zMicro > S.tileMax[i][l])
+        S.tileMax[i][l] = zMicro;
+    S.tileN[i][l]++;
+    S.tileHist[i][l][zbin((float)zMicro / 1000000.0f)]++;
+    S.tileChanged[i] = 1;
+}
+
 void sm_init(void)
 {
     S.vramInit = S.vramMin = vramSpaceFree();
@@ -104,6 +150,7 @@ void sm_frame_begin(void)
     S.firstOp = 0;
     S.layer = 0;
     S.bg = 0;
+    S.tileLayer = 0;
 }
 
 static void first_op(int kind)
@@ -143,13 +190,15 @@ static int cat_of(const GfxnVertex *v, int nv)
 {
     if (S.layer)
         return Z_TAGGED;
+    if (S.bg)
+        return Z_BG; /* Stage 5c.0: inside the background marks a page batch is "bg" even when its tiles mix depths */
     int flat = 1;
     for (int i = 0; i < nv && flat; i++)
         if (fabsf(v[i].w - 1.0f) > 1e-3f || fabsf(v[i].z - v[0].z) > 1e-6f)
             flat = 0;
     if (!flat)
         return Z_PERSP;
-    return S.bg ? Z_BG : Z_FLAT;
+    return Z_FLAT;
 }
 
 static void note_flat(const GfxnState *st, const GfxnVertex *v, int nv, int tw, int th, int tfmt, double area)
@@ -238,10 +287,7 @@ void sm_draw(const GfxnState *st, int prim, const GfxnVertex *v, int nv, const u
         if (ar <= 0)
             continue;
         const float z = (a->z / a->w + b->z / b->w + d->z / d->w) * (1.0f / 3.0f);
-        int bin = z < 0.0f ? 100 : z > 1.0f ? 101 : (int)(z * 100.0f);
-        if (bin == 100 && z >= 0.0f)
-            bin = 99;
-        S.hist[c][cat][bin] += ar;
+        S.hist[c][cat][zbin(z)] += ar;
         S.area[c][cat] += ar;
         S.nTri[c][cat]++;
         drawArea += ar;
@@ -256,9 +302,9 @@ static float pct(const double *h, double total, double p)
     for (int i = 0; i < NB; i++) {
         acc += h[i];
         if (acc >= want) {
-            if (i == 100) return -1.0f;
-            if (i == 101) return 2.0f;
-            return (float)(i + 0.5) / 100.0f;
+            if (i == NB - 2) return -1.0f;
+            if (i == NB - 1) return 2.0f;
+            return zbin_mid(i);
         }
     }
     return 2.0f;
@@ -281,7 +327,7 @@ static void report(void)
             if (S.area[c][z] <= 0)
                 continue;
             const double *h = S.hist[c][z];
-            plat_log("SMZ cls=%s cat=%s area=%.0f tri=%u p10=%.3f p25=%.3f p50=%.3f p75=%.3f p90=%.3f", k_cls[c], k_cat[z],
+            plat_log("SMZ cls=%s cat=%s area=%.0f tri=%u p10=%.4f p25=%.4f p50=%.4f p75=%.4f p90=%.4f", k_cls[c], k_cat[z],
                      S.area[c][z], S.nTri[c][z], pct(h, S.area[c][z], 0.10), pct(h, S.area[c][z], 0.25), pct(h, S.area[c][z], 0.50),
                      pct(h, S.area[c][z], 0.75), pct(h, S.area[c][z], 0.90));
         }
@@ -291,7 +337,7 @@ static void report(void)
             for (int i = 0; i < NB; i++)
                 h[i] = S.hist[c][Z_PERSP][i] + S.hist[c][Z_BG][i];
             if (tot > 0)
-                plat_log("SMZ cls=%s cat=scene area=%.0f tri=%u p10=%.3f p25=%.3f p50=%.3f p75=%.3f p90=%.3f", k_cls[c], tot,
+                plat_log("SMZ cls=%s cat=scene area=%.0f tri=%u p10=%.4f p25=%.4f p50=%.4f p75=%.4f p90=%.4f", k_cls[c], tot,
                          S.nTri[c][Z_PERSP] + S.nTri[c][Z_BG], pct(h, tot, 0.10), pct(h, tot, 0.25), pct(h, tot, 0.50),
                          pct(h, tot, 0.75), pct(h, tot, 0.90));
         }
@@ -323,6 +369,27 @@ static void report(void)
     for (int i = 0; i < S.nBranchField; i++)
         plat_log("SMT field=%d lt1=%u le_thr4=%u ge4095=%u outrange=%u projected=%u", S.branchField[i], S.branch[i][0], S.branch[i][1],
                  S.branch[i][2], S.branch[i][3], S.branch[i][4]);
+    /* SMTILE: per field and layer, the emitted tiles (one per tile per frame), the z range (exact), the percentiles
+     * (bin middles), and how many z bins hold a tile (0.01 wide below 0.9, 0.001 above) */
+    for (int i = 0; i < S.nTileField; i++) {
+        if (!S.tileChanged[i])
+            continue;
+        S.tileChanged[i] = 0;
+        for (int l = 0; l < 4; l++) {
+            unsigned bins = 0;
+            double h[NB];
+            for (int b = 0; b < NB; b++) {
+                h[b] = S.tileHist[i][l][b];
+                bins += S.tileHist[i][l][b] != 0;
+            }
+            if (!S.tileN[i][l])
+                continue;
+            const double n = S.tileN[i][l];
+            plat_log("SMTILE field=%d layer=%d n=%u bins=%u min=%.6f p10=%.4f p25=%.4f p50=%.4f p75=%.4f p90=%.4f max=%.6f",
+                     S.tileField[i], l + 1, S.tileN[i][l], bins, S.tileMin[i][l] / 1e6, pct(h, n, 0.10), pct(h, n, 0.25),
+                     pct(h, n, 0.50), pct(h, n, 0.75), pct(h, n, 0.90), S.tileMax[i][l] / 1e6);
+        }
+    }
     plat_log("SMVRAM init_free=%u min_free=%u cmd_hw_all=%u", S.vramInit, S.vramMin, S.cmdHwAll);
 }
 

@@ -513,7 +513,7 @@ def main():
         # both disparities within 1 px; a probe that expects the wrong D, and a UI band that differs, must fail.
         import random
 
-        def stereo_run(name, probe_d, diffui):
+        def stereo_run(name, probe_d, diffui, ghost=0):
             rng = random.Random(7)
             bg = [[rng.randrange(256) for _ in range(400)] for _ in range(240)]
             objs = [((60, 40, 140, 120), 6), ((200, 30, 300, 110), -4)]
@@ -528,6 +528,10 @@ def main():
                     for y in range(y0, y1):
                         for x in range(x0, x1):
                             img[y][x + e * d // 2] = t[y - y0][x - x0]
+                if ghost and e == 1:  # a band of the right eye that matches nothing in the left eye (a halo)
+                    for y in range(150, 150 + ghost):
+                        for x in range(60, 360):
+                            img[y][x] = 255 if (x // 3 + y) % 2 else 0
                 buf = bytearray(240 * 400 * 4)
                 for y in range(240):
                     for x in range(400):
@@ -553,6 +557,9 @@ def main():
         r = run("stereo_check.py", stereo_run("st_bad_d", 2.0, 0), "--min-probes", "2")
         check("stereo_check: a probe 4 px off its expected disparity fails", r.returncode == 1 and "OFF BY" in r.stdout,
               r.stdout + r.stderr)
+        r = run("stereo_check.py", stereo_run("st_ghost", 6.0, 0, ghost=4), "--min-probes", "2")
+        check("stereo_check: a 4-row band of the right eye that the left eye lacks fails the halo metric",
+              r.returncode == 1 and "OVER" in r.stdout and "halo:" in r.stdout, r.stdout + r.stderr)
         r = run("stereo_check.py", stereo_run("st_bad_ui", 6.0, 12), "--min-probes", "2")
         check("stereo_check: a UI band that differs between the eyes fails", r.returncode == 1 and "UI band differs" in r.stdout,
               r.stdout + r.stderr)

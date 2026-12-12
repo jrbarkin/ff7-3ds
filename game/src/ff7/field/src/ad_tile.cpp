@@ -7,6 +7,12 @@
 // Also: Manages the field's texture pages and background layers: invalidates and creates page
 //   batches, draws page ranges and the background layers, and keeps the projection offset in step
 //   with the camera.
+#ifdef STEREO_MEASURE /* PORT(stereo): Stage 5c.0, which layer the next tiles belong to (port/3ds/stereo_measure.cpp) */
+#include "gfx_native.h"
+#define SM_TILE_LAYER(n) gfxn_sm_tile_layer(n)
+#else
+#define SM_TILE_LAYER(n) ((void)0)
+#endif
 #include "ff7/types/field.h"
 #include "lib/api/graphics.h"
 #include "lib/types/graphics.h"
@@ -505,6 +511,7 @@ int __cdecl Field_CreateTexturePages(struct GfxEngineContext *ctx, PfileLoadOpti
 // FUNCTION: FF7 0x0064060d
 int __cdecl Field_DrawBackgroundLayer2DoubledQuads(short cameraX, short cameraY)
 {
+    SM_TILE_LAYER(2);
     short posX;
     GfxEngineContext *context;
     float texU;
@@ -539,6 +546,7 @@ int __cdecl Field_DrawBackgroundLayer2DoubledQuads(short cameraX, short cameraY)
 // FUNCTION: FF7 0x0064085c
 int __cdecl Field_DrawBackgroundLayer2(short cameraX, short cameraY)
 {
+    SM_TILE_LAYER(2);
     short xPos;
     short yOrigin;
     short xBase;
@@ -583,6 +591,7 @@ int __cdecl Field_DrawBackgroundLayer2(short cameraX, short cameraY)
 // FUNCTION: FF7 0x00640c49
 int __cdecl Field_DrawBackgroundLayer1(short cameraX, short cameraY)
 {
+    SM_TILE_LAYER(1);
     short xPos;
     short yOrigin;
     short xBase;
@@ -668,6 +677,7 @@ int __cdecl Field_DrawBackgroundLayers(short cameraX, short cameraY)
 // FUNCTION: FF7 0x00640f95
 int __cdecl Field_DrawBackgroundLayer3(short cameraX, short cameraY)
 {
+    SM_TILE_LAYER(3);
     short xPos;
     short yOrigin;
     short xBase;
@@ -736,6 +746,7 @@ int __cdecl Field_DrawBackgroundLayer3(short cameraX, short cameraY)
 // FUNCTION: FF7 0x00641358
 int __cdecl Field_DrawBackgroundLayer4(short viewX, short viewY)
 {
+    SM_TILE_LAYER(4);
     short tileX;
     short screenOfsX;
     short offsetY;

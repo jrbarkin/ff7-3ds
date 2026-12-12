@@ -2,7 +2,8 @@
 
 Stereo 3D is being built in stages. **Stage 5b**, which is what this build has, gives battles real depth: each eye's
 scene moves by a disparity that follows the depth buffer's z, and the UI stays at the screen plane, the same in both
-eyes. Stage 5a drew both eyes with zero disparity to prove the second eye; that is still there as a debug setting.
+eyes. **Stage 5c** gives fields the same depth when `StereoField` is 1 (off by default; see "Fields" below).
+Stage 5a drew both eyes with zero disparity to prove the second eye; that is still there as a debug setting.
 Stereo is off by default. The code is in `port/3ds/gfx_c3d.cpp` and `port/shaders/gfx_stereo.v.pica`, marked
 `PORT(stereo)`.
 
@@ -16,7 +17,7 @@ value is 8 hex digits, little endian (`01000000` = 1, `64000000` = 100).
 |---|---|
 | `Stereo` | 1 sets stereo up at boot. Absent or 0 (the default): off, and the port is exactly as it was. |
 | `StereoStrength` | 1 = low, 2 = normal (the default), 3 = high: 0.5, 1 and 1.5 times the depth. The 3D slider scales it. |
-| `StereoField` | 1 also lets fields ask for stereo. Off by default (see "Which frames" below). |
+| `StereoField` | 1 also gives fields depth (Stage 5c). Absent or 0 (the default): fields stay mono. See "Fields" below. |
 | `StereoDebug` | 1 = `zero`: both eyes with zero disparity (Stage 5a's check). 2 = `noscene`: only the flat layer (see "Depth") is drawn, in both eyes, so L == R everywhere unless something flat got shifted. Absent or 0: depth. |
 | `StereoSlider` | 0..100 replaces the 3D slider (for scenarios). Absent: the console's slider (`osGet3DSliderState`). |
 | `StereoDump` | N > 0, GFX_TRACE builds only: every Nth frame of a scene that asked for stereo, check and save both eyes (see "Checks" below). This works with stereo off too, as the mono reference. |
@@ -45,12 +46,12 @@ as mono and libctru shows the left image to both eyes. With the slider at 0, the
 
 The hooks:
 - **battle:** `Battle_ModuleFrame`, so battles are the first mode with stereo;
-- **field:** `Field_RenderModels`, skipped while a movie plays, and ignored unless `StereoField` is 1. Field stereo
-  is off by default because Stage 5.0 measured the field's background tiles only at z < 0.01 or at 0.9999, while
-  models sit at 0.89-0.99. 5b has to sort out that depth conflict first. **The hook comes too late:** every field
-  frame has cleared and drawn its background before `Field_RenderModels` asks, so with `StereoField=1` no field
-  frame becomes stereo and the `late` counter climbs once per field frame (2939 in a `to_md1_1` run). 5b has to
-  move the request ahead of the field's first clear.
+- **field** (only with `StereoField=1`): `Field_ModuleFrame` and `Field_ModuleCatchUpFrame` (`ad_app.cpp`), after
+  `Field_UpdateLogic` returns 0 and before the frame's `GfxClearAllCall`, and in their map reload path before the
+  clear that follows `Field_PresentEngineFrame`. That clear starts the frame that the new map's first module frames
+  draw into (the map's first frames don't present). Each request is skipped while a movie plays, which a script can
+  start during the update. Stage 5b asked in `Field_RenderModels`, after the field's first clear, so no field frame
+  ever became stereo (`late` 2939 in a `to_md1_1` run).
 
 Menus, movies, the battle swirl, the minigames and the world map never ask for stereo.
 
@@ -87,8 +88,8 @@ what a mono frame would show.
 All three counters must read 0.
 
 **Command buffer size.** `C3D_Init` keeps its 512 KiB buffer (`GFX_CMDBUF_BYTES`, in linear memory, not VRAM). The
-largest stereo frame is about 80 KB and the largest mono frame (Stage 5.0) 80 KB, so the guard has 6x headroom
-today; a mono frame that fits 512 KiB with room for its own UI would fit a stereo frame in 1 MiB. Growing it would
+largest stereo frame is about 150 KB (a field frame, Stage 5c) and the largest mono frame (Stage 5.0) 80 KB, so the
+guard has 3.5x headroom today; a mono frame that fits 512 KiB with room for its own UI would fit a stereo frame in 1 MiB. Growing it would
 cost 512 KiB of linear memory against at least 22,885 KB free in the Stage 5a perf CSVs (`linear_free_kb`), so it is
 cheap if the guard counter ever reads above 0 in play; until then it stays as it was, and stereo off is unchanged.
 A debug build proves the guard: `EXTRA_DEFS="... -DGFX_CMDBUF_BYTES=0x10000"` (64 KiB) fits every mono frame of
@@ -138,6 +139,8 @@ the same in L and R. These are flat:
 - **The battle UI.** `Battle_ModuleFrame` brackets its whole UI pass loop with `plat_gfx_layer(1)` and
   `plat_gfx_layer(0)` (`platform.h`): the lower HUD band, the command menu and message windows, and
   `Battle_DrawUiLists`. A bracket ends at the present at the latest.
+- **The field's UI.** `Field_RenderModels` (`field_engine_model_anim.cpp`) brackets the hand cursor, the four splash
+  batches, the fade overlay and the message windows.
 - **Screen overlays** (a driver rule): a draw whose every vertex has w = 1 and the same z, at or below 0.1. In
   battles these are the screen-sized effect overlays at z = 0 (the intro, magic), the fades and flashes (640x320 at
   z = 0), the damage numbers and the red target marker (`BattleFx_SubmitScreenTexturedQuad`, z = 0.1), and the
@@ -156,7 +159,38 @@ The `frames end` line counts flat draws by bracket, by the screen-overlay rule a
 also counts `untagged w=1 quads`: draws left in the scene with w = 1 and one z at every vertex, which is what UI
 outside the brackets would look like (none in the battle runs).
 
-**Fields** stay off (see "Which frames"), and the world map never asks for stereo.
+In fields, the screen-overlay rule also catches the page batches of front tiles, whose every tile sits at z = 0.0001
+or 0.001 (see "Fields"). They stay flat, which is where the field's Dn = 0 puts them anyway. The world map never asks
+for stereo.
+
+## Fields (Stage 5c)
+
+**Where the depth comes from.** Every background tile is a 16x16 quad with one z at its four vertices and w = 1, and
+that z is what the depth test uses against the models. The field file gives each sorted (layer 2) tile its own
+projected depth, on the models' z scale, so the eye shift needs nothing new for fields: each tile moves by its own
+z. The base layer (layer 1) is drawn at the constant 0.9997. Layers 3 and 4 take one z per layer from
+`Field_ComputeTileDepthZ`; no scenario reaches a field that has them. Stage 5.0 read the tiles as "two depths" only
+because it binned z in steps of 0.01 and counted a page batch as background only when all its tiles shared one z.
+
+**The look.** With zc 0.935, K 66.7, Dn 0 and Df 4 (the table in "Depth"), a field is a diorama:
+- the base layer, the back tiles (about 0.9985) and the backdrop all land at +Df, 4 px behind the screen at full
+  slider. **The floor is part of the base layer**, so it sits at the backdrop, and a character standing near the
+  camera has its feet up to 4 px in front of the floor under it. That limit is inherent (the base layer has no
+  depth) and bounded by Df;
+- front tiles (z 0.0001 and 0.001, props that are always in front) land at the screen plane, level with the nearest
+  characters (both clamp to 0). Nothing comes out of the screen (Dn = 0);
+- models and mid-depth tiles land in between, in the same order as the depth test.
+
+**Halo edges.** A layer-2 tile is an alpha-tested cut-out over the base layer. Shifting them by different amounts
+uncovers a strip along the cut-out's edge, at most s * Df / 2 px wide in each eye. Where the base layer paints
+something else under the cut-out, the strip shows it. In md1stin it shows pure green (0, 255, 0) pixels that a mono
+frame never shows, as thin lines along the train's outline. That view measures 0.54% halo pixels (the gate's limit is
+0.5%; see "Checks"), the other field views less. A fix would draw each layer-2 tile a second time at the base
+layer's shift, just in front of the base layer, so a strip shows the tile's own pixels instead; that is not built.
+
+**One zc.** zc is global for fields. md1stin's mid-depth tiles sit near 0.92-0.98, but md1_1's sit at 0.988-0.991,
+so its action crowds into 3.5-4 px. A zc per field, computed at runtime from that field's own tile z, would spread
+it; it is not built until the hardware review asks.
 
 ## Cost
 
@@ -173,13 +207,18 @@ next frame begin. They still hold the presented frame at that point. It then log
 
 ```
 STEREO f=<frame> stereo=<0|1> slider=<0..100> diffpx=<pixels where L != R> hashL=<fnv64> hashR=<fnv64> frames=... overflow=... hazard=... late=... forced=... maxentries=... cmdguard=... rt=... debug=<StereoDebug> strength=<1..3> diffui=<pixels where L != R in the UI band> flat=<bracket>/<full viewport>/<overlay> untagged=...
+STEREOM f=<frame> mode=<1 battle | 2 field>
 STEREOP f=<frame> s=... k=... zc=... dn=... df=... n=<probes> x0,y0,x1,y1,D ...
 ```
 
 `diffui` covers game rows 332 to 479 (top-screen rows 166 to 239), the battle's UI band below the 332-row scene
 viewport. The `STEREOP` line lists up to 8 disparity probes for a stereo frame: the largest opaque, textured scene
 draws whose expected D varies by at most 1 px across their vertices. Each gives its box in top-screen pixels (x 40
-to 359 is the game area) and the middle of that D range.
+to 359 is the game area) and the middle of that D range. A field frame's probes are different, because a page batch
+mixes tiles at several depths and a cut-out tile hides the base layer under it: a field probe is a run of
+consecutive triangles of one draw whose D stays within 0.5 px, kept when it is opaque and nearer runs and flat draws
+cover at most a fifth of its box, and picked per band (3 at the far clamp, 2 at the screen plane, 3 between). They
+are worked out only for the frames that get dumped.
 
 It also writes `sdmc:/3ds/ff7-3ds/stereo/<frame>-L.bin` and `-R.bin` (240x400 RGBA8 in the GPU's tiled layout) for
 the first 16 dumps and every 64th after that, and `tools/azahar_run.py` copies them into `RUN/stereo/`. A mono
@@ -198,10 +237,16 @@ Azahar's window shows the left eye (`mono_render_option=0`). Azahar's `factor_3d
 
 `tools/stereo_check.py RUN --mono MONO_RUN` is the gate. The `debug` field tells it the mode:
 - `StereoDebug=1` (zero) and `2` (noscene): L == R in every stereo dump (`diffpx=0`).
-- depth (`StereoDebug` absent): the UI band is the same in both eyes in every stereo dump (`diffui=0`), and some dump
-  differs. Each probe of a dump whose eyes were saved is block matched: 8x8 blocks of the left eye inside the box,
+- depth (`StereoDebug` absent): the UI band is the same in both eyes in every battle stereo dump (`diffui=0`; a field
+  draws its scene in those rows), and some dump differs. Each probe of a dump whose eyes were saved is block matched: 8x8 blocks of the left eye inside the box,
   searched along x in the right eye within 24 px, refined to sub-pixel, and the median over the textured blocks
-  must be within 1 px of the probe's D. At least 5 probes (`--min-probes`) must be measured.
+  must be within 1 px of the probe's D. At least 5 probes (`--min-probes`) must be measured. The probes are also
+  counted by band: at the far clamp (s * Df), at the screen plane, and between.
+- depth, halo: in each saved dump, a game-area pixel of the left eye is a halo pixel when no right-eye pixel in the
+  frame's disparity band (from -s * Dn - 1 to s * Df + 1 px) is within 24 luma levels of it. A correct pair has such
+  pixels only where one eye sees what the other doesn't. They must stay at or below 0.5% of the game area
+  (`--halo-max`) in every dump.
+- `--mode 1` or `--mode 2` checks only the battle or the field dumps.
 - In every mode, overflow, hazard, late and the command buffer guard must read 0. `MONO_RUN` is the same scenario with stereo off and the same `StereoDump`. The k-th
 dump of each run is the same game frame until an input lands on a different frame, so the check counts the leading
 dumps where L == mono. It fails if L differs from mono while R (the live pass) still matches it. Use `StereoDump=1`
@@ -229,7 +274,13 @@ and `first_battle_vblank.json`: in `pace=game` a battle runs catch-up steps when
   rule catches first.
 - **Damage numbers and the target marker** are flat by the screen-overlay rule (its counter rises through the
   battle), but no saved dump has been looked at with one on screen.
-- **Field stereo** has never drawn a frame (the late hook above), so L == R in fields is unchecked.
+- **Fields on hardware.** Comfort, the field values and the halo lines wait for the owner's review (5c.4).
+- **Field probes on models.** Every measured field probe is a tile run (the base layer, front tiles, mid-depth
+  tiles). No model probe was measured: the field models are small, mostly untextured, and their boxes hold the
+  background around them. Models share the tiles' z scale and the depth test, so they follow the same formula.
+- **Layers 3 and 4** (one z per layer from `Field_ComputeTileDepthZ`): no scenario reaches a field that has them.
+- **Front tiles in noscene.** `StereoDebug=2` still draws the front tiles that the screen-overlay rule keeps flat, in
+  both eyes; it is still L == R.
 - The forced clear has never fired. Every stereo battle frame in the Azahar runs started with a clear (`forced
   clears 0`), although Stage 5.0 counted 81 battle frames that start with a draw. Those frames may come from code
   that runs before the battle module asks for stereo, or from outside `Battle_ModuleFrame`.
@@ -285,3 +336,23 @@ Stereo off can't be compared pixel for pixel with Stage 5a across builds: runs o
 battle on different frames (3595 to 3633), and two builds' dumps have no image in common. With `Stereo` absent the
 stereo code doesn't run: no stereo shader is loaded, every frame binds `gfx.v.pica`, and no layer test or uniform
 change happens.
+
+## Stage 5c results (Azahar, 2026-12-12)
+
+Field runs use `to_md1_1` with `Stereo=1` and `StereoField=1`, a GFX_TRACE build (`EXTRA_DEFS="-DPERF_DETAIL
+-DGFX_TRACE"`), `StereoDump=20` and the slider at 100, unless a row says otherwise. `to_md1_1` also has a battle,
+whose frames are stereo too. Every scenario run passed (report `ok`).
+
+| check | result |
+|---|---|
+| tile depth (`-DGFX_TRACE -DSTEREO_MEASURE`, the 5c.0 measurement) | md1stin's layer-2 tiles: z from 0.001 to 0.9985, median 0.9185, 75th percentile 0.9585, 5 distinct bins; md1_1's: 0.0001 to 0.9985, 75th percentile 0.9885, 7 bins. Layer 1 is 0.9997 in both. No layer 3 or 4 tiles and no `Field_ComputeTileDepthZ` calls. The field scene's 25th percentile reads 0.9295 (5.0: 0.915-0.935), so zc stays 0.935 |
+| hook | `late` 0 over the whole run; 2,840 field frames are stereo before the battle. The first build still had `late` 3 at the map change (md1stin to md1_1); the request in the reload path fixed it |
+| depth | 225 stereo dumps (200 field, 25 battle), all differ between the eyes; the battle UI band is the same in all 25. 26 probes measured, all within 1 px (worst 0.12 px): 19 at the far clamp (4.00 px), 1 at the screen plane (expected 0.08, measured 0.07), 6 between (mid-depth tiles, expected 2.90, measured 2.99 to 3.02) |
+| halo | **fails**: worst 0.540% of the game area (limit 0.5%), in 2 of 19 saved dumps, both the same md1stin view (0.540% and 0.524%; the green lines in "Fields"). The battle's worst is 0.113% |
+| zero (`StereoDebug=1`) | 231 stereo dumps, field and battle, L == R in all |
+| noscene (`StereoDebug=2`) | 238 dumps of `to_md1_1` and 672 field dumps of `text_dialogue` (`StereoDump=4`), L == R in all. The saved `text_dialogue` dumps hold a message window, drawn the same in both eyes |
+| slider at 0 | 235 dumps, no stereo frames and no record entries |
+| counters | overflow, hazard, late, forced clears and the command buffer guard at 0 in every run; at most 190 record entries per frame |
+| cost, `pace=vblank` (PERF_DETAIL), field stereo on | fields 29.92 fps, battles 14.96 (`pacing_check` passes); field render 4.23 ms per frame; at most 149,704 bytes of commands per frame (3.5x headroom in 512 KiB) |
+| battle, unchanged | `first_battle_vblank` without `StereoField`: 21 stereo dumps, UI band the same in all, 17 probes within 1 px (worst 0.19 px, as in 5b), halo 0.113% |
+| exit, field stereo on (PERF_DETAIL, slider 100) | `quit_battle`: 2,905 stereo field frames, then the quit lands in a stereo battle; `shutdown: complete`, `exit_check` passes. `quit_title` passes `exit_check`. `quit_menu` reaches the menu through a stereo field and logs `shell: Quit opens the HOME Menu`; as in 5a, Azahar has no HOME Menu to close, so it never logs `shutdown: complete` and `exit_check` can't pass there |

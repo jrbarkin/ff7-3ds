@@ -1,21 +1,29 @@
 #!/usr/bin/env python3
 """Stereo gate for a StereoDump run (docs/stereo.md "Checks").
 
-Usage: stereo_check.py RUN [--mono MONO_RUN] [--min-probes N]
+Usage: stereo_check.py RUN [--mono MONO_RUN] [--min-probes N] [--mode 1|2] [--halo-tol N] [--halo-max PCT]
+
+--mode keeps only the battle (1) or field (2) dumps (the STEREOM line of each dump).
 
 RUN (a run directory or its ff7.log) comes from a GFX_TRACE build with Stereo=1 and StereoDump=N. The STEREO lines
 say which StereoDebug mode the run used (debug=..., absent in Stage 5a logs, which were all zero disparity):
 
 - debug=1 (zero) and debug=2 (noscene): every stereo dump must have L == R byte for byte (diffpx=0). In noscene
   only the flat layer is drawn, so this is the "UI identical in both eyes" check for the whole frame.
-- debug=0 (depth): the battle UI band (game rows 332..479, diffui) must be the same in both eyes in every stereo
-  dump, some dump must differ somewhere (depth is drawn at all), and the disparity probes must match. Each STEREOP
+- debug=0 (depth): the battle UI band (game rows 332..479, diffui) must be the same in both eyes in every battle
+  stereo dump (STEREOM mode=1; a field draws its scene in those rows), some dump must differ somewhere (depth is drawn at all), and the disparity probes must match. Each STEREOP
   line lists probes (a box in top-screen pixels and the D the formula expects from the draw's z). For every dump
   whose two eyes were saved (RUN/stereo/<frame>-L.bin and -R.bin, 240x400 RGBA8 in the GPU's tiled layout), each
   probe is block matched: 8x8 blocks of the left eye inside the box, searched along x in the right eye within
   +-24 px, sub-pixel by a parabola through the best three, and the probe's disparity is the median over its
   textured blocks. Every measured probe must be within 1 px of its expected D, and at least --min-probes (default
-  5) must be measured.
+  5) must be measured. The probes are also counted by band: at the far clamp (D = s*Df, the field's base layer and
+  backdrop), at the screen plane (D = 0), and between.
+- depth, halo: in every dump whose eyes were saved, a game-area pixel of the left eye is a halo pixel when no pixel
+  of the right eye in the frame's disparity band (x + d, d from -s*Dn - 1 to s*Df + 1, from the STEREOP line) is
+  within --halo-tol (default 24) luma levels of it. A correct pair only shows such pixels where one eye sees what
+  the other doesn't, a strip at most s*(Dn + Df) wide along depth edges. Each dump's halo pixels must stay at or
+  below --halo-max (default 0.5) percent of the game area.
 
 In every mode the counters at the last line must read overflow=0 hazard=0 late=0, and cmdguard=0.
 
@@ -38,6 +46,9 @@ KEYS = ("f", "stereo", "slider", "diffpx", "hashL", "hashR", "frames", "overflow
         "maxentries")
 EXTRA = re.compile(r"\b(cmdguard|debug|strength|diffui|untagged)=(\d+)")
 PROBE_LINE = re.compile(r"STEREOP f=(\d+) .*? n=(\d+)((?: -?\d+,-?\d+,-?\d+,-?\d+,-?[\d.]+)*)")
+PROBE_PARAMS = re.compile(r"STEREOP f=(\d+) s=([\d.]+) .*?dn=([\d.]+) df=([\d.]+)")
+GAME_X0, GAME_X1 = 40, 360  # the game area's columns on the top screen
+MODE_LINE = re.compile(r"STEREOM f=(\d+) mode=(\d+)")
 W, H = 400, 240  # the top screen in pixels; the game area is x 40..359
 BLOCK, SEARCH = 8, 24
 
@@ -45,7 +56,7 @@ BLOCK, SEARCH = 8, 24
 def load(path):
     if os.path.isdir(path):
         path = os.path.join(path, "ff7.log")
-    rows, probes = [], {}
+    rows, probes, params, modes = [], {}, {}, {}
     with open(path, errors="replace") as f:
         for line in f:
             m = LINE.search(line)
@@ -55,6 +66,10 @@ def load(path):
                     r[k] = int(v)
                 rows.append(r)
                 continue
+            m = MODE_LINE.search(line)
+            if m:
+                modes[int(m.group(1))] = int(m.group(2))
+                continue
             m = PROBE_LINE.search(line)
             if m:
                 ps = []
@@ -62,7 +77,12 @@ def load(path):
                     x0, y0, x1, y1, d = item.split(",")
                     ps.append((int(x0), int(y0), int(x1), int(y1), float(d)))
                 probes[int(m.group(1))] = ps
-    return rows, probes, os.path.dirname(os.path.abspath(path))
+                p = PROBE_PARAMS.search(line)
+                if p:
+                    params[int(p.group(1))] = (float(p.group(2)), float(p.group(3)), float(p.group(4)))
+    for r in rows:
+        r["mode"] = modes.get(r["f"], 1)  # 1 battle, 2 field; logs before Stage 5c are all battle
+    return rows, probes, os.path.dirname(os.path.abspath(path)), params
 
 
 def morton8(x, y):
@@ -137,10 +157,55 @@ def probe_disparity(L, R, box, d_exp):
     return (ds[n // 2] if n % 2 else 0.5 * (ds[n // 2 - 1] + ds[n // 2])), n
 
 
-def check_probes(rows, probes, folder, min_probes):
+def halo_fraction(L, R, dlo, dhi, tol):
+    """Halo pixels of the left eye (no right-eye pixel in the band x+dlo..x+dhi within tol) and pixels tested, over
+    the game area minus a margin of the band's width at each side."""
+    m = max(abs(dlo), abs(dhi)) + 1
+    bad = n = 0
+    for y in range(H):
+        lr, rr = L[y], R[y]
+        for x in range(GAME_X0 + m, GAME_X1 - m):
+            v = lr[x]
+            n += 1
+            for d in range(dlo, dhi + 1):
+                if abs(rr[x + d] - v) <= tol:
+                    break
+            else:
+                bad += 1
+    return bad, n
+
+
+def check_halo(rows, params, folder, tol, max_pct):
+    ok = True
+    worst = 0.0
+    dumps = 0
+    for r in rows:
+        f = r["f"]
+        if not r["stereo"] or f not in params:
+            continue
+        lp = os.path.join(folder, "stereo", "%06u-L.bin" % f)
+        rp = os.path.join(folder, "stereo", "%06u-R.bin" % f)
+        if not (os.path.exists(lp) and os.path.exists(rp)):
+            continue
+        s, dn, df = params[f]
+        dlo, dhi = -int(s * dn + 0.999) - 1, int(s * df + 0.999) + 1
+        bad, n = halo_fraction(read_eye(lp), read_eye(rp), dlo, dhi, tol)
+        pct = 100.0 * bad / max(n, 1)
+        dumps += 1
+        worst = max(worst, pct)
+        if pct > max_pct:
+            ok = False
+            print("  f=%d halo %.3f%% (%d of %d pixels, band %d..%d)  OVER %.2f%%" % (f, pct, bad, n, dlo, dhi, max_pct))
+    print("halo: %d dumps with both eyes saved, worst %.3f%% of the game area (limit %.2f%%, tolerance %d levels)"
+          % (dumps, worst, max_pct, tol))
+    return ok
+
+
+def check_probes(rows, probes, folder, min_probes, params=None):
     ok = True
     measured = within = dumps = 0
     worst = 0.0
+    bands = {"far": [0, 0], "screen": [0, 0], "between": [0, 0]}  # measured, within 1 px
     for r in rows:
         f = r["f"]
         if not r["stereo"] or f not in probes:
@@ -162,10 +227,17 @@ def check_probes(rows, probes, folder, min_probes):
             worst = max(worst, err)
             good = err <= 1.0
             within += good
+            far = params[f][0] * params[f][2] if params and f in params else None
+            band = ("screen" if abs(d_exp) <= 0.25 else "far" if far is not None and abs(d_exp - far) <= 0.25
+                    else "between")
+            bands[band][0] += 1
+            bands[band][1] += good
             print("  f=%d probe (%d,%d)-(%d,%d) expected %.2f measured %.2f (%d blocks)%s"
                   % (f, x0, y0, x1, y1, d_exp, d, nb, "" if good else "  OFF BY %.2f" % err))
     print("disparity probes: %d dumps with both eyes saved, %d probes measured, %d within 1 px, worst error %.2f px"
           % (dumps, measured, within, worst))
+    print("probe bands (measured/within 1 px): far clamp %d/%d, screen plane %d/%d, between %d/%d"
+          % tuple(bands[k][i] for k in ("far", "screen", "between") for i in (0, 1)))
     if measured < min_probes:
         ok = False
         print("FAIL: fewer than %d probes measured" % min_probes)
@@ -180,8 +252,16 @@ def main(argv):
     ap.add_argument("run")
     ap.add_argument("--mono", help="the same scenario with stereo off (the mono reference)")
     ap.add_argument("--min-probes", type=int, default=5)
+    ap.add_argument("--halo-tol", type=int, default=24)
+    ap.add_argument("--halo-max", type=float, default=0.5)
+    ap.add_argument("--mode", type=int, choices=(1, 2), help="check only battle (1) or field (2) dumps")
     a = ap.parse_args(argv)
-    rows, probes, folder = load(a.run)
+    rows, probes, folder, params = load(a.run)
+    if a.mode:
+        rows = [r for r in rows if r["mode"] == a.mode]
+        if not rows:
+            print("FAIL: no mode=%d dumps in %s" % (a.mode, a.run))
+            return 1
     ok = True
     st = [r for r in rows if r["stereo"]]
     if not st:
@@ -206,16 +286,18 @@ def main(argv):
             ok = False
             print("FAIL: L != R at frames %s" % ", ".join(str(r["f"]) for r in bad[:10]))
     else:
-        bad = [r for r in st if r.get("diffui", 1)]
-        print("UI band (game rows 332..479): L != R in %d of %d dumps, max %d pixels"
-              % (len(bad), len(st), max(r.get("diffui", 0) for r in st)))
+        bst = [r for r in st if r["mode"] == 1]  # the band is the battle's UI; a field draws its scene there
+        bad = [r for r in bst if r.get("diffui", 1)]
+        print("UI band (game rows 332..479, battle dumps): L != R in %d of %d dumps, max %d pixels; field dumps %d"
+              % (len(bad), len(bst), max([r.get("diffui", 0) for r in bst] or [0]), len(st) - len(bst)))
         if bad:
             ok = False
             print("FAIL: the UI band differs between the eyes at frames %s" % ", ".join(str(r["f"]) for r in bad[:10]))
         if not any(r["diffpx"] for r in st):
             ok = False
             print("FAIL: no dump differs between the eyes: no depth drawn")
-        ok = check_probes(st, probes, folder, a.min_probes) and ok
+        ok = check_probes(st, probes, folder, a.min_probes, params) and ok
+        ok = check_halo(st, params, folder, a.halo_tol, a.halo_max) and ok
     if last["overflow"] or last["hazard"] or last["late"] or last.get("cmdguard", 0):
         ok = False
         print("FAIL: overflow, hazard, late and cmdguard must read 0")

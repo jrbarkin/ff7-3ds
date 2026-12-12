@@ -742,6 +742,8 @@ void __cdecl Field_ModuleFrame(struct GfxEngineContext *ctx)
             }
             return;
         }
+        if (g_FieldMoviePlaying != 1 && g_MovieFlag != 1) /* PORT(stereo): ask before the frame's first clear; off unless StereoField=1 (docs/stereo.md) */
+            plat_gfx_stereo_scene(2);
         g_FieldMapChangePending = 0;
         Gfx_ResetNodeList(ctx);
         color = (*&g_FieldClearColor);
@@ -774,6 +776,8 @@ void __cdecl Field_ModuleFrame(struct GfxEngineContext *ctx)
     GfxSetBackgroundColorCall(&color, ctx);
     GfxClearAllCall(ctx);
     Field_PresentEngineFrame();
+    if (g_FieldMoviePlaying != 1 && g_MovieFlag != 1) /* PORT(stereo): this clear starts the frame the new map's first frames draw into */
+        plat_gfx_stereo_scene(2);
     GfxClearAllCall(ctx);
     Field_FreeTutaddrBuffer();
     Field_FreePaletteWorkBuffers();
@@ -838,6 +842,8 @@ int __cdecl Field_ModuleCatchUpFrame(struct GfxEngineContext *ctx)
         g_FieldFrameCounter++;
     }
     if (Field_UpdateLogic() == 0) {
+        if (g_FieldMoviePlaying != 1 && g_MovieFlag != 1) /* PORT(stereo): as in Field_ModuleFrame */
+            plat_gfx_stereo_scene(2);
         g_FieldMapChangePending = 0;
         Gfx_ResetNodeList(ctx);
         color = (*&g_FieldClearColor);
@@ -877,6 +883,8 @@ int __cdecl Field_ModuleCatchUpFrame(struct GfxEngineContext *ctx)
         GfxSetBackgroundColorCall(&color, ctx);
         GfxClearAllCall(ctx);
         Field_PresentEngineFrame();
+        if (g_FieldMoviePlaying != 1 && g_MovieFlag != 1) /* PORT(stereo): as in Field_ModuleFrame */
+            plat_gfx_stereo_scene(2);
         GfxClearAllCall(ctx);
         Field_FreeTutaddrBuffer();
         Field_FreePaletteWorkBuffers();

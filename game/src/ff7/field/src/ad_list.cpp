@@ -16,6 +16,12 @@
 extern "C" {
 
 /* Small negative texture-coordinate bias (-7/4096, 0xBAE00000) used by the fallback renderer. */
+#ifdef STEREO_MEASURE /* PORT(stereo): Stage 5c.0, the per-layer tile depth tally (port/3ds/stereo_measure.cpp) */
+#include "gfx_native.h"
+#define SM_TILE(z) gfxn_sm_tile((int)((z) * 1000000.0f))
+#else
+#define SM_TILE(z) ((void)0)
+#endif
 #define FIELD_AD_LIST_CORNER_BIAS (-0.001708984375f)
 
 // clang-format off
@@ -111,6 +117,7 @@ void __cdecl Field_ResetAdListBankCounts(void)
 // FUNCTION: FF7 0x006464ba
 void __cdecl Field_EmitBackgroundTile(float offsetX, float offsetY, float depthBits, float attrB, float attrC, int attrD, int bank)
 {
+    SM_TILE(depthBits);
     g_pFieldAdListBuffer[bank].entries[g_pFieldAdListBuffer[bank].count].posX = g_FieldDisplayOffsetX + offsetX;
     g_pFieldAdListBuffer[bank].entries[g_pFieldAdListBuffer[bank].count].posY = g_FieldDisplayHeight + offsetY;
     g_pFieldAdListBuffer[bank].entries[g_pFieldAdListBuffer[bank].count].depth = depthBits;

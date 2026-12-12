@@ -1240,7 +1240,8 @@ static void stereo_record_clear(int clearColor, int clearDepth, uint32_t argb, i
  * top-screen pixels deeper than the screen (D = right eye's x minus left eye's x; D > 0 is behind the screen), with
  * s = slider * strength (0.5, 1, 1.5). Stage 5.0's battle numbers: zc 0.965 (the scene's area-weighted p25, so about
  * three quarters of it sits behind the screen), K = Df / (0.995 - zc) since z/w reaches only 0.995, Df 8, Dn 4.
- * Fields (StereoField=1 only, and late so far): zc 0.935 (the models' p25), Df 4, Dn 0 (nothing in front). The shader
+ * Fields (StereoField=1 only): zc 0.935, Df 4, Dn 0 (nothing in front). A background tile's z is its own projected
+ * depth on the models' scale (layer 1 at 0.9997, so the base layer lands at +Df with the backdrop). The shader
  * moves each eye by half of D, one game pixel per top-screen pixel of D. StereoDebug=1 sets s to 0 (zero disparity). */
 static void stereo_uniforms(void)
 {
@@ -1330,6 +1331,133 @@ static struct {
     float d[STEREO_PROBES];
     unsigned area[STEREO_PROBES];
 } s3dProbe;
+
+/* Fields: a page batch mixes tiles at several depths, and a cut-out tile hides the base layer under it, so a whole
+ * draw makes a poor probe. A field probe is a run of consecutive triangles of one draw whose D stays within 0.5 px.
+ * It is kept when it is opaque, at least 10x10 top-screen pixels, and nearer runs and flat draws cover at most a
+ * fifth of its box. They are picked per band, largest first: 3 at the far clamp (s*Df: the base layer and the
+ * backdrop), 2 at the screen plane (the front tiles), 3 between (mid-depth tiles, models). */
+#define STEREO_RUNS 1536
+static struct {
+    int16_t box[4];
+    float d, z;
+    int cand;
+} s3dRun[STEREO_RUNS];
+
+static void stereo_probes_field(void)
+{
+    unsigned nr = 0;
+    s3dProbe.n = 0;
+    s3dProbe.frame = g.frameNo;
+    for (unsigned i = 0; i < s3d.n && nr < STEREO_RUNS; i++) {
+        const StereoRec *e = &s3d.rec[i];
+        if (e->kind != REC_DRAW || !e->n)
+            continue;
+        const int16_t *c = e->s.clip;
+        const int on = c[2] > 0 && c[3] > 0;
+        const float cx0 = on ? (float)c[0] : 0.0f, cy0 = on ? (float)c[1] : 0.0f;
+        const float cx1 = on ? (float)(c[0] + c[2]) : (float)GFXN_SCREEN_W, cy1 = on ? (float)(c[1] + c[3]) : (float)GFXN_SCREEN_H;
+        unsigned j = 0;
+        while (j + 3 <= e->n && nr < STEREO_RUNS) {
+            float x0 = 1e30f, y0 = 1e30f, x1 = -1e30f, y1 = -1e30f, d0 = 1e30f, d1 = -1e30f, z0 = 1e30f;
+            unsigned k = j;
+            for (; k + 3 <= e->n; k += 3) {
+                float tx0 = 1e30f, ty0 = 1e30f, tx1 = -1e30f, ty1 = -1e30f, td0 = 1e30f, td1 = -1e30f, tz = 1e30f;
+                unsigned m;
+                for (m = k; m < k + 3; m++) {
+                    const Vtx *p = &e->vb[e->ib[m]];
+                    if (!(p->w > 0.0f))
+                        break;
+                    const float x = p->x / p->w, y = p->y / p->w, z = p->z / p->w;
+                    float t = s3d.k * (z - s3d.zc);
+                    t = t < -s3d.dn ? -s3d.dn : t > s3d.df ? s3d.df : t;
+                    const float d = s3d.s * t;
+                    tx0 = x < tx0 ? x : tx0;
+                    tx1 = x > tx1 ? x : tx1;
+                    ty0 = y < ty0 ? y : ty0;
+                    ty1 = y > ty1 ? y : ty1;
+                    td0 = d < td0 ? d : td0;
+                    td1 = d > td1 ? d : td1;
+                    tz = z < tz ? z : tz;
+                }
+                if (m < k + 3 || (k > j && (td1 > d1 ? td1 : d1) - (td0 < d0 ? td0 : d0) > 0.5f))
+                    break;
+                x0 = tx0 < x0 ? tx0 : x0;
+                y0 = ty0 < y0 ? ty0 : y0;
+                x1 = tx1 > x1 ? tx1 : x1;
+                y1 = ty1 > y1 ? ty1 : y1;
+                d0 = td0 < d0 ? td0 : d0;
+                d1 = td1 > d1 ? td1 : d1;
+                z0 = tz < z0 ? tz : z0;
+            }
+            if (k == j) {
+                j += 3; /* a triangle at w <= 0 */
+                continue;
+            }
+            j = k;
+            x0 = x0 > cx0 ? x0 : cx0;
+            y0 = y0 > cy0 ? y0 : cy0;
+            x1 = x1 < cx1 ? x1 : cx1;
+            y1 = y1 < cy1 ? y1 : cy1;
+            if (x1 <= x0 || y1 <= y0)
+                continue;
+            s3dRun[nr].box[0] = (int16_t)(40 + (int)(x0 / 2.0f + 0.999f));
+            s3dRun[nr].box[1] = (int16_t)(int)(y0 / 2.0f + 0.999f);
+            s3dRun[nr].box[2] = (int16_t)(40 + (int)(x1 / 2.0f));
+            s3dRun[nr].box[3] = (int16_t)(int)(y1 / 2.0f);
+            s3dRun[nr].d = 0.5f * (d0 + d1);
+            s3dRun[nr].z = e->layer ? -1.0f : z0; /* a flat draw covers everything under it */
+            s3dRun[nr].cand = !e->layer && !e->s.blend && s3dRun[nr].box[2] - s3dRun[nr].box[0] >= 10 &&
+                              s3dRun[nr].box[3] - s3dRun[nr].box[1] >= 10;
+            nr++;
+        }
+    }
+    /* per band (0 far, 1 screen, 2 between): up to 3, 2, 3 runs, largest first */
+    static const unsigned quota[3] = {3, 2, 3};
+    unsigned pick[3][3], parea[3][3], np[3] = {0, 0, 0};
+    for (unsigned a = 0; a < nr; a++) {
+        if (!s3dRun[a].cand)
+            continue;
+        const int16_t *ba = s3dRun[a].box;
+        const unsigned area = (unsigned)((ba[2] - ba[0]) * (ba[3] - ba[1]));
+        unsigned cover = 0;
+        for (unsigned b = 0; b < nr && cover * 5 <= area; b++) {
+            if (b == a || !(s3dRun[b].z < s3dRun[a].z - 1e-5f))
+                continue;
+            const int16_t *bb = s3dRun[b].box;
+            const int w = (ba[2] < bb[2] ? ba[2] : bb[2]) - (ba[0] > bb[0] ? ba[0] : bb[0]);
+            const int h = (ba[3] < bb[3] ? ba[3] : bb[3]) - (ba[1] > bb[1] ? ba[1] : bb[1]);
+            if (w > 0 && h > 0)
+                cover += (unsigned)(w * h);
+        }
+        if (cover * 5 > area)
+            continue;
+        const float far = s3d.s * s3d.df, d = s3dRun[a].d;
+        const int band = fabsf(d - far) <= 0.25f ? 0 : fabsf(d) <= 0.25f ? 1 : 2;
+        unsigned k;
+        if (np[band] < quota[band])
+            k = np[band]++;
+        else if (parea[band][quota[band] - 1] >= area)
+            continue;
+        else
+            k = quota[band] - 1;
+        while (k > 0 && parea[band][k - 1] < area) {
+            parea[band][k] = parea[band][k - 1];
+            pick[band][k] = pick[band][k - 1];
+            k--;
+        }
+        parea[band][k] = area;
+        pick[band][k] = a;
+    }
+    for (unsigned band = 0; band < 3; band++)
+        for (unsigned k = 0; k < np[band] && s3dProbe.n < STEREO_PROBES; k++) {
+            const unsigned a = pick[band][k], n = s3dProbe.n++;
+            s3dProbe.area[n] = parea[band][k];
+            s3dProbe.d[n] = s3dRun[a].d;
+            for (int q = 0; q < 4; q++)
+                s3dProbe.box[n][q] = s3dRun[a].box[q];
+        }
+}
 
 static void stereo_probes(void)
 {
@@ -1484,7 +1612,10 @@ static void stereo_replay(void)
     s3d.entries += s3d.n;
     s3d.maxEntries = s3d.n > s3d.maxEntries ? s3d.n : s3d.maxEntries;
 #ifdef GFX_TRACE
-    if (s3d.dump > 0)
+    if (s3d.dump > 0 && s3d.want == 2) {
+        if ((s3d.dumpCount + 1u) % (unsigned)s3d.dump == 0)
+            stereo_probes_field(); /* only for a frame that the next frame begin dumps */
+    } else if (s3d.dump > 0)
         stereo_probes();
 #endif
 }
@@ -1575,6 +1706,7 @@ static void stereo_dump(void)
              (unsigned long long)(R ? fnv64w((const uint32_t *)R, bytes / 4u) : 0), s3d.frames, s3d.overflow, s3d.hazard, s3d.late, s3d.forced,
              s3d.maxEntries, s3d.cmdGuard, s3d.rtSwitches, s3d.debug, s3d.strength, diffUi, s3d.flatBracket, s3d.flatFull,
              s3d.flatOverlay, s3d.untagged);
+    plat_log("STEREOM f=%u mode=%d", frame, s3d.lastWant); /* 1 battle, 2 field (tools/stereo_check.py) */
     if (R && s3dProbe.frame == frame) {
         /* STEREOP: the probes of that frame, "x0,y0,x1,y1,D" in top-screen pixels (tools/stereo_check.py) */
         char line[400];

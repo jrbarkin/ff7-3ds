@@ -51,6 +51,11 @@ All notable changes to this project are documented here. The format follows
   checks. `tools/stereo_check.py` now block-matches each probe's disparity against the one expected from its depth,
   and checks that the UI band is the same in both eyes. `tools/azahar_run.py` copies the stereo dumps into the run
   folder. See [stereo 3D](docs/stereo.md).
+- Stereo 3D depth in fields (Stage 5c), off by default: with `Stereo` and `StereoField` set to 1, each background
+  tile moves by the depth the field file already gives it. The painted backdrop, with the floor, sits a few pixels
+  behind the screen, front props sit at the screen plane, and characters stand in between. The hand cursor, fades
+  and message windows stay flat. Thin edges can show along cut-out props, worst in the first reactor field. `tools/stereo_check.py`
+  gains a halo measure and checks battle and field dumps apart. See [stereo 3D](docs/stereo.md#fields-stage-5c).
 
 - A second frame pacer to try, `pace=vblank`, off by default. Fields, battles and menus run at the speed the game
   asks for (30, 15 and 60 fps, in whole screen refreshes) instead of slower: the game's own frame limiters used to

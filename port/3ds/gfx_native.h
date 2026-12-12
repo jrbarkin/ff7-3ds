@@ -102,6 +102,8 @@ void gfxn_trace_bg_set(int what, const int v[8]);
 void gfxn_sm_layer(int flat);
 void gfxn_sm_bg(int on);
 void gfxn_sm_branch(int b);
+void gfxn_sm_tile_layer(int layer); /* Stage 5c.0: the background layer (1..4) of the next tiles */
+void gfxn_sm_tile(int zMicro);      /* one emitted tile, its z times 10^6 */
 /* the driver's hooks */
 void sm_init(void);
 void sm_frame_begin(void);

@@ -81,8 +81,8 @@ int plat_config_pace(void);
  * endian"), or `def` when it is absent or not a DWORD. Port settings only (the stereo keys, docs/stereo.md). */
 int plat_config_dword(const char *name, int def);
 /* PORT(stereo): the scene module of this frame asks for stereo 3D (gfx_c3d.cpp, docs/stereo.md). mode 1 = battle
- * (Battle_ModuleFrame), 2 = field (Field_RenderModels; off unless the registry value StereoField is 1). It must come
- * before the frame's first draw; the frame stays mono otherwise, or when stereo is off or the 3D slider is at 0.
+ * (Battle_ModuleFrame), 2 = field (Field_ModuleFrame and Field_ModuleCatchUpFrame, after the logic update and before
+ * the clear; off unless the registry value StereoField is 1). It must come before the frame's first draw or clear; the frame stays mono otherwise, or when stereo is off or the 3D slider is at 0.
  * Integers only: the decomp calls it (tools/proto_abi_check.py). */
 void plat_gfx_stereo_scene(int mode);
 /* PORT(stereo): 1 opens a zero-parallax (flat) bracket for the UI, 0 closes it; base draws inside it are the same in

@@ -1327,8 +1327,6 @@ int __cdecl Field_RenderModels(GfxEngineContext *context)
     int batchIndex;
 
     PERF_SCOPE(PLAT_PERF_L3); /* PORT(perf): field render setup: background layers, model draw, message windows */
-    if (g_FieldMoviePlaying != 1 && g_MovieFlag != 1) /* PORT(stereo): fields are off unless StereoField=1 (docs/stereo.md) */
-        plat_gfx_stereo_scene(2);
     temp = 0;
     workStatus = 0;
     flagBits = 0;
@@ -1373,16 +1371,20 @@ int __cdecl Field_RenderModels(GfxEngineContext *context)
                 Field_UpdateHandCursor();
                 if (g_FieldHandImageType != 0) {
                     Gfx_SetRenderStateCall(RENDER_STATE_LINEAR_FILTER, 0, context);
+                    plat_gfx_layer(1); /* PORT(stereo): the hand cursor sits at the screen plane (docs/stereo.md) */
                     SM_LAYER(1);
                     Gfx_EmitPrimitiveBatchList(g_pFieldHandImageBuffer, context);
                     SM_LAYER(0);
+                    plat_gfx_layer(0);
                 }
             }
             Gfx_SetScenePassCall(1, context);
             Gfx_SetRenderStateCall(RENDER_STATE_LINEAR_FILTER, 0, context);
+            plat_gfx_layer(1); /* PORT(stereo): the splash batches are flat */
             for (batchIndex = 0; batchIndex < 4; batchIndex++) {
                 Gfx_EmitPrimitiveBatchList(((void **)&g_pFieldSplashTexture)[batchIndex], context);
             }
+            plat_gfx_layer(0);
             GfxFlushFrameDrawList(context);
             Gfx_ApplyPresetStateCall(0, context);
             SelectContextSlotOverride(0, context);
@@ -1412,16 +1414,20 @@ int __cdecl Field_RenderModels(GfxEngineContext *context)
 #endif
             }
             Field_EmitLineDrawBatch();
+            plat_gfx_layer(1); /* PORT(stereo): the fade overlay is flat */
             SM_LAYER(1);
             Field_FxSubmitFadeOverlay(context);
             SM_LAYER(0);
+            plat_gfx_layer(0);
         }
         if (g_FieldOpenWindowCount != 0) {
             Menu_SetMessageWindowYOffset(0);
+            plat_gfx_layer(1); /* PORT(stereo): message windows are flat */
             SM_LAYER(1);
             Menu_RenderMessageWindows(g_FieldWindows, 4, g_pFieldState->windowPhase ^ 1);
             Menu_FlushUiBatches();
             SM_LAYER(0);
+            plat_gfx_layer(0);
             GfxSetViewportRect(g_FieldViewportX, g_FieldViewportY, g_FieldViewportWidth, g_FieldViewportHeight,
                                context);
         }
