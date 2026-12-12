@@ -89,7 +89,13 @@ static struct {
     int clip[4], clipState; /* 0: no marked draw yet, 1: every marked draw had clip (w 0: none), 2: mixed */
 } g_bgt;
 
-void gfxn_trace_bg_mark(int on) { g_bgt.marking = on; }
+void gfxn_trace_bg_mark(int on)
+{
+    g_bgt.marking = on;
+#ifdef STEREO_MEASURE
+    gfxn_sm_bg(on);
+#endif
+}
 
 void gfxn_trace_bg_set(int what, const int v[8])
 {
@@ -268,6 +274,9 @@ int gfxn_init(void)
         return 0;
     }
     g.ready = 1;
+#ifdef STEREO_MEASURE
+    sm_init();
+#endif
     plat_log("gfx: Citro3D up, top screen 400x240, game area 320x240 centred%s", g.ss ? ", drawn at 640x480 and filtered down" : "");
     return 1;
 }
@@ -565,6 +574,9 @@ void gfxn_frame_begin(void)
     C3D_FrameDrawOn(base_rt());
     target_state();
     pipeline_state();
+#ifdef STEREO_MEASURE
+    sm_frame_begin();
+#endif
 }
 
 /* Direct subsequent draws and clears at a texture (render-to-texture) or, with null, the top screen. */
@@ -577,6 +589,9 @@ int gfxn_set_target(GfxnTex *t)
     if (t == g.curTarget)
         return 1;
     PERF_COUNT(PLAT_CTR_RT, 1);
+#ifdef STEREO_MEASURE
+    sm_set_target(t != NULL);
+#endif
     if (t) {
         if (!t->rt) {
             t->rt = C3D_RenderTargetCreateFromTex(&t->tex, GPU_TEXFACE_2D, 0, GPU_RB_DEPTH16);
@@ -720,6 +735,13 @@ void gfxn_present(void)
     if (pace.on)
         pace_wait();
     pace.lastVb = C3D_FrameCounter(0);
+#ifdef STEREO_MEASURE
+    {
+        u32 *cb, cbSize, cbOff; /* citro3d advances the buffer at every split: the frame's fill is what has gone and what is left */
+        GPUCMD_GetBuffer(&cb, &cbSize, &cbOff);
+        sm_present(cbSize, cbOff, (unsigned)(C3D_GetCmdBufUsage() * 0x80000));
+    }
+#endif
     {
         PERF_SCOPE(PLAT_PERF_FRAMEEND);
         C3D_FrameEnd(0);
@@ -969,6 +991,10 @@ void gfxn_draw(const GfxnState *st, int prim, const GfxnVertex *v, int nv, const
     BufInfo_Init(bufs);
     BufInfo_Add(bufs, vb, sizeof(Vtx), 3, 0x210);
     C3D_DrawElements(GPU_TRIANGLES, (int)outIdx, C3D_UNSIGNED_SHORT, ib);
+#ifdef STEREO_MEASURE
+    if (!g.resolving)
+        sm_draw(st, prim, v, nv, idx, ni, g.curTarget != NULL, t ? t->w : 0, t ? t->h : 0, t ? t->fmt : -1);
+#endif
 #ifdef GFX_TRACE
     if (g_bgt.marking) {
         const int eff[4] = {g.scissor[1], g.scissor[2], g.scissor[3] - g.scissor[1], g.scissor[4] - g.scissor[2]};
@@ -989,6 +1015,9 @@ void gfxn_clear(int clearColor, int clearDepth, uint32_t argb)
     if (!g.ready || (!clearColor && !clearDepth))
         return;
     gfxn_frame_begin();
+#ifdef STEREO_MEASURE
+    sm_clear(clearColor, clearDepth, g.curTarget != NULL);
+#endif
     const int drewNow = g.curTarget ? g.curTarget->drew == g.frameNo : g.drew;
     if (!drewNow) {
         uint32_t rgba = ((argb & 0x00FF0000u) << 8) | ((argb & 0x0000FF00u) << 8) | ((argb & 0xFFu) << 8) | 0xFFu;
@@ -1019,7 +1048,13 @@ void gfxn_clear(int clearColor, int clearDepth, uint32_t argb)
         s.srcBlend = 1; /* ZERO */
         s.dstBlend = 2; /* ONE */
     }
+#ifdef STEREO_MEASURE
+    sm_paint(1);
+#endif
     gfxn_draw(&s, D3DPT_TRIANGLELIST, q, 4, quad, 6);
+#ifdef STEREO_MEASURE
+    sm_paint(0);
+#endif
 }
 
 /* ---- textures ------------------------------------------------------------------------------ */

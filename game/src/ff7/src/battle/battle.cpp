@@ -5,6 +5,12 @@
 //   RAM, and a debug key handler.
 
 /* C++ TU (retail .cpp); extern "C" keeps C symbol linkage. */
+#ifdef STEREO_MEASURE /* Stage 5.0 measurement (port/3ds/stereo_measure.cpp); empty in every other build */
+#include "gfx_native.h"
+#define SM_LAYER(x) gfxn_sm_layer(x)
+#else
+#define SM_LAYER(x) ((void)0)
+#endif
 #include "platform.h"
 #include <stdio.h>
 #include "lib/codegen.h"
@@ -554,7 +560,9 @@ void __cdecl Battle_ModuleFrame(struct GfxEngineContext *ctx)
                 }
                 Battle_UpdateUiAndLogic();
                 if (frame.uiPass == frame.uiPassCount - 1) {
+                    SM_LAYER(1);
                     Battle_DrawUiLists();
+                    SM_LAYER(0);
                 }
             }
         }

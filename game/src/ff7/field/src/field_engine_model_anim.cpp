@@ -5,6 +5,12 @@
 //   animation players, load skeletons and transform matrices.
 
 /* C++ TU (retail .cpp); extern "C" keeps C symbol linkage. */
+#ifdef STEREO_MEASURE /* Stage 5.0 measurement (port/3ds/stereo_measure.cpp); empty in every other build */
+#include "gfx_native.h"
+#define SM_LAYER(x) gfxn_sm_layer(x)
+#else
+#define SM_LAYER(x) ((void)0)
+#endif
 #include "platform.h" /* PORT(perf): PERF_SCOPE, empty unless -DPERF_DETAIL */
 #include "field_support.h"
 #include <string.h>
@@ -1368,7 +1374,9 @@ int __cdecl Field_RenderModels(GfxEngineContext *context)
                 Field_UpdateHandCursor();
                 if (g_FieldHandImageType != 0) {
                     Gfx_SetRenderStateCall(RENDER_STATE_LINEAR_FILTER, 0, context);
+                    SM_LAYER(1);
                     Gfx_EmitPrimitiveBatchList(g_pFieldHandImageBuffer, context);
+                    SM_LAYER(0);
                 }
             }
             Gfx_SetScenePassCall(1, context);
@@ -1405,12 +1413,16 @@ int __cdecl Field_RenderModels(GfxEngineContext *context)
 #endif
             }
             Field_EmitLineDrawBatch();
+            SM_LAYER(1);
             Field_FxSubmitFadeOverlay(context);
+            SM_LAYER(0);
         }
         if (g_FieldOpenWindowCount != 0) {
             Menu_SetMessageWindowYOffset(0);
+            SM_LAYER(1);
             Menu_RenderMessageWindows(g_FieldWindows, 4, g_pFieldState->windowPhase ^ 1);
             Menu_FlushUiBatches();
+            SM_LAYER(0);
             GfxSetViewportRect(g_FieldViewportX, g_FieldViewportY, g_FieldViewportWidth, g_FieldViewportHeight,
                                context);
         }
