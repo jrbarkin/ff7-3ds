@@ -105,7 +105,9 @@ frame averaged in.) The slowness is pacing: frame time = the game's target + the
 bottom-screen UI, `C3D_FrameEnd`), which runs after the limiter window closes. The release-build hardware logs fit
 this to a median 0.06 ms (test4: fields 36.1 = 33.3 + 2.5, battles 70.7 = 66.7 + 4.0), so the game clock runs at
 89-94% of PC speed. Time saved inside the window (d3d, driver, gte) only turns into more spin. Fix in progress:
-one pacer (an experiment reaches 30/15/60 fps in Azahar; to be confirmed on hardware). The original reading
+one pacer, `pace=vblank` (Stage 1, [frame pacing](performance-logging.md#frame-pacing-stage-1-pacegamevblank)):
+in Azahar fields 29.92 fps, battles 14.95 and menus 59.8, every steady frame on its vblank count. Off by default
+(ZL+ZR+SELECT switches it) until a hardware A/B session confirms it. The original reading
 follows. The graphics stack (d3d, driver, tex, render
 and the hooked GTE work) is about 9 of 40 ms in fields and about 11 of 76 ms in battles, so a rewrite alone can
 win at most about 25% in fields and 15% in battles. The battle "logic" (54 ms) probably hides GTE-style math in

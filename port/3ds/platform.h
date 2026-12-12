@@ -62,6 +62,17 @@ void plat_input_poll(void);
  * "input: ASSERT FAILED ..." line, which every harness run fails on (report.json game_asserts). */
 void plat_note_present(void);
 void plat_note_input_poll(void);
+/* PORT(pace): one frame pacer (gfx_c3d.cpp; docs/performance-logging.md "Frame pacing"). The converted game limiters
+ * (battle, both field throttles, menu) call plat_frame_target with their frame target in tick units
+ * (svcGetSystemTick, the decomp's tscFrequency), and again with overran = 1 in the branch where the frame already
+ * took longer than the target; overran stays set until the present. With pace=vblank plat_frame_paced() returns 1:
+ * the limiters skip their busy-wait (their overrun and carry bookkeeping still runs) and gfxn_present waits for
+ * N = round(target / vblank) vblanks on a grid. With pace=game (the default) it returns 0 and nothing changes.
+ * Integers only: the decomp calls these (hard-float ABI, tools/proto_abi_check.py). */
+void plat_frame_target(int ticks, int overran);
+int plat_frame_paced(void);
+/* shell_registry.c: registry value "Pace" (Graphics key, REG_DWORD) 1 starts in pace=vblank; absent or 0: pace=game. */
+int plat_config_pace(void);
 
 /* ---- graphics (game/src/lib/src/graphics, port/3ds/gfx_*) --------------- */
 

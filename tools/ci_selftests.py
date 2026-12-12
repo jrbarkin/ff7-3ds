@@ -430,6 +430,29 @@ def main():
         r = run("luma_dump.py", os.path.join(tmp, "junk.dmp"))
         check("luma_dump: not a dump", r.returncode == 2, r.stdout + r.stderr)
 
+        # pacing_check: fields at 30 and battles at 15 pass; the double-paced rates (26 and 13.4) fail. Each stretch's
+        # first and last second are dropped, and a short 60 fps stretch inside battle doesn't lift its median.
+        def pacing_csv(name, field_fps, battle_fps):
+            rows = []
+            for i in range(8):
+                rows.append("second,%d,field,0,%d,1000.000,0,0,40,0,33.300,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0," % (i, field_fps))
+            for i in range(8):
+                rows.append("second,%d,battle,0,%d,1000.000,0,0,80,0,66.700,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0," % (8 + i, battle_fps))
+            rows.insert(12, "second,99,battle,0,60,1000.000,0,0,17,0,66.700,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,")
+            path = os.path.join(tmp, name)
+            with open(path, "w") as fh:
+                fh.write("# console=New3DS\n" + base + "\n" + "\n".join(rows) + "\n")
+            return path
+        r = run("pacing_check.py", pacing_csv("pace_ok.csv", 30, 15))
+        check("pacing_check: 30 fps fields and 15 fps battles pass", r.returncode == 0, r.stdout + r.stderr)
+        burst = pacing_csv("pace_burst.csv", 30, 15)
+        with open(burst, "a") as fh:  # an unpaced 2 s swirl at a stretch edge: 82 frames in 190 ms
+            fh.write("second,98,battle,0,82,190.000,0,0,12,0,66.700,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,\n")
+        r = run("pacing_check.py", burst)
+        check("pacing_check: a short unpaced burst above 65 fps fails", r.returncode == 1 and "no limiter" in r.stdout, r.stdout + r.stderr)
+        r = run("pacing_check.py", pacing_csv("pace_bad.csv", 26, 13))
+        check("pacing_check: 26 fps fields and 13 fps battles fail", r.returncode == 1 and r.stdout.count("FAIL") >= 3, r.stdout + r.stderr)
+
     print("ci_selftests: %s" % ("all passed" if not failures else "%d failed" % len(failures)))
 
     return 1 if failures else 0

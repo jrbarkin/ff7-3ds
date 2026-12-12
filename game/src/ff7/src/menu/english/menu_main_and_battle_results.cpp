@@ -4103,9 +4103,10 @@ void __cdecl Menu_ThrottleFrameRate(GfxEngineContext *context)
     ReadTimestampCounter(&g_MenuFrameTimestamp);
     Sub64(&g_MenuFrameTimestamp, &g_MenuPrevFrameTimestamp, &frame.delta);
     frame.elapsed = CombineSplitValueToFloat(&frame.delta) - 274088.3;
+    plat_frame_target((int)g_MenuFrameDuration, 0); /* PORT(pace): see platform.h */
     if (!g_MenuFrameThrottleFlag) {
         if (frame.elapsed <= g_MenuFrameDuration) {
-            while (frame.elapsed < g_MenuFrameDuration) {
+            while (!plat_frame_paced() && frame.elapsed < g_MenuFrameDuration) { /* PORT(pace) */
                 ReadTimestampCounter(&g_MenuFrameTimestamp);
                 Sub64(&g_MenuFrameTimestamp, &g_MenuPrevFrameTimestamp, &frame.delta);
                 frame.elapsed = CombineSplitValueToFloat(&frame.delta);
@@ -4114,6 +4115,7 @@ void __cdecl Menu_ThrottleFrameRate(GfxEngineContext *context)
             g_MenuDuration = 0.0;
         } else {
             g_MenuDuration = frame.elapsed - g_MenuFrameDuration;
+            plat_frame_target((int)g_MenuFrameDuration, 1); /* PORT(pace): overran */
             if (Menu_GetRequestedScreen()) {
                 g_MenuFrameThrottleFlag = 1;
             } else {
@@ -4121,7 +4123,7 @@ void __cdecl Menu_ThrottleFrameRate(GfxEngineContext *context)
             }
         }
     } else {
-        while (g_MenuFrameDuration - g_MenuDuration > frame.elapsed) {
+        while (!plat_frame_paced() && g_MenuFrameDuration - g_MenuDuration > frame.elapsed) { /* PORT(pace) */
             ReadTimestampCounter(&g_MenuFrameTimestamp);
             Sub64(&g_MenuFrameTimestamp, &g_MenuPrevFrameTimestamp, &frame.delta);
             frame.elapsed = CombineSplitValueToFloat(&frame.delta);

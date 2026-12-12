@@ -107,7 +107,9 @@ action, moved directions) gives the defaults. Boot logs one of `input: controls.
 ## Platform chords
 
 Not part of the map and not remappable: START+SELECT quits to the Homebrew Launcher (shell), L+R+SELECT writes a
-performance marker. The battle flee chord stays semantic: L1+R1, that is PAGEUP+PAGEDOWN, wherever they are bound.
+performance marker, ZL+ZR+SELECT (New 3DS) switches the frame pacer between `pace=game` and `pace=vblank` while
+playing, with a log line and a performance marker ([frame pacing](performance-logging.md#frame-pacing-stage-1-pacegamevblank)).
+The game also sees the three buttons (L2, R2 and Select), as it sees L+R+SELECT. The battle flee chord stays semantic: L1+R1, that is PAGEUP+PAGEDOWN, wherever they are bound.
 
 ## One scan per frame
 
