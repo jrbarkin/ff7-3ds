@@ -1,8 +1,10 @@
 # Stereo 3D
 
-Stereo 3D is being built in stages. **Stage 5a**, which is what this build has, draws both eyes but with zero
-disparity, so nothing looks deeper yet. It exists to prove the second eye is drawn correctly, and to measure what it
-costs, before any depth goes in. The code is in `port/3ds/gfx_c3d.cpp`, marked `PORT(stereo)`.
+Stereo 3D is being built in stages. **Stage 5b**, which is what this build has, gives battles real depth: each eye's
+scene moves by a disparity that follows the depth buffer's z, and the UI stays at the screen plane, the same in both
+eyes. Stage 5a drew both eyes with zero disparity to prove the second eye; that is still there as a debug setting.
+Stereo is off by default. The code is in `port/3ds/gfx_c3d.cpp` and `port/shaders/gfx_stereo.v.pica`, marked
+`PORT(stereo)`.
 
 ## Settings
 
@@ -12,9 +14,10 @@ value is 8 hex digits, little endian (`01000000` = 1, `64000000` = 100).
 
 | value | meaning |
 |---|---|
-| `Stereo` | 1 sets stereo up at boot. Absent or 0 (the default in 5a): off, and the port is exactly as it was. |
+| `Stereo` | 1 sets stereo up at boot. Absent or 0 (the default): off, and the port is exactly as it was. |
+| `StereoStrength` | 1 = low, 2 = normal (the default), 3 = high: 0.5, 1 and 1.5 times the depth. The 3D slider scales it. |
 | `StereoField` | 1 also lets fields ask for stereo. Off by default (see "Which frames" below). |
-| `StereoDebug` | 1 = `zero`: both eyes with zero disparity. 5a always draws zero disparity; the value is logged now and Stage 5b will honour it. |
+| `StereoDebug` | 1 = `zero`: both eyes with zero disparity (Stage 5a's check). 2 = `noscene`: only the flat layer (see "Depth") is drawn, in both eyes, so L == R everywhere unless something flat got shifted. Absent or 0: depth. |
 | `StereoSlider` | 0..100 replaces the 3D slider (for scenarios). Absent: the console's slider (`osGet3DSliderState`). |
 | `StereoDump` | N > 0, GFX_TRACE builds only: every Nth frame of a scene that asked for stereo, check and save both eyes (see "Checks" below). This works with stereo off too, as the mono reference. |
 
@@ -64,8 +67,8 @@ There is no VRAM for a second supersample target, so the two eyes share it one a
    - The record holds 2048 entries. Stage 5.0 measured at most 186 base draws per frame.
 2. **Right eye.** The live draws are the right eye. The present resolves the supersample target to the right-eye
    target.
-3. **Left eye.** The present replays the record into the supersample target with the left eye's projection (the
-   same projection in 5a), then resolves it to the left target.
+3. **Left eye.** The present replays the record into the supersample target with the left eye's shift (see
+   "Depth"), then resolves it to the left target.
 
 So the supersample target ends the frame holding the left image, and `gfxn_readback` (the swirl's capture) reads
 what a mono frame would show.
@@ -91,6 +94,9 @@ cheap if the guard counter ever reads above 0 in play; until then it stays as it
 A debug build proves the guard: `EXTRA_DEFS="... -DGFX_CMDBUF_BYTES=0x10000"` (64 KiB) fits every mono frame of
 `first_battle` (57 KB at most) but not its larger stereo frames, which would hit the `svcBreak` without the guard.
 
+A frame that goes mono part-way has drawn its live pass with the right eye's shift, so both eyes show the right
+eye's image for that frame.
+
 **Forced clear.** Both passes must start from the same image. A stereo frame whose first base event is a draw
 gets a colour and depth clear (black, far) first, recorded like any clear. 5.0 counted 81 such frames in the first
 battle; field frames all start with a clear.
@@ -102,6 +108,55 @@ command buffer guard, render-target switches inside stereo frames, and the large
 
 The PERF_DETAIL driver counters (`state`, `texbind`) count the live pass only: the replay's state changes and
 texture binds are left out, so they read the same with stereo on and off. The replay's time is in `stereo_ms`.
+
+## Depth
+
+**The shift.** A stereo frame binds a second vertex shader, `port/shaders/gfx_stereo.v.pica`. Mono frames keep
+`gfx.v.pica`, so with the slider at 0 the port runs the old shader and draws the same bytes. Before the projection,
+the stereo shader moves each vertex's screen x by half of its disparity
+
+    D(z) = s * clamp(K * (z/w - zc), -Dn, +Df)   top-screen pixels
+
+to the left in the left eye and to the right in the right eye, so D > 0 puts a point behind the screen. s is the
+slider (0 to 1) times the strength (0.5, 1, 1.5). The live pass draws with +D/2 (the right eye) and the replay with
+-D/2. z/w is the value the depth test uses, so stereo keeps the order that the depth buffer shows. The uniforms are
+`stereo` = (K, -K*zc, -Dn, +Df), set at the latch, and `eye` = +s, -s or 0, set when it changes between draws.
+
+| mode | zc | Df | Dn | K |
+|---|---|---|---|---|
+| battle | 0.965 | 8 px | 4 px | 266.7 = Df / (0.995 - zc) |
+| field (`StereoField=1` only) | 0.935 | 4 px | 0 | 66.7 |
+
+These come from Stage 5.0's measurements (`stage5-stereo.md` in the design notes). zc is the area-weighted 25th
+percentile of the battle scene's z, so about three quarters of the scene sits behind the screen. z reaches only
+0.995, so K is set to make that +Df, and the sky and the backdrop land there. A clamp is needed because the scene's
+z is crowded into 0.93-0.995 (10th to 90th percentile spread 0.06-0.07), where a linear shift would overshoot near
+geometry. The values are starting points for the hardware review (5c).
+
+**What stays flat.** Each recorded entry carries a layer tag. A flat entry gets a zero shift in both eyes, so it is
+the same in L and R. These are flat:
+- **The battle UI.** `Battle_ModuleFrame` brackets its whole UI pass loop with `plat_gfx_layer(1)` and
+  `plat_gfx_layer(0)` (`platform.h`): the lower HUD band, the command menu and message windows, and
+  `Battle_DrawUiLists`. A bracket ends at the present at the latest.
+- **Screen overlays** (a driver rule): a draw whose every vertex has w = 1 and the same z, at or below 0.1. In
+  battles these are the screen-sized effect overlays at z = 0 (the intro, magic), the fades and flashes (640x320 at
+  z = 0), the damage numbers and the red target marker (`BattleFx_SubmitScreenTexturedQuad`, z = 0.1), and the
+  banner strip at the top (z = 0.01), which is drawn outside the UI pass loop. Scene geometry is projected, so its
+  w is not 1.
+- **Full-viewport quads** (a driver rule): a draw of at most 4 vertices that spans its clip's whole width and at
+  least 60% of its height. Shifted, a fade or a flash would leave an unflashed strip at one edge.
+- Clears, render-to-texture draws and the resolve are never shifted.
+
+`Battle_DrawHudSprites(1)` (`b3ddata.cpp`) is not HUD: it draws battle actor 3's model through the ordinary actor
+path, in the semi-transparent pass, so it stays in the scene with its projected z. The damage numbers are screen
+quads placed at the projected position of the target's bone. They don't carry the target's depth, so they sit at
+the screen plane, in front of the target.
+
+The `frames end` line counts flat draws by bracket, by the screen-overlay rule and by the full-viewport rule. It
+also counts `untagged w=1 quads`: draws left in the scene with w = 1 and one z at every vertex, which is what UI
+outside the brackets would look like (none in the battle runs).
+
+**Fields** stay off (see "Which frames"), and the world map never asks for stereo.
 
 ## Cost
 
@@ -117,11 +172,18 @@ PERF_DETAIL builds the replay is timed as `stereo_ms`, the last CSV column. It i
 next frame begin. They still hold the presented frame at that point. It then logs one line per dump:
 
 ```
-STEREO f=<frame> stereo=<0|1> slider=<0..100> diffpx=<pixels where L != R> hashL=<fnv64> hashR=<fnv64> frames=... overflow=... hazard=... late=... forced=... maxentries=... cmdguard=... rt=...
+STEREO f=<frame> stereo=<0|1> slider=<0..100> diffpx=<pixels where L != R> hashL=<fnv64> hashR=<fnv64> frames=... overflow=... hazard=... late=... forced=... maxentries=... cmdguard=... rt=... debug=<StereoDebug> strength=<1..3> diffui=<pixels where L != R in the UI band> flat=<bracket>/<full viewport>/<overlay> untagged=...
+STEREOP f=<frame> s=... k=... zc=... dn=... df=... n=<probes> x0,y0,x1,y1,D ...
 ```
 
+`diffui` covers game rows 332 to 479 (top-screen rows 166 to 239), the battle's UI band below the 332-row scene
+viewport. The `STEREOP` line lists up to 8 disparity probes for a stereo frame: the largest opaque, textured scene
+draws whose expected D varies by at most 1 px across their vertices. Each gives its box in top-screen pixels (x 40
+to 359 is the game area) and the middle of that D range.
+
 It also writes `sdmc:/3ds/ff7-3ds/stereo/<frame>-L.bin` and `-R.bin` (240x400 RGBA8 in the GPU's tiled layout) for
-the first 8 dumps and every 64th after that. A mono frame logs and writes the left eye only.
+the first 16 dumps and every 64th after that, and `tools/azahar_run.py` copies them into `RUN/stereo/`. A mono
+frame logs and writes the left eye only.
 
 In Azahar, the run's registry and 3D slider come from `tools/azahar_run.py` options:
 
@@ -134,8 +196,13 @@ python3 tools/azahar_run.py run ff7-3ds.3dsx RUN --scenario tools/scenarios/firs
 Azahar's window shows the left eye (`mono_render_option=0`). Azahar's `factor_3d` does drive
 `osGet3DSliderState`: the boot of such a run logs `hardware slider 100`.
 
-`tools/stereo_check.py RUN --mono MONO_RUN` is the gate. It requires L == R in every stereo dump (`diffpx=0`), and
-overflow, hazard and late at 0. `MONO_RUN` is the same scenario with stereo off and the same `StereoDump`. The k-th
+`tools/stereo_check.py RUN --mono MONO_RUN` is the gate. The `debug` field tells it the mode:
+- `StereoDebug=1` (zero) and `2` (noscene): L == R in every stereo dump (`diffpx=0`).
+- depth (`StereoDebug` absent): the UI band is the same in both eyes in every stereo dump (`diffui=0`), and some dump
+  differs. Each probe of a dump whose eyes were saved is block matched: 8x8 blocks of the left eye inside the box,
+  searched along x in the right eye within 24 px, refined to sub-pixel, and the median over the textured blocks
+  must be within 1 px of the probe's D. At least 5 probes (`--min-probes`) must be measured.
+- In every mode, overflow, hazard, late and the command buffer guard must read 0. `MONO_RUN` is the same scenario with stereo off and the same `StereoDump`. The k-th
 dump of each run is the same game frame until an input lands on a different frame, so the check counts the leading
 dumps where L == mono. It fails if L differs from mono while R (the live pass) still matches it. Use `StereoDump=1`
 and `first_battle_vblank.json`: in `pace=game` a battle runs catch-up steps whenever its frame rate leaves
@@ -151,7 +218,17 @@ and `first_battle_vblank.json`: in `pace=game` a battle runs catch-up steps when
   the swirl reads the screen back with `gfxn_readback` instead, and its frames don't ask for stereo.
 - **Which eye Azahar shows.** With `Layout/mono_render_option=1` Azahar's window and screenshots show a correct
   battle image in stereo frames, but at zero disparity L == R, so that run can't tell the right buffer from the left.
-  5b's disparity makes the check meaningful.
+  5b's disparity makes the check meaningful; it has not been run.
+- **Depth on hardware.** Comfort and the depth values (zc, K, Df, Dn) wait for the owner's review on a console
+  (5c). The stereo shader has only run in Azahar's shader JIT. A vertex at w = 0 gets an infinite 1/w; the PICA
+  multiplies 0 by infinity to 0, so a flat draw keeps its x, but that case is unchecked.
+- **What the probes cover.** The probes are scene draws whose depth is nearly constant. In `first_battle` all of
+  them sit behind the screen (5.3 to 7.7 px at full slider). The only in-front values measured were the banner's
+  text in the first depth build, before the banner became flat (-3.99 px measured against -4.00).
+- **The full-viewport rule** never fired in `first_battle`: its fades are z = 0 overlays, which the screen-overlay
+  rule catches first.
+- **Damage numbers and the target marker** are flat by the screen-overlay rule (its counter rises through the
+  battle), but no saved dump has been looked at with one on screen.
 - **Field stereo** has never drawn a frame (the late hook above), so L == R in fields is unchecked.
 - The forced clear has never fired. Every stereo battle frame in the Azahar runs started with a clear (`forced
   clears 0`), although Stage 5.0 counted 81 battle frames that start with a draw. Those frames may come from code
@@ -181,3 +258,30 @@ and `first_battle_vblank.json`: in `pace=game` a battle runs catch-up steps when
 The first replay drew every recorded draw from the first draw's vertex buffer. `C3D_GetBufInfo()` marks the buffer
 configuration dirty, and the replay called it only once, before its loop. That left one smeared gradient in the
 left eye. `tools/stereo_check.py` failed that build (L != R in all 112 dumps) and passes the fixed one.
+
+## Stage 5b results (Azahar, 2026-12-12)
+
+All runs use `first_battle_vblank` with a GFX_TRACE build (`EXTRA_DEFS="-DPERF_DETAIL -DGFX_TRACE"`), except the
+cost and exit runs, which use a PERF_DETAIL build. Every scenario run passed (report `ok`).
+
+| check | result |
+|---|---|
+| depth, slider 100, normal strength (`StereoDump=20`) | 24 stereo dumps. The UI band is the same in both eyes in all 24 (`diffui` 0), and every dump differs elsewhere (up to 46,380 pixels). 17 probe measurements in the 16 saved dumps, on four distinct probes expecting 5.33, 6.28, 7.72 and 7.73 px: all within 1 px, the worst 0.19 px off |
+| depth, slider 60, strength high (s = 0.9) | 25 stereo dumps, `diffui` 0 in all. The same probes expect 0.9 times as much (4.79 to 6.96 px), and the worst of 17 measurements is 0.17 px off |
+| noscene (`StereoDebug=2`) | 126 stereo dumps, L == R in all; 30,332 scene draws skipped, at most 22 record entries per frame |
+| zero (`StereoDebug=1`) | 579 stereo dumps, L == R in all. Against a stereo-off run of the same build, L == mono in the first 3 matched dumps, and no dump has R == mono with L != mono |
+| slider at 0 | no stereo frames and no record entries; L is the same as with stereo off in the first 3 matched dumps |
+| counters | overflow, hazard, late, forced clears and the command buffer guard at 0 in every run; at most 109 record entries per frame and 88,744 bytes of commands |
+| flat draws, slider 100 | bracket 5,815, screen overlay 235, full viewport 0; untagged w = 1 draws 0 |
+| cost, `pace=vblank` battle, slider 100 | 14.96 fps (`pacing_check` passes); `stereo_ms` 0.93, render 3.26 ms (5a: 0.88 and 3.04) |
+| exit, stereo on, slider 100 | `quit_battle`: the quit lands in the battle after stereo frames started (no `frames end` line before it); `shutdown: complete`, `exit_check` passes. `quit_title` passes `exit_check` |
+
+The first depth build kept its screen-overlay rule to quads, so the banner strip at the top of the battle screen
+(several quads in one draw, w = 1, z = 0.01, drawn outside the UI pass loop) stayed in the scene, 4 px in front of
+the screen. `tools/stereo_check.py` failed that run on the banner's probe (expected -4.00, measured 5.32). The rule
+now applies to draws of any size, and the banner is flat.
+
+Stereo off can't be compared pixel for pixel with Stage 5a across builds: runs of `first_battle_vblank` reach the
+battle on different frames (3595 to 3633), and two builds' dumps have no image in common. With `Stereo` absent the
+stereo code doesn't run: no stereo shader is loaded, every frame binds `gfx.v.pica`, and no layer test or uniform
+change happens.

@@ -593,14 +593,14 @@ class AzaharRun:
         return str(dsts[-1] / name)
 
     def collect(self):
-        """Copy ff7.log, azahar_log.txt, texdump/, save/ and perf/ into the output folder."""
+        """Copy ff7.log, azahar_log.txt, texdump/, save/, perf/ and stereo/ into the output folder."""
         for src, dst in ((self.guest_log, "ff7.log"), (self.emu_log, "azahar_log.txt")):
             try:
                 shutil.copyfile(src, self.out / dst)
             except OSError as e:
                 print("collect: %s: %s" % (dst, e), file=sys.stderr)
         base = self.profile / "data/azahar-emu/sdmc/3ds/ff7-3ds"
-        for d in ("texdump", "save", "perf"):
+        for d in ("texdump", "save", "perf", "stereo"):
             if (base / d).is_dir():
                 shutil.copytree(base / d, self.out / d, dirs_exist_ok=True)
 

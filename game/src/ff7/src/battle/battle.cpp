@@ -552,6 +552,7 @@ void __cdecl Battle_ModuleFrame(struct GfxEngineContext *ctx)
         GfxSetViewportRect(g_BattleViewportOriginX, g_BattleViewportOriginY, g_BattleViewportWidth, g_BattleViewportHeight, ctx);
         if (g_MenuEntryState == MENU_ENTRY_BATTLE_UI) {
             PERF_SCOPE(PLAT_PERF_L5); /* the four UI passes: command menu, windows, input */
+            plat_gfx_layer(1); /* PORT(stereo): the whole UI pass loop sits at zero parallax (HUD band, windows, lists) */
             Menu_SetTextSubsystemReady(0);
             frame.uiPassCount = 4;
             for (frame.uiPass = 0; frame.uiPass < frame.uiPassCount; frame.uiPass++) {
@@ -565,6 +566,7 @@ void __cdecl Battle_ModuleFrame(struct GfxEngineContext *ctx)
                     SM_LAYER(0);
                 }
             }
+            plat_gfx_layer(0); /* PORT(stereo) */
         }
         if (g_BattleDebugToggle != 0) {
             Battle_FrameLimiterWait(ctx);

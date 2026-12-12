@@ -85,6 +85,10 @@ int plat_config_dword(const char *name, int def);
  * before the frame's first draw; the frame stays mono otherwise, or when stereo is off or the 3D slider is at 0.
  * Integers only: the decomp calls it (tools/proto_abi_check.py). */
 void plat_gfx_stereo_scene(int mode);
+/* PORT(stereo): 1 opens a zero-parallax (flat) bracket for the UI, 0 closes it; base draws inside it are the same in
+ * both eyes. A bracket lasts until 0 or the frame's present. The driver also keeps fades, flashes and screen
+ * overlays flat by its own rules (gfx_c3d.cpp stereo_layer). Integers only (tools/proto_abi_check.py). */
+void plat_gfx_layer(int flat);
 
 /* ---- graphics (game/src/lib/src/graphics, port/3ds/gfx_*) --------------- */
 

@@ -43,6 +43,14 @@ All notable changes to this project are documented here. The format follows
   A stereo frame whose second eye might not fit in the GPU command buffer is drawn in mono instead of crashing
   (the command buffer guard, with its own counter), and `tools/scenarios/quit_battle.json` quits in the middle of a
   battle.
+- Stereo 3D depth in battles (Stage 5b), still off by default: with `Stereo` set to 1, the battle scene now has
+  depth, from 4 px in front of the screen to 8 px behind it at full slider. The 3D slider scales the depth, and the
+  new `StereoStrength` setting (low, normal, high) scales it again. The battle UI, the banner, fades, flashes,
+  screen-wide effects and damage numbers stay at the screen plane, the same in both eyes. With the slider at 0, or
+  stereo off, the port draws exactly as before, with the old shader. `StereoDebug=2` draws only that flat layer, for
+  checks. `tools/stereo_check.py` now block-matches each probe's disparity against the one expected from its depth,
+  and checks that the UI band is the same in both eyes. `tools/azahar_run.py` copies the stereo dumps into the run
+  folder. See [stereo 3D](docs/stereo.md).
 
 - A second frame pacer to try, `pace=vblank`, off by default. Fields, battles and menus run at the speed the game
   asks for (30, 15 and 60 fps, in whole screen refreshes) instead of slower: the game's own frame limiters used to
