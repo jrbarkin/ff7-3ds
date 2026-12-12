@@ -467,6 +467,7 @@ void __cdecl Battle_ModuleFrame(struct GfxEngineContext *ctx)
         } color;
         int uiPassCount, scenePass, fpsOutOfRange, padR, padQ, didCatchUpStep;
     } frame; /* Stack frame layout: see FRAME UNION in lib/codegen.h. */
+    plat_gfx_stereo_scene(1); /* PORT(stereo): battle frames may draw both eyes (docs/stereo.md) */
     ReadTimestampCounter(&g_BattleFrameLimiterLastTimestamp);
     if (g_BattleDebugToggle != 0) {
         if (ctx->fps < g_BattleFrameMinFps || ctx->fps > g_BattleFrameMaxFps) {

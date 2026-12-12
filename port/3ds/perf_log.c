@@ -146,7 +146,7 @@ static const char k_columns[] =
     "tex_n,tex_kb,sd_n,sd_kb,sd_ms,heap_kb,linear_free_kb,tex_mem_kb,ovh_us,note"
 #ifdef PERF_DETAIL
     ",d3d_ms,driver_ms,gte_ms,draws,verts,tex_binds,state_changes,rt_switches,hooks,l1_ms,l2_ms,l3_ms,l4_ms,l5_ms,steps,"
-    "vsync_ms,gpuwait_ms,resolve_ms,ui_ms,frame_end_ms,gpu_ms,vb1,vb2,vb3,vb4,vb5,vb6,vt_tl,vt_lv,vt_v,pr_list,pr_strip,pr_fan,pr_line"
+    "vsync_ms,gpuwait_ms,resolve_ms,ui_ms,frame_end_ms,gpu_ms,vb1,vb2,vb3,vb4,vb5,vb6,vt_tl,vt_lv,vt_v,pr_list,pr_strip,pr_fan,pr_line,stereo_ms"
 #endif
     "\n";
 
@@ -272,7 +272,7 @@ static void emit_second(const Slot *s)
     }
     COMMA(q);
     q = put_u(q, s->ctr[PLAT_CTR_STEP]);
-    for (i = PLAT_PERF_VSYNC; i < PLAT_PERF_NPHASE; i++) { /* Stage 0 splits, appended last */
+    for (i = PLAT_PERF_VSYNC; i <= PLAT_PERF_FRAMEEND; i++) { /* Stage 0 splits, appended last */
         COMMA(q);
         q = put_ms(q, (uint32_t)((uint64_t)s->ph[i] * 1000u / TICKS_PER_MS / n));
     }
@@ -282,6 +282,8 @@ static void emit_second(const Slot *s)
         COMMA(q);
         q = put_u(q, s->ctr[i]);
     }
+    COMMA(q); /* Stage 5a: the stereo replay, appended after the counters */
+    q = put_ms(q, (uint32_t)((uint64_t)s->ph[PLAT_PERF_STEREO] * 1000u / TICKS_PER_MS / n));
 #endif
     *q++ = '\n';
     P.len += (uint32_t)(q - p);

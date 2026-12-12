@@ -77,6 +77,14 @@ int plat_frame_paced(void);
 int plat_frame_late(void);
 /* shell_registry.c: registry value "Pace" (Graphics key, REG_DWORD) 1 starts in pace=vblank; absent or 0: pace=game. */
 int plat_config_pace(void);
+/* shell_registry.c: a REG_DWORD value of the Graphics key (registry.txt line "1 4 <name> <8 hex digits>, little
+ * endian"), or `def` when it is absent or not a DWORD. Port settings only (the stereo keys, docs/stereo.md). */
+int plat_config_dword(const char *name, int def);
+/* PORT(stereo): the scene module of this frame asks for stereo 3D (gfx_c3d.cpp, docs/stereo.md). mode 1 = battle
+ * (Battle_ModuleFrame), 2 = field (Field_RenderModels; off unless the registry value StereoField is 1). It must come
+ * before the frame's first draw; the frame stays mono otherwise, or when stereo is off or the 3D slider is at 0.
+ * Integers only: the decomp calls it (tools/proto_abi_check.py). */
+void plat_gfx_stereo_scene(int mode);
 
 /* ---- graphics (game/src/lib/src/graphics, port/3ds/gfx_*) --------------- */
 
@@ -141,10 +149,11 @@ enum {
     PLAT_PERF_RESOLVE,  /* gfxn_present: render-target resolve and ring flush */
     PLAT_PERF_UI,       /* plat_ui_frame: the bottom-screen pass */
     PLAT_PERF_FRAMEEND, /* C3D_FrameEnd */
+    PLAT_PERF_STEREO,   /* gfxn_present: the stereo replay of the frame's recorded draws (nested in resolve) */
 #endif
     PLAT_PERF_NPHASE = PLAT_PERF_NBASE
 #if defined(PERF_DETAIL) && !defined(PERF_OFF)
-                       + 13
+                       + 14
 #endif
 };
 

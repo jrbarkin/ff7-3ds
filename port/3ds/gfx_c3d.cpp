@@ -12,6 +12,7 @@
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
+#include <sys/stat.h>
 
 #include "gfx_native.h"
 #include "tex_tile.h"
@@ -48,6 +49,7 @@ struct GfxnTex {
     int curMag, curWrapU, curWrapV; /* cached sampler state */
     C3D_RenderTarget *rt; /* render-to-texture target, created on first use */
     unsigned drew;        /* frame number of the last draw into it as a render target */
+    unsigned sampled;     /* frame number of the last recorded stereo draw that sampled it (the hazard check) */
 };
 
 typedef struct Vtx {
@@ -59,6 +61,7 @@ typedef struct Vtx {
 static struct {
     int ready, gfxUp, inFrame, drew;
     C3D_RenderTarget *target;
+    C3D_RenderTarget *targetR; /* the right eye's top target (stereo set up at init), else null */
     C3D_RenderTarget *bottom;
     GfxnTex *ss;            /* the 640x480 supersampled screen (null: draw to the top screen directly) */
     C3D_RenderTarget *ssRt; /* ... and its render target with a 24-bit depth buffer */
@@ -79,6 +82,53 @@ static struct {
     unsigned doomedCount, doomedCap;
     int scissor[5]; /* the clip in effect: on, then x0, y0, x1, y1 in game pixels of the target (see apply_clip) */
 } g;
+
+/* PORT(stereo): stereo 3D, Stage 5a (docs/stereo.md): zero disparity, no visible depth yet.
+ *
+ * Set up once: with the registry value Stereo = 1 and the supersample target, gfxSet3D(true), the top target drops
+ * its depth buffer (it only receives the resolve quad, colour only) and g.targetR outputs to GFX_RIGHT. Decided per
+ * frame: the frame's first draw or clear on the base target (the SS) latches stereo when the scene module called
+ * plat_gfx_stereo_scene this frame (battle; field only with StereoField = 1) and the 3D slider (or StereoSlider) is
+ * above 0. Anything else is today's frame: g.targetR is never drawn on, so citro3d swaps the top screen as mono and
+ * libctru shows the left image to both eyes.
+ *
+ * A stereo frame records its base-target draws (state, clip, the ring pointers the GPU reads, a layer tag for 5b) and
+ * its GX clears (as the painted quad, built in the ring at record time). The live draws are the right eye: present
+ * resolves them to g.targetR, replays the record into the SS with the left eye's uniform (in 5a the same as the
+ * right's) and resolves that to g.target, so the SS ends the frame holding the left image and gfxn_readback reads
+ * what a mono frame would show. Render-to-texture draws are not recorded (they run once and both eyes sample the
+ * result); a render-to-texture draw into a texture a recorded draw already sampled this frame would replay wrong, so
+ * that frame goes mono (hazard counter), as does a frame whose record overflows (overflow counter). A stereo frame
+ * that starts with a draw gets a forced colour+depth clear first, recorded too, so both passes start from the same
+ * image (5.0: 81 battle frames start with a draw). */
+#define STEREO_CAP 2048
+enum { REC_DRAW, REC_CLEAR, REC_FORCED };
+typedef struct StereoRec {
+    GfxnState s;    /* includes the clip */
+    Vtx *vb;        /* this frame's ring: the GPU reads it at C3D_FrameEnd, after the replay is queued */
+    uint16_t *ib;
+    unsigned n;     /* indices */
+    uint8_t kind;   /* REC_* */
+    uint8_t layer;  /* 0 scene, 1 flat: Stage 5b's tag, always 0 in 5a */
+    uint8_t clearBits, pad; /* clears: 1 colour, 2 depth */
+    uint32_t argb;  /* clears */
+} StereoRec;
+
+static struct {
+    int cfg, field, debug, dump, sliderSet; /* registry: Stereo, StereoField, StereoDebug, StereoDump, StereoSlider */
+    int want;      /* this frame's plat_gfx_stereo_scene mode (0: none); present clears it */
+    int decided;   /* the frame's first base draw or clear has latched */
+    int on, mono;  /* recording and replaying; mono: overflow or hazard, resolve the live image to the left only */
+    int replaying, layer;
+    int slider;    /* 0..100 at the latch */
+    StereoRec *rec;
+    unsigned n;
+    /* counters since boot */
+    unsigned frames, entries, maxEntries, overflow, hazard, late, forced, cmdMax;
+    unsigned runFrames;    /* stereo frames since the module started asking */
+    int lastStereo, lastWant; /* the previous presented frame */
+    unsigned dumpCount;
+} s3d;
 
 #ifdef GFX_TRACE
 /* The field background trace (gfx_native.h): what the field reported and what its marked draws really sent. */
@@ -212,6 +262,11 @@ int gfxn_init(void)
 {
     if (g.ready)
         return 1;
+    /* PORT(stereo): the registry overlay is on the SD, mounted before main (libctru __appInit). */
+    s3d.cfg = GFX_SUPERSAMPLE && plat_config_dword("Stereo", 0) == 1;
+#ifdef GFX_TRACE
+    s3d.dump = plat_config_dword("StereoDump", 0); /* with stereo off too: the mono reference */
+#endif
     if (!g.gfxUp) {
         gfxInitDefault();
         g.gfxUp = 1;
@@ -220,15 +275,30 @@ int gfxn_init(void)
         plat_log("gfx: C3D_Init failed");
         return 0;
     }
-    g.target = C3D_RenderTargetCreate(240, 400, GPU_RB_RGBA8, GPU_RB_DEPTH24_STENCIL8);
+    if (s3d.cfg) {
+        /* With the SS the top target only receives the colour-only resolve: no depth buffer, which leaves VRAM for
+         * the right eye. (Not a ternary: an int argument makes citro3d's C3D_DEPTHTYPE mean "none".) */
+        g.target = C3D_RenderTargetCreate(240, 400, GPU_RB_RGBA8, -1);
+        g.targetR = C3D_RenderTargetCreate(240, 400, GPU_RB_RGBA8, -1);
+    } else {
+        g.target = C3D_RenderTargetCreate(240, 400, GPU_RB_RGBA8, GPU_RB_DEPTH24_STENCIL8);
+    }
     if (!g.target) {
         plat_log("gfx: render target allocation failed");
         return 0;
     }
     C3D_RenderTargetSetOutput(g.target, GFX_TOP, GFX_LEFT, DISPLAY_FLAGS);
+    if (g.targetR)
+        C3D_RenderTargetSetOutput(g.targetR, GFX_TOP, GFX_RIGHT, DISPLAY_FLAGS);
 #if GFX_SUPERSAMPLE
     /* The pillarbox bars are never drawn on again: clear the whole target once. */
-    C3D_RenderTargetClear(g.target, C3D_CLEAR_ALL, 0x000000FFu, 0);
+    if (s3d.cfg) {
+        C3D_RenderTargetClear(g.target, C3D_CLEAR_COLOR, 0x000000FFu, 0);
+        if (g.targetR)
+            C3D_RenderTargetClear(g.targetR, C3D_CLEAR_COLOR, 0x000000FFu, 0);
+    } else {
+        C3D_RenderTargetClear(g.target, C3D_CLEAR_ALL, 0x000000FFu, 0);
+    }
     g.ss = (GfxnTex *)calloc(1, sizeof(GfxnTex));
     if (g.ss) {
         GfxnTex *t = g.ss;
@@ -249,6 +319,44 @@ int gfxn_init(void)
             free(g.ss);
             g.ss = NULL;
         }
+    }
+    if (s3d.cfg && (!g.ss || !g.targetR)) {
+        /* No SS (the 320x240 fallback draws on the top target and needs its depth) or no right eye: no stereo. */
+        plat_log("gfx: stereo off: %s", g.ss ? "right-eye target failed" : "no supersample target");
+        if (g.targetR)
+            C3D_RenderTargetDelete(g.targetR);
+        g.targetR = NULL;
+        s3d.cfg = 0;
+        if (!g.ss) {
+            C3D_RenderTargetDelete(g.target);
+            g.target = C3D_RenderTargetCreate(240, 400, GPU_RB_RGBA8, GPU_RB_DEPTH24_STENCIL8);
+            if (!g.target) {
+                plat_log("gfx: render target allocation failed");
+                return 0;
+            }
+            C3D_RenderTargetSetOutput(g.target, GFX_TOP, GFX_LEFT, DISPLAY_FLAGS);
+            C3D_RenderTargetClear(g.target, C3D_CLEAR_ALL, 0x000000FFu, 0);
+        }
+    }
+    if (s3d.cfg) {
+        s3d.rec = (StereoRec *)malloc(STEREO_CAP * sizeof(StereoRec));
+        if (!s3d.rec) {
+            plat_log("gfx: stereo off: no memory for the draw record");
+            s3d.cfg = 0;
+        }
+    }
+    if (s3d.cfg) {
+        gfxSet3D(true); /* mono frames still swap without the right eye: libctru shows the left image to both */
+        s3d.field = plat_config_dword("StereoField", 0) == 1;
+        s3d.debug = plat_config_dword("StereoDebug", 0);
+        s3d.sliderSet = plat_config_dword("StereoSlider", -1);
+        if (s3d.sliderSet > 100)
+            s3d.sliderSet = 100;
+        plat_log("gfx: stereo on (registry Stereo=1): right-eye target, top target without depth, record %u entries "
+                 "(%u bytes), fields %s, debug=%s, slider %s%d, dump every %d",
+                 (unsigned)STEREO_CAP, (unsigned)(STEREO_CAP * sizeof(StereoRec)), s3d.field ? "on" : "off",
+                 s3d.debug == 1 ? "zero" : "none", s3d.sliderSet >= 0 ? "forced " : "hardware, now ",
+                 s3d.sliderSet >= 0 ? s3d.sliderSet : (int)(osGet3DSliderState() * 100.0f + 0.5f), s3d.dump);
     }
 #endif
     /* Bottom screen: owned by the dual-screen UI (plat_ui_frame), no depth buffer. */
@@ -278,7 +386,8 @@ int gfxn_init(void)
 #ifdef STEREO_MEASURE
     sm_init();
 #endif
-    plat_log("gfx: Citro3D up, top screen 400x240, game area 320x240 centred%s", g.ss ? ", drawn at 640x480 and filtered down" : "");
+    plat_log("gfx: Citro3D up, top screen 400x240, game area 320x240 centred%s; VRAM free %lu bytes",
+             g.ss ? ", drawn at 640x480 and filtered down" : "", (unsigned long)vramSpaceFree());
     return 1;
 }
 
@@ -296,6 +405,12 @@ void gfxn_exit(void)
         DVLB_Free(g.dvlb);
         if (!plat_shutting_down())
             C3D_RenderTargetDelete(g.target);
+        if (g.targetR && !plat_shutting_down())
+            C3D_RenderTargetDelete(g.targetR);
+        g.targetR = NULL;
+        free(s3d.rec);
+        s3d.rec = NULL;
+        s3d.cfg = 0;
         if (g.ssRt) {
             if (!plat_shutting_down())
                 C3D_RenderTargetDelete(g.ssRt);
@@ -612,6 +727,12 @@ static void pace_wait(void)
     pace.anchored = pace.prevPaced = 1;
 }
 
+static void stereo_replay(void);
+static void stereo_frame_end(void);
+#ifdef GFX_TRACE
+static void stereo_dump(void);
+#endif
+
 void gfxn_frame_begin(void)
 {
     if (plat_shutting_down()) return;
@@ -636,12 +757,17 @@ void gfxn_frame_begin(void)
 #endif
     plat_perf_phase_end(PLAT_PERF_WAIT);
     free_doomed(); /* the previous frame's draw has finished */
+#ifdef GFX_TRACE
+    stereo_dump(); /* the top targets still hold the presented frame */
+#endif
     g.inFrame = 1;
     g.frameNo++;
     g.drew = 0;
     g.ringIdx ^= 1;
     g.ringUsed = 0;
     g.curTarget = NULL;
+    s3d.decided = s3d.on = s3d.mono = 0;
+    s3d.n = 0;
     C3D_FrameDrawOn(base_rt());
     target_state();
     pipeline_state();
@@ -681,16 +807,16 @@ int gfxn_set_target(GfxnTex *t)
     return 1;
 }
 
-/* Filter the supersampled 640x480 screen down onto the top screen: one textured quad with bilinear sampling. At
- * exactly half scale every output pixel centre lies on a texel corner, so this is a 2x2 box filter. A stereo
- * build would run this pass once per eye (PORT-STUB(text): no stereo yet). */
-static void resolve_screen(void)
+/* Filter the supersampled 640x480 screen down onto a top-screen target (g.target, or g.targetR for a stereo frame's
+ * right eye): one textured quad with bilinear sampling. At exactly half scale every output pixel centre lies on a
+ * texel corner, so this is a 2x2 box filter. */
+static void resolve_screen(C3D_RenderTarget *dst)
 {
     if (!g.ss)
         return;
     g.curTarget = NULL;
     g.resolving = 1;
-    C3D_FrameDrawOn(g.target);
+    C3D_FrameDrawOn(dst);
     target_state();
     pipeline_state();
     GfxnState s;
@@ -787,8 +913,12 @@ void gfxn_present(void)
 #endif
     {
         PERF_SCOPE(PLAT_PERF_RESOLVE);
-        if (g.ss) {
-            resolve_screen(); /* also leaves the top-screen target current for the UI pass */
+        if (g.ss && s3d.on && !s3d.mono) {
+            resolve_screen(g.targetR); /* the live draws: the right eye */
+            stereo_replay();           /* the record again, the left eye, into the SS */
+            resolve_screen(g.target);
+        } else if (g.ss) {
+            resolve_screen(g.target); /* also leaves the top-screen target current for the UI pass */
         } else if (g.curTarget) {
             C3D_FrameDrawOn(g.target);
             g.curTarget = NULL;
@@ -802,6 +932,10 @@ void gfxn_present(void)
     if (g.bottom) {
         PERF_SCOPE(PLAT_PERF_UI);
         plat_ui_frame(g.bottom); /* last draw of the frame; gfxn_frame_begin restores top-screen state */
+    }
+    if (s3d.on && !s3d.mono) {
+        const unsigned cmd = (unsigned)(C3D_GetCmdBufUsage() * 0x80000);
+        s3d.cmdMax = cmd > s3d.cmdMax ? cmd : s3d.cmdMax;
     }
     if (pace.on)
         pace_wait();
@@ -818,6 +952,7 @@ void gfxn_present(void)
         C3D_FrameEnd(0);
     }
     g.inFrame = 0;
+    stereo_frame_end();
 #ifdef PERF_DETAIL
     {
         /* vblanks since the previous present = how long the previous presented frame stayed on screen */
@@ -941,6 +1076,253 @@ static void fill_vtx(Vtx *o, const GfxnVertex *v, const GfxnTex *t)
     o->a = (uint8_t)(v->argb >> 24);
 }
 
+/* The painted form of a clear (a full-target quad at the far depth): for a clear after drawing started, which the GX
+ * queue would run before the draws, and for a stereo frame's GX clears in the replay. */
+static void clear_quad(int clearColor, int clearDepth, uint32_t argb, int w, int h, GfxnState *s, GfxnVertex q[4])
+{
+    memset(s, 0, sizeof(*s));
+    s->zTest = 0;
+    s->zWrite = clearDepth ? 1 : 0;
+    s->cull = D3DCULL_NONE;
+    s->texBlend = D3DTBLEND_MODULATE;
+    const uint32_t col = clearColor ? (argb | 0xFF000000u) : 0xFF000000u;
+    for (int i = 0; i < 4; i++) {
+        q[i].x = (i & 1) ? (float)w : 0.0f;
+        q[i].y = (i & 2) ? (float)h : 0.0f;
+        q[i].z = 1.0f;
+        q[i].w = 1.0f;
+        q[i].argb = col;
+        q[i].u = q[i].v = 0.0f;
+    }
+    if (!clearColor) {
+        /* depth only: keep the colour by blending (ZERO, ONE) while the quad writes the far depth. */
+        s->blend = 1;
+        s->srcBlend = 1; /* ZERO */
+        s->dstBlend = 2; /* ONE */
+    }
+}
+
+static const uint16_t k_quad[6] = {0, 1, 2, 2, 1, 3};
+
+/* PORT(stereo): one entry of the frame's record; a full record sends the frame mono. */
+static StereoRec *stereo_rec(void)
+{
+    if (s3d.n >= STEREO_CAP) {
+        s3d.mono = 1;
+        s3d.overflow++;
+        if (s3d.overflow <= 8 || s3d.overflow % 600 == 0)
+            plat_log("gfx: stereo record full (%u entries): frame %u is mono (overflow %u)", (unsigned)STEREO_CAP,
+                 g.frameNo, s3d.overflow);
+        return NULL;
+    }
+    StereoRec *e = &s3d.rec[s3d.n++];
+    e->layer = (uint8_t)s3d.layer;
+    e->clearBits = 0;
+    e->pad = 0;
+    e->argb = 0;
+    return e;
+}
+
+static void stereo_record_draw(const GfxnState *st, Vtx *vb, uint16_t *ib, unsigned n)
+{
+    StereoRec *e = stereo_rec();
+    if (!e)
+        return;
+    e->s = *st;
+    e->vb = vb;
+    e->ib = ib;
+    e->n = n;
+    e->kind = REC_DRAW;
+    if (st->tex)
+        st->tex->sampled = g.frameNo;
+}
+
+/* A GX clear of the base target: the live pass keeps the GX fill (it runs before the frame's draws); the replay
+ * paints it, so its quad goes into the ring now. */
+static void stereo_record_clear(int clearColor, int clearDepth, uint32_t argb, int kind)
+{
+    GfxnState s;
+    GfxnVertex q[4];
+    clear_quad(clearColor, clearDepth, argb, GFXN_SCREEN_W, GFXN_SCREEN_H, &s, q);
+    Vtx *vb = (Vtx *)ring_alloc(4 * sizeof(Vtx));
+    uint16_t *ib = (uint16_t *)ring_alloc(sizeof k_quad);
+    if (!vb || !ib) {
+        s3d.mono = 1;
+        s3d.overflow++;
+        return;
+    }
+    for (int i = 0; i < 4; i++)
+        fill_vtx(&vb[i], &q[i], NULL);
+    memcpy(ib, k_quad, sizeof k_quad);
+    StereoRec *e = stereo_rec();
+    if (!e)
+        return;
+    e->s = s;
+    e->vb = vb;
+    e->ib = ib;
+    e->n = 6;
+    e->kind = (uint8_t)kind;
+    e->clearBits = (uint8_t)((clearColor ? 1 : 0) | (clearDepth ? 2 : 0));
+    e->argb = argb;
+}
+
+/* The frame's first draw or clear on the base target decides whether it is a stereo frame. */
+static void stereo_latch(int isClear)
+{
+    s3d.decided = 1;
+    if (!s3d.cfg || !s3d.want || (s3d.want == 2 && !s3d.field))
+        return;
+    s3d.slider = s3d.sliderSet >= 0 ? s3d.sliderSet : (int)(osGet3DSliderState() * 100.0f + 0.5f);
+    if (s3d.slider <= 0)
+        return; /* mono: no record, no replay, g.targetR untouched */
+    s3d.on = 1;
+    s3d.frames++;
+    if (s3d.runFrames++ == 0)
+        plat_log("gfx: stereo frames start (mode %d, slider %d, hardware slider %d)", s3d.want, s3d.slider,
+                 (int)(osGet3DSliderState() * 100.0f + 0.5f));
+    if (!isClear) {
+        /* Both passes must start from the same image: clear before the first draw (nothing is drawn yet, so the GX
+         * fill is in order) and record it. */
+        C3D_RenderTargetClear(base_rt(), C3D_CLEAR_ALL, 0x000000FFu, 0);
+        stereo_record_clear(1, 1, 0xFF000000u, REC_FORCED);
+        s3d.forced++;
+    }
+}
+
+/* A render-to-texture draw or clear in a stereo frame: its texture must not have been sampled by a recorded draw. */
+static void stereo_rt_check(const GfxnTex *t)
+{
+    if (s3d.on && !s3d.mono && t->sampled == g.frameNo) {
+        s3d.mono = 1;
+        s3d.hazard++;
+        if (s3d.hazard <= 8 || s3d.hazard % 600 == 0)
+            plat_log("gfx: stereo hazard: a %dx%d texture rendered to after a recorded draw sampled it, frame %u mono "
+                 "(hazard %u)", t->w, t->h, g.frameNo, s3d.hazard);
+    }
+}
+
+/* Present of a stereo frame, between the two resolves: the record again into the SS, with the left eye's uniform
+ * (Stage 5a: zero disparity, the same projection as the live pass). */
+static void stereo_replay(void)
+{
+    PERF_SCOPE(PLAT_PERF_STEREO);
+    s3d.replaying = 1;
+    g.curTarget = NULL;
+    g.resolving = 0;
+    C3D_FrameDrawOn(g.ssRt);
+    target_state();
+    pipeline_state();
+    for (unsigned i = 0; i < s3d.n; i++) {
+        const StereoRec *e = &s3d.rec[i];
+        if (!apply_clip(&e->s))
+            continue;
+        apply_state(&e->s);
+        /* C3D_GetBufInfo marks the buffer config dirty: call it per draw, or every draw reuses the first draw's
+         * vertex buffer (the first replay drew one smeared gradient this way). */
+        C3D_BufInfo *bufs = C3D_GetBufInfo();
+        BufInfo_Init(bufs);
+        BufInfo_Add(bufs, e->vb, sizeof(Vtx), 3, 0x210);
+        C3D_DrawElements(GPU_TRIANGLES, (int)e->n, C3D_UNSIGNED_SHORT, e->ib);
+    }
+    s3d.replaying = 0;
+    s3d.entries += s3d.n;
+    s3d.maxEntries = s3d.n > s3d.maxEntries ? s3d.n : s3d.maxEntries;
+}
+
+static void stereo_log_counters(const char *why)
+{
+    plat_log("gfx: stereo %s: frames %u, record entries %u (max %u per frame), overflow %u, hazard %u, late %u, "
+             "forced clears %u, command buffer max %u bytes",
+             why, s3d.frames, s3d.entries, s3d.maxEntries, s3d.overflow, s3d.hazard, s3d.late, s3d.forced, s3d.cmdMax);
+}
+
+/* After C3D_FrameEnd: the module's request lasts one frame. */
+static void stereo_frame_end(void)
+{
+    s3d.lastStereo = s3d.on && !s3d.mono;
+    s3d.lastWant = s3d.want;
+    if (!s3d.want && s3d.runFrames) {
+        stereo_log_counters("frames end");
+        s3d.runFrames = 0;
+    }
+    s3d.want = 0;
+    s3d.decided = s3d.on = s3d.mono = 0;
+    s3d.n = 0;
+}
+
+extern "C" void plat_gfx_stereo_scene(int mode)
+{
+    if (mode <= 0 || (mode == 2 && !s3d.field))
+        return;
+    if (s3d.decided) {
+        if (!s3d.cfg || s3d.want)
+            return; /* a repeated request: the latch already saw the first */
+        s3d.late++; /* the frame already drew mono */
+        if (s3d.late <= 8 || s3d.late % 600 == 0)
+            plat_log("gfx: stereo request after the frame's first draw (mode %d, frame %u): mono (late %u)",
+                     mode, g.frameNo, s3d.late);
+        return;
+    }
+    s3d.want = mode;
+}
+
+#ifdef GFX_TRACE
+/* FNV-1a over 32-bit words: a dump costs little enough that a pace=vblank battle keeps its vblanks. */
+static uint64_t fnv64w(const uint32_t *p, unsigned n)
+{
+    uint64_t h = 1469598103934665603ull;
+    for (unsigned i = 0; i < n; i++)
+        h = (h ^ p[i]) * 1099511628211ull;
+    return h;
+}
+
+/* StereoDump=N (GFX_TRACE builds): every Nth presented frame of a module that asked for stereo, read the top colour
+ * buffers (they still hold that frame: the frame begin has waited for its GPU work), compare the eyes and log one
+ * STEREO line; write both to sdmc:/3ds/ff7-3ds/stereo/<frame>-{L,R}.bin (240x400 RGBA8, the GPU's tiled layout) for
+ * the first 8 dumps and every 64th after (the writes would cost the frame its vblanks).
+ * A mono frame (stereo off, or the slider at 0) logs and writes the left eye only, the reference for "L == mono". */
+static void stereo_dump(void)
+{
+    static int dirMade;
+    if (s3d.dump <= 0 || !s3d.lastWant || ++s3d.dumpCount % (unsigned)s3d.dump)
+        return;
+    const unsigned bytes = 240u * 400u * 4u;
+    const unsigned frame = g.frameNo; /* the presented frame's number (frameNo advances after this) */
+    const uint8_t *L = (const uint8_t *)g.target->frameBuf.colorBuf;
+    const uint8_t *R = s3d.lastStereo && g.targetR ? (const uint8_t *)g.targetR->frameBuf.colorBuf : NULL;
+    GSPGPU_InvalidateDataCache(L, bytes);
+    if (R)
+        GSPGPU_InvalidateDataCache(R, bytes);
+    unsigned diff = 0;
+    if (R) {
+        const uint32_t *l = (const uint32_t *)L, *r = (const uint32_t *)R;
+        for (unsigned i = 0; i < bytes / 4u; i++)
+            diff += l[i] != r[i];
+    }
+    plat_log("STEREO f=%u stereo=%d slider=%d diffpx=%u hashL=%016llx hashR=%016llx frames=%u overflow=%u hazard=%u "
+             "late=%u forced=%u maxentries=%u",
+             frame, R != NULL, s3d.slider, diff, (unsigned long long)fnv64w((const uint32_t *)L, bytes / 4u),
+             (unsigned long long)(R ? fnv64w((const uint32_t *)R, bytes / 4u) : 0), s3d.frames, s3d.overflow, s3d.hazard, s3d.late, s3d.forced,
+             s3d.maxEntries);
+    const unsigned k = s3d.dumpCount / (unsigned)s3d.dump;
+    if (k > 8 && k % 64)
+        return;
+    if (!dirMade) {
+        mkdir("sdmc:/3ds/ff7-3ds/stereo", 0777);
+        dirMade = 1;
+    }
+    for (int eye = 0; eye < (R ? 2 : 1); eye++) {
+        char path[64];
+        snprintf(path, sizeof path, "sdmc:/3ds/ff7-3ds/stereo/%06u-%c.bin", frame, eye ? 'R' : 'L');
+        FILE *f = fopen(path, "wb");
+        if (f) {
+            fwrite(eye ? R : L, 1, bytes, f);
+            fclose(f);
+        }
+    }
+}
+#endif
+
 void gfxn_draw(const GfxnState *st, int prim, const GfxnVertex *v, int nv, const uint16_t *idx, int ni)
 {
     PERF_SCOPE(PLAT_PERF_DRIVER);
@@ -948,6 +1330,12 @@ void gfxn_draw(const GfxnState *st, int prim, const GfxnVertex *v, int nv, const
     if (!g.ready || !st || !v || nv <= 0 || nv > MAX_VERTS)
         return;
     gfxn_frame_begin();
+    if (!g.curTarget && !g.resolving && !s3d.replaying) {
+        if (!s3d.decided)
+            stereo_latch(0);
+    } else if (g.curTarget) {
+        stereo_rt_check(g.curTarget);
+    }
     if (!apply_clip(st))
         return;
     PERF_COUNT(PLAT_CTR_DRAW, 1);
@@ -1062,6 +1450,8 @@ void gfxn_draw(const GfxnState *st, int prim, const GfxnVertex *v, int nv, const
     BufInfo_Init(bufs);
     BufInfo_Add(bufs, vb, sizeof(Vtx), 3, 0x210);
     C3D_DrawElements(GPU_TRIANGLES, (int)outIdx, C3D_UNSIGNED_SHORT, ib);
+    if (s3d.on && !s3d.mono && !g.curTarget && !g.resolving && !s3d.replaying)
+        stereo_record_draw(st, vb, ib, outIdx);
 #ifdef STEREO_MEASURE
     if (!g.resolving)
         sm_draw(st, prim, v, nv, idx, ni, g.curTarget != NULL, t ? t->w : 0, t ? t->h : 0, t ? t->fmt : -1);
@@ -1089,40 +1479,27 @@ void gfxn_clear(int clearColor, int clearDepth, uint32_t argb)
 #ifdef STEREO_MEASURE
     sm_clear(clearColor, clearDepth, g.curTarget != NULL);
 #endif
+    if (g.curTarget)
+        stereo_rt_check(g.curTarget);
+    else if (!s3d.decided)
+        stereo_latch(1);
     const int drewNow = g.curTarget ? g.curTarget->drew == g.frameNo : g.drew;
     if (!drewNow) {
         uint32_t rgba = ((argb & 0x00FF0000u) << 8) | ((argb & 0x0000FF00u) << 8) | ((argb & 0xFFu) << 8) | 0xFFu;
         C3D_RenderTargetClear(g.curTarget ? g.curTarget->rt : base_rt(), (C3D_ClearBits)((clearColor ? C3D_CLEAR_COLOR : 0) | (clearDepth ? C3D_CLEAR_DEPTH : 0)), rgba, 0);
+        if (!g.curTarget && s3d.on && !s3d.mono)
+            stereo_record_clear(clearColor, clearDepth, argb, REC_CLEAR); /* PORT(stereo): painted in the replay */
         return;
     }
     /* A clear after drawing started cannot go through the GX queue (it would run before the draws): paint it. */
     GfxnState s;
-    memset(&s, 0, sizeof(s));
-    s.zTest = 0;
-    s.zWrite = clearDepth ? 1 : 0;
-    s.cull = D3DCULL_NONE;
-    s.texBlend = D3DTBLEND_MODULATE;
     GfxnVertex q[4];
-    uint32_t col = clearColor ? (argb | 0xFF000000u) : 0xFF000000u;
-    for (int i = 0; i < 4; i++) {
-        q[i].x = (i & 1) ? (float)(g.curTarget ? g.curTarget->w : GFXN_SCREEN_W) : 0.0f;
-        q[i].y = (i & 2) ? (float)(g.curTarget ? g.curTarget->h : GFXN_SCREEN_H) : 0.0f;
-        q[i].z = 1.0f;
-        q[i].w = 1.0f;
-        q[i].argb = col;
-        q[i].u = q[i].v = 0.0f;
-    }
-    static const uint16_t quad[6] = {0, 1, 2, 2, 1, 3};
-    if (!clearColor) {
-        /* depth only: keep the colour by blending (ZERO, ONE) while the quad writes the far depth. */
-        s.blend = 1;
-        s.srcBlend = 1; /* ZERO */
-        s.dstBlend = 2; /* ONE */
-    }
+    clear_quad(clearColor, clearDepth, argb, g.curTarget ? g.curTarget->w : GFXN_SCREEN_W,
+               g.curTarget ? g.curTarget->h : GFXN_SCREEN_H, &s, q);
 #ifdef STEREO_MEASURE
     sm_paint(1);
 #endif
-    gfxn_draw(&s, D3DPT_TRIANGLELIST, q, 4, quad, 6);
+    gfxn_draw(&s, D3DPT_TRIANGLELIST, q, 4, k_quad, 6);
 #ifdef STEREO_MEASURE
     sm_paint(0);
 #endif

@@ -321,3 +321,17 @@ int plat_config_pace(void)
     LightLock_Unlock(&g_lock);
     return pace == 1;
 }
+
+int plat_config_dword(const char *name, int def)
+{
+    RegValue *v;
+    int r = def;
+    ensure_loaded();
+    LightLock_Lock(&g_lock);
+    v = find_value(1, name);
+    if (v && v->type == REG_DWORD && v->size == 4) {
+        r = v->data[0] | v->data[1] << 8 | v->data[2] << 16 | v->data[3] << 24;
+    }
+    LightLock_Unlock(&g_lock);
+    return r;
+}

@@ -35,6 +35,12 @@ All notable changes to this project are documented here. The format follows
 
 ### Added
 
+- Stereo 3D groundwork (Stage 5a), off by default: with the registry value `Stereo` set to 1 and the 3D slider up,
+  battles draw a second, right-eye image. Both eyes are still identical (no depth yet). This stage checks that the
+  second eye is drawn correctly and measures its cost before depth is added. With the slider at 0, or stereo off,
+  frames are drawn exactly as before. The settings, the counters and the checks are in [stereo 3D](docs/stereo.md).
+  `tools/azahar_run.py` gained `--registry` and `--qt-u32` (the 3D slider is `Layout/factor_3d`) for such runs.
+
 - A second frame pacer to try, `pace=vblank`, off by default. Fields, battles and menus run at the speed the game
   asks for (30, 15 and 60 fps, in whole screen refreshes) instead of slower: the game's own frame limiters used to
   wait out their target and then the port waited for the next screen refresh on top. Press ZL+ZR+SELECT while
