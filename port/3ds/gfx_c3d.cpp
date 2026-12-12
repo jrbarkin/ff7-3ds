@@ -396,37 +396,95 @@ static void pipeline_state(void)
  * pace=vblank: the limiters register their target (plat_frame_target) and skip their busy-wait, and gfxn_present
  * waits before C3D_FrameEnd until the vblank counter reaches this frame's `due`, N = round(target / vblank) after the
  * previous one: 2 for 30 fps fields, 4 for 15 fps battles, 1 for the 60 fps menu. The swap follows at the next
- * vblank once the GPU is done, so each frame shows for N vblanks. A late frame doesn't wait, and one rule decides
- * what follows it:
- *   - the limiter saw no overrun: the time went after its window, where the decomp can't see it, so the grid stays
- *     (due += N) and the next frame makes up the lost vblanks (less than one interval; later than that re-anchors);
- *   - it saw an overrun: the decomp's own catch-up step compensates, so the grid re-anchors (due = now + N).
+ * vblank once the GPU is done, so each frame shows for N vblanks. The grid is game time: one logic step per N
+ * vblanks. A late frame doesn't wait and the grid stays, so the vblanks it lost add up (`lag`, display ahead of the
+ * game); the limiters' overrun branch, which runs the decomp's catch-up step next frame, is taken only when
+ * plat_frame_late() finds a whole N lost vblanks, and that step's N vblanks join the grid. Their own timestamp test
+ * no longer decides in pace=vblank: a frame over 33.30 ms that still made its 2 vblanks lost nothing. Lag beyond 2N
+ * (a load or hitch) is dropped, as the decomp's limiters drop an overrun beyond their single catch-up step. A new N
+ * (a module switch) re-anchors (due = previous submit + N), and a registration counts only in the game frame that
+ * made it (stamped with plat_input_poll_count), so a module that leaves before presenting doesn't pace the next one.
  * A frame with no target (the battle swirl, whose limiter the original never reaches; boot logos; movies; the world
  * map and minigames, not converted) keeps the vblank wait at frame begin, which is what paced it on a 60 Hz PC. The
  * frame begin can only know the previous frame's target, so the first such frame after a paced one waits for one
  * vblank at its present instead.
  *
- * The chord ZL+ZR+SELECT flips the mode between frames (logged, with a perf marker); the registry value "Pace"
- * (plat_config_pace) sets the starting mode. The first switch to vblank times 30 vblanks; more than 5% off 16.71 ms
- * logs it and stays on pace=game. Every wait checks plat_shutting_down() and is bounded. */
+ * The chord ZL+ZR+SELECT flips the mode between frames (logged; each applied change writes a perf marker row whose
+ * note is "pace=vblank" or "pace=game"); the registry value "Pace" (plat_config_pace) sets the starting mode. The
+ * first switch to vblank times 30 vblanks (a 0.5 s pause); more than 5% off 16.71 ms logs it, and that and every
+ * later request is refused (logged) and stays on pace=game. Every wait checks plat_shutting_down() and is bounded. */
 #define PACE_CHORD (KEY_ZL | KEY_ZR | KEY_SELECT)
 #define PACE_MAX_N 6
 static struct {
     int want, on;           /* requested (config, chord) and applied mode; applied only between frames */
     int checked;            /* vblank self-check: 0 not run, 1 passed, -1 failed (stays on pace=game) */
     uint32_t vbTicks;       /* measured vblank period in svcGetSystemTick ticks */
-    int target, overran;    /* this frame's registration */
+    int target;             /* this frame's registration (ticks) */
+    unsigned stamp;         /* plat_input_poll_count() when it was made */
     int prevPaced, begin0;  /* the previous frame had a target; this frame began without SYNCDRAW */
     int anchored;           /* due is on the grid of the frames before */
+    uint32_t n;             /* the grid's N */
+    int32_t lag;            /* vblanks the display is ahead of game time, less the catch-up steps already granted */
+    uint32_t commit;        /* catch-up steps granted (plat_frame_late) since the last present: they run next frame */
     uint32_t due, lastVb;   /* vblank counter values: this frame's deadline, the previous submit */
     uint32_t prevHeld;
 } pace;
 
-extern "C" void plat_frame_target(int ticks, int overran)
+static uint32_t pace_n(int ticks)
 {
+    uint32_t n = ((uint32_t)ticks + pace.vbTicks / 2) / pace.vbTicks;
+    return n < 1 ? 1 : n > PACE_MAX_N ? PACE_MAX_N : n;
+}
+
+#ifdef PACE_INJECT
+/* Test build (EXTRA_DEFS="-DPERF_DETAIL -DPACE_INJECT"): every PACE_INJECT_K-th field or battle frame (N >= 2)
+ * in pace=vblank overruns on purpose, inside the limiter's measured window (the registration comes before its
+ * timestamp read): busy until 3 ms past the vblank after its deadline (1 vblank lost), every fourth one N vblanks
+ * more (N + 1 lost). tools/pacing_check.py --steps then requires steps/s within 0.1% of 59.83/N. */
+#define PACE_INJECT_K 7
+static void pace_inject(int ticks)
+{
+    static unsigned frames, injected, poll;
+    uint32_t n, until;
+    uint64_t t;
+    if (!pace.on || !pace.anchored || !pace.vbTicks || ticks <= 0 || plat_input_poll_count() == poll)
+        return;
+    poll = plat_input_poll_count(); /* once per game frame: a catch-up frame calls the field throttle twice */
+    n = pace_n(ticks);
+    if (n < 2 || ++frames % PACE_INJECT_K)
+        return;
+    until = pace.due + 1 + ((frames / PACE_INJECT_K) % 4 == 0 ? n : 0);
+    while ((int32_t)(C3D_FrameCounter(0) - until) < 0 && !plat_shutting_down())
+        C3D_FrameSync();
+    t = svcGetSystemTick();
+    while (svcGetSystemTick() - t < SYSCLOCK_ARM11 / 1000 * 3 && !plat_shutting_down())
+        ;
+    if (++injected % 16 == 1)
+        plat_log("gfx: pace inject: %u overruns injected (N=%lu)", injected, (unsigned long)n);
+}
+#endif
+
+extern "C" void plat_frame_target(int ticks)
+{
+#ifdef PACE_INJECT
+    pace_inject(ticks);
+#endif
+    if (pace.stamp != plat_input_poll_count()) {
+        pace.stamp = plat_input_poll_count();
+        pace.target = 0;
+    }
     if (ticks > 0)
         pace.target = ticks;
-    pace.overran |= overran != 0;
+}
+
+/* The limiter's overrun test in pace=vblank (after its plat_frame_target): 1 grants one catch-up step. */
+extern "C" int plat_frame_late(void)
+{
+    if (!pace.on || !pace.anchored || pace.target <= 0 || pace_n(pace.target) != pace.n ||
+        pace.lag - (int32_t)(pace.n * pace.commit) < (int32_t)pace.n)
+        return 0;
+    pace.commit++;
+    return 1;
 }
 
 extern "C" int plat_frame_paced(void)
@@ -474,33 +532,44 @@ static void pace_between_frames(void)
     }
     uint32_t held = hidKeysHeld() & PACE_CHORD;
     if (held == PACE_CHORD && pace.prevHeld != PACE_CHORD) {
-        pace.want = !pace.want;
-        plat_log("gfx: pace=%s (ZL+ZR+SELECT)", pace.want ? "vblank" : "game");
-        plat_perf_marker();
+        int want = !pace.want;
+        if (want && pace.checked == 0)
+            pace.checked = pace_self_check();
+        if (want && pace.checked < 0)
+            plat_log("gfx: pace=vblank refused (ZL+ZR+SELECT): the vblank self-check failed, staying on pace=game");
+        else
+            plat_log("gfx: pace=%s (ZL+ZR+SELECT)", want ? "vblank" : "game");
+        pace.want = want && pace.checked >= 0;
     }
     pace.prevHeld = held;
     if (pace.want && !pace.on && pace.checked == 0)
-        pace.checked = pace_self_check();
+        pace.checked = pace_self_check(); /* the registry's request */
     if ((pace.want && pace.checked == 1) != pace.on) {
         pace.on = !pace.on;
         pace.anchored = 0;
         pace.prevPaced = 0;
-        pace.target = pace.overran = 0;
+        pace.target = 0;
+        plat_perf_pace_marker(pace.on);
     }
 }
 
 /* In gfxn_present, before C3D_FrameEnd (pace=vblank only). */
 static void pace_wait(void)
 {
-    int target = pace.target, overran = pace.overran, syncs = 0;
-    uint32_t n, next;
+    int target = pace.stamp == plat_input_poll_count() ? pace.target : 0, syncs = 0;
+    uint32_t n = 1, now;
     int32_t late;
-    pace.target = pace.overran = 0;
+    pace.target = 0;
     if (target > 0) {
-        n = ((uint32_t)target + pace.vbTicks / 2) / pace.vbTicks;
-        n = n < 1 ? 1 : n > PACE_MAX_N ? PACE_MAX_N : n;
-        if (!pace.anchored)
+        n = pace_n(target);
+        if (n != pace.n) /* a new module: the old grid and lag belong to the old N */
+            pace.anchored = 0;
+        pace.n = n;
+        if (!pace.anchored) {
             pace.due = pace.lastVb + n;
+            pace.lag = 0;
+            pace.commit = 0;
+        }
     } else if (pace.begin0) {
         n = 1; /* no limiter, and the frame begin didn't wait for a vblank: the old SYNCDRAW pacing */
         pace.due = pace.lastVb + 1;
@@ -511,7 +580,7 @@ static void pace_wait(void)
     plat_perf_phase_begin(PLAT_PERF_WAIT);
     {
         PERF_SCOPE(PLAT_PERF_VSYNC);
-        while ((int32_t)(C3D_FrameCounter(0) - pace.due) < 0 && syncs < (int)n + 2 && !plat_shutting_down()) {
+        while ((int32_t)(C3D_FrameCounter(0) - pace.due) < 0 && syncs < 2 * (int)n + 2 && !plat_shutting_down()) {
             C3D_FrameSync();
             syncs++;
         }
@@ -521,14 +590,15 @@ static void pace_wait(void)
         pace.anchored = pace.prevPaced = 0;
         return;
     }
-    late = (int32_t)(C3D_FrameCounter(0) - pace.due);
-    if (late <= 0)
-        next = pace.due + n; /* on time */
-    else if (overran || !pace.anchored || late >= (int32_t)n)
-        next = C3D_FrameCounter(0) + n; /* re-anchor */
-    else
-        next = pace.due + n; /* keep the grid: the next frame makes up `late` vblanks */
-    pace.due = next;
+    now = C3D_FrameCounter(0);
+    late = (int32_t)(now - pace.due);
+    if (late < 0 || late > 2 * (int32_t)n) { /* the bound ended the wait, or a hitch: keep at most 2N of lag */
+        late = late < 0 ? 0 : 2 * (int32_t)n;
+        pace.due = now - (uint32_t)late;
+    }
+    pace.lag = late - (int32_t)(n * pace.commit);
+    pace.due += n * (1 + pace.commit); /* the next frame's step and the catch-up steps granted in this one */
+    pace.commit = 0;
     pace.anchored = pace.prevPaced = 1;
 }
 

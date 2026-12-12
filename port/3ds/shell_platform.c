@@ -186,12 +186,18 @@ int plat_shutting_down(void)
     return g_shutting_down;
 }
 
-static unsigned g_presents_since_poll;
+static unsigned g_presents_since_poll, g_input_polls;
 static int g_poll_assert_logged;
 
 void plat_note_input_poll(void)
 {
     g_presents_since_poll = 0;
+    g_input_polls++;
+}
+
+unsigned plat_input_poll_count(void)
+{
+    return g_input_polls;
 }
 
 void plat_note_present(void)

@@ -69,6 +69,7 @@ static struct {
     int nslots;
     int spikes_this_sec;
     uint32_t spike_total, marker_total, pending_markers;
+    int pending_pace; /* 1 + vblank: a pace change to write as a marker row */
     int movie;
     uint32_t prev_held;
     /* memory */
@@ -317,7 +318,7 @@ static void emit_spike(uint32_t key, uint32_t us, const uint32_t *ph, uint32_t o
     P.len += (uint32_t)(q - p);
 }
 
-static void emit_marker(uint32_t key, uint32_t last_us)
+static void emit_marker(uint32_t key, uint32_t last_us, const char *pace_note)
 {
     char *p = row_start(), *q;
     if (!p)
@@ -332,8 +333,13 @@ static void emit_marker(uint32_t key, uint32_t last_us)
     q = put_ms(q, last_us); /* max_ms: the frame the press landed in */
     q = put_s(q, ",,,,,,,,,,,,,,,,"); /* over .. sd_ms empty */
     q = put_mem(q, 0);
-    q = put_s(q, ",felt slow #");
-    q = put_u(q, P.marker_total);
+    if (pace_note) { /* pace=vblank|game: perf_report.py and pacing_check.py split the session here */
+        *q++ = ',';
+        q = put_s(q, pace_note);
+    } else {
+        q = put_s(q, ",felt slow #");
+        q = put_u(q, P.marker_total);
+    }
     *q++ = '\n';
     P.len += (uint32_t)(q - p);
 }
@@ -601,6 +607,7 @@ void plat_perf_note_sd(uint32_t bytes, uint32_t ticks)
 void plat_perf_movie_active(int active) { P.movie = active; }
 
 void plat_perf_marker(void) { P.pending_markers++; }
+void plat_perf_pace_marker(int vblank) { P.pending_pace = 1 + (vblank != 0); }
 
 #define CHORD (KEY_L | KEY_R | KEY_SELECT)
 
@@ -689,7 +696,11 @@ void plat_perf_frame_begin(void)
     while (P.pending_markers) {
         P.pending_markers--;
         P.marker_total++;
-        emit_marker(key, us);
+        emit_marker(key, us, NULL);
+    }
+    if (P.pending_pace) {
+        emit_marker(key, us, P.pending_pace == 2 ? "pace=vblank" : "pace=game");
+        P.pending_pace = 0;
     }
 
     if (now - P.t_sec >= SYSCLOCK_ARM11)

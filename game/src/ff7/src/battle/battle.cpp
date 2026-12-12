@@ -412,12 +412,12 @@ void __cdecl Battle_FrameLimiterWait(struct GfxEngineContext *ctx)
     struct Timestamp64 tickDelta;
     PERF_SCOPE(PLAT_PERF_L4); /* PORT(perf): the game's busy-wait on the timestamp counter */
     elapsed = 0;
+    plat_frame_target((int)g_BattleFrameLimiterTargetTime); /* PORT(pace): see platform.h */
     ReadTimestampCounter(&g_BattleFrameLimiterTimestamp);
     Sub64(&g_BattleFrameLimiterTimestamp, &g_BattleFrameLimiterLastTimestamp, &tickDelta);
     elapsed = CombineSplitValueToFloat(&tickDelta);
-    plat_frame_target((int)g_BattleFrameLimiterTargetTime, 0); /* PORT(pace): see platform.h */
     if (g_BattleFrameLimiterFlag == 0) {
-        if (elapsed <= g_BattleFrameLimiterTargetTime) {
+        if (plat_frame_paced() ? !plat_frame_late() : elapsed <= g_BattleFrameLimiterTargetTime) { /* PORT(pace) */
             while (!plat_frame_paced() && elapsed < g_BattleFrameLimiterTargetTime) { /* PORT(pace) */
                 ReadTimestampCounter(&g_BattleFrameLimiterTimestamp);
                 Sub64(&g_BattleFrameLimiterTimestamp, &g_BattleFrameLimiterLastTimestamp, &tickDelta);
@@ -428,7 +428,6 @@ void __cdecl Battle_FrameLimiterWait(struct GfxEngineContext *ctx)
         } else {
             g_BattleFrameLimiterCarryTime = elapsed - g_BattleFrameLimiterTargetTime;
             g_BattleFrameLimiterFlag = 1;
-            plat_frame_target((int)g_BattleFrameLimiterTargetTime, 1); /* PORT(pace): overran */
         }
     } else {
         while (!plat_frame_paced() && g_BattleFrameLimiterTargetTime - g_BattleFrameLimiterCarryTime > elapsed) { /* PORT(pace) */
@@ -494,7 +493,7 @@ void __cdecl Battle_ModuleFrame(struct GfxEngineContext *ctx)
         SetProjectionOffset(g_BattleProjectionOffsetX, g_BattleProjectionOffsetY);
         ctx->viewportHeightOverride = g_BattleViewportHeight;
         GfxSetViewportRect(g_BattleViewportOriginX, g_BattleViewportOriginY, g_BattleViewportWidth, g_BattleSceneViewportHeight, ctx);
-        if (frame.fpsOutOfRange != 0) {
+        if (frame.fpsOutOfRange != 0 || (plat_frame_paced() && g_BattleFrameLimiterFlag != 0)) { /* PORT(pace): a step the pacer granted runs */
             frame.didCatchUpStep = 0;
             if (g_BattleIsPaused != 0) {
                 g_BattleIsRunning = 0;

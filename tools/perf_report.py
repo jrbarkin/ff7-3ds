@@ -469,6 +469,23 @@ def render_png(rows, path):
     print("wrote", path)
 
 
+def pace_segments(rows):
+    """[(mode, rows)] split at the marker rows with note pace=vblank|pace=game (gfx_c3d.cpp, on each applied mode
+    change); one (None, rows) for a session without them. The segment before the first is the other mode."""
+    marks = [r for r in rows if r["kind"] == "marker" and (r.get("note") or "").startswith("pace=")]
+    if not marks:
+        return [(None, rows)]
+    segs, mode, cur = [], "game" if marks[0]["note"] == "pace=vblank" else "vblank", []
+    for r in rows:
+        if r in marks:
+            segs.append((mode, cur))
+            mode, cur = r["note"][5:], []
+        else:
+            cur.append(r)
+    segs.append((mode, cur))
+    return [(m, c) for m, c in segs if any(r["kind"] == "second" for r in c)]
+
+
 def main():
     ap = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     ap.add_argument("sessions", nargs="*", help="session-*.csv files")
@@ -491,11 +508,20 @@ def main():
             sum(x["kind"] == "second" for x in r), sum(x["kind"] == "spike" for x in r),
             sum(x["kind"] == "marker" for x in r)))
         rows += r
-    print()
-    print_table(rows, a.by_sub)
-    print_detail(rows, a.by_sub)
-    print_logic(rows, a.by_sub)
-    flagged = print_pacing(rows)
+    flagged = []
+    for mode, seg in pace_segments(rows):
+        print()
+        if mode:
+            ts = [r["_f"]["t_s"] for r in seg if r["kind"] == "second"]
+            print("=== pace=%s: t=%d..%d s ===" % (mode, min(ts), max(ts)))
+        print_table(seg, a.by_sub)
+        print_detail(seg, a.by_sub)
+        print_logic(seg, a.by_sub)
+        f = print_pacing(seg)
+        if mode == "game" and f:
+            print("(pace=game: the double pacer is that mode's design, not a --check failure)")
+        else:
+            flagged += f
     print_spikes(rows)
     print_markers(rows)
     print_memory(rows, {})
