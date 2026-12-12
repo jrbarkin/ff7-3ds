@@ -10,6 +10,7 @@ synthetic mode; they are only byte-compiled in CI.
 """
 import json
 import os
+import shutil
 import struct
 import subprocess
 import sys
@@ -254,6 +255,17 @@ def main():
         check("proto_abi_check --self-test", r.returncode == 0, r.stdout + r.stderr)
         r = run("proto_abi_check.py")
         check("proto_abi_check: no ARM ABI mismatches in game/ and port/", r.returncode == 0, r.stdout[-2000:] + r.stderr)
+
+        # tex_tile_test: the direct RGB565 texture upload (port/3ds/tex_tile.h, the movie's path) writes exactly the
+        # bytes of the general ARGB path on random pixels. Built with the host's C compiler.
+        cc = shutil.which("cc") or shutil.which("gcc") or shutil.which("clang")
+        exe = os.path.join(tmp, "tex_tile_test")
+        root = os.path.dirname(HERE)
+        b = subprocess.run([cc, "-O2", "-Wall", "-Werror", "-I", os.path.join(root, "port", "3ds"),
+                            os.path.join(HERE, "tex_tile_test.c"), "-o", exe], capture_output=True, text=True) if cc else None
+        r = subprocess.run([exe], capture_output=True, text=True) if b and b.returncode == 0 else None
+        check("tex_tile_test: direct RGB565 tiling matches the ARGB path", r is not None and r.returncode == 0,
+              (r.stdout if r else (b.stderr if b else "no C compiler (cc, gcc or clang) on PATH")))
 
         # ui_font_check: the same string drawn on both screens passes and a different one fails (--font-only); the
         # underline gauges and the LMT box are sampled against the decomp's colours and the HUD's box (--gauge-only).

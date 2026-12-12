@@ -512,6 +512,20 @@ void NSurface::convert(bool force)
         if (!gtex)
             return;
     }
+    /* A 16-bit RGB565 source into an RGB565 texture with no colour key (the movie's two textures every frame):
+     * the texels are the source's own values, so tile them straight from its rows instead of expanding every
+     * pixel to ARGB and packing it back (tex_tile.h; the same bytes, checked by UPLOAD_VERIFY builds and by
+     * tools/tex_tile_test.c). */
+#ifndef GFX_DUMP_TEXTURES
+    const bool direct565 = fmt == GFXN_TEX_RGB565 && !s->indexed && !useKey && s->bits == 16 && s->rm == 0xF800 &&
+                           s->gm == 0x07E0 && s->bm == 0x001F && s->am == 0 && gfxn_tex_set_rgb565(gtex, s->mem, s->pitch);
+#ifndef UPLOAD_VERIFY
+    if (direct565) {
+        palGen = p ? p->gen : 0;
+        return;
+    }
+#endif
+#endif
     uint32_t *out = (uint32_t *)malloc((size_t)s->w * s->h * 4);
     if (!out)
         return;
@@ -562,6 +576,23 @@ void NSurface::convert(bool force)
             }
             dumped++;
         }
+    }
+#endif
+#if defined(UPLOAD_VERIFY) && !defined(GFX_DUMP_TEXTURES)
+    if (direct565) {
+        /* UPLOAD_VERIFY builds: compare the fast path's texture with what the general path makes of the same pixels. */
+        static unsigned uploads, bad;
+        static unsigned long long texels;
+        const unsigned b = gfxn_tex_verify(gtex, out);
+        uploads++;
+        texels += (unsigned)(s->w * s->h);
+        bad += b;
+        if (uploads == 1 || uploads % 100 == 0 || (b && bad == b))
+            plat_log("upload verify: %u direct RGB565 uploads (last %dx%d), %llu texels, %u differ", uploads, s->w, s->h,
+                     texels, bad);
+        free(out);
+        palGen = p ? p->gen : 0;
+        return;
     }
 #endif
     gfxn_tex_set_pixels(gtex, out);
