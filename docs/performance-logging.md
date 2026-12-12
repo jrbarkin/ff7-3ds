@@ -135,3 +135,16 @@ Under Azahar the clock, GPU, SD and CPU speed are all emulated. Numbers from the
 ## Harness
 
 `tools/scenarios/perf_first_battle.json` is the first-battle scenario plus one marker chord in the field.
+
+## Stereo measurement (Stage 5.0)
+
+A build with `EXTRA_DEFS="-DGFX_TRACE -DSTEREO_MEASURE"` (the same variant switch as the other debug builds) counts what the top-screen driver draws, so the stereo design can be sized from facts. It changes no drawing; every hook is empty without the define, and a release build's `.text` and `.rodata` are byte-identical to the build before the hooks. Code: `port/3ds/stereo_measure.cpp`, the hooks in `gfxn_draw`, `gfxn_clear`, `gfxn_set_target`, `gfxn_frame_begin` and `gfxn_present`, the `SM_LAYER` marks in the field, battle and world render code (the design's flat brackets), and the branch counters in `Field_ComputeTileDepthZ`. `GFX_TRACE` supplies the field background marks.
+
+Every 120 presents it logs cumulative lines, so the last line of each key is the result (`tools/stereo_measure_report.py RUNDIR...` prints them):
+- `SM cls=<mode>`: frames, base-target draws per frame (mean, max), render-to-texture draws, clears (colour, depth, both, painted after drawing, into textures), render-target switches per frame, how each frame's first base operation looked (`first_fullclear`, `first_draw`, `first_partial`, `first_none`), the command-buffer high-water mark in bytes (the whole frame, bottom UI included), and triangles skipped because a vertex had w <= 0.
+- `SMZ cls=<mode> cat=<category>`: the area-weighted percentiles of z/w (10, 25, 50, 75, 90) of the triangles drawn, area in game pixels clipped to the 640x480 screen by bounding box. Categories: `persp` (w != 1 or z varies), `bg` (the field background page draws that `gfxn_trace_bg_mark` marks), `flat_untagged` (w = 1, one z, outside every bracket), `tagged_flat` (inside an `SM_LAYER(1)` bracket), `scene` (`persp` + `bg`). The draw that resolves the supersampled screen is not counted. Resolution is 0.01 in z.
+- `SMF cls=<mode> tex=<w>x<h>/<fmt> ...`: the largest `flat_untagged` groups: texture size and format, z test, blend, the box in 16 px units, z, draws and area.
+- `SMT`: how many tiles took each branch of `Field_ComputeTileDepthZ` (all fields, then per field id).
+- `SMVRAM`: `vramSpaceFree()` after init and its minimum, and the highest command-buffer fill.
+
+The command-buffer fill is read as `0x80000` bytes minus the words left plus the open chunk, because citro3d moves the buffer on at every `C3D_FrameDrawOn`; `C3D_GetCmdBufUsage()` only reflects the last chunk. The mode is the same class as the perf log's (`g_EngineGameMode`).

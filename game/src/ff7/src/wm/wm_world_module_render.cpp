@@ -5,6 +5,12 @@
 //   terrain render toggles.
 
 /* C++ TU (retail .cpp); extern "C" keeps C symbol linkage. */
+#ifdef STEREO_MEASURE /* Stage 5.0 measurement (port/3ds/stereo_measure.cpp); empty in every other build */
+#include "gfx_native.h"
+#define SM_LAYER(x) gfxn_sm_layer(x)
+#else
+#define SM_LAYER(x) ((void)0)
+#endif
 #include "platform.h"
 #include "lib/types/mem.h"
 #include "lib/api/polygon.h"
@@ -336,7 +342,9 @@ void __cdecl WorldMap_ModuleFrame(struct GfxEngineContext *ctx)
         GfxFlushFrameDrawList(ctx);
         Gfx_EndSortedDrawFrame(ctx);
         Gfx_SetScenePassCall(1, ctx);
+        SM_LAYER(1);
         Gfx_EmitPrimitiveBatchList(g_WorldScreenOverlayRenderObjects, ctx);
+        SM_LAYER(0);
         /* `1 &&`: the original tests a constant here, which VC5 does not fold */
         if (1 && g_WorldFrameCount != 0) {
             g_WorldFrameWaitPending = 1;
@@ -354,7 +362,9 @@ void __cdecl WorldMap_ModuleFrame(struct GfxEngineContext *ctx)
             GfxFlushFrameDrawList(ctx);
             Gfx_EndSortedDrawFrame(ctx);
             Gfx_SetScenePassCall(1, ctx);
-            Gfx_EmitPrimitiveBatchList(g_WorldScreenOverlayRenderObjects, ctx);
+            SM_LAYER(1);
+        Gfx_EmitPrimitiveBatchList(g_WorldScreenOverlayRenderObjects, ctx);
+        SM_LAYER(0);
         }
         Gfx_EndSceneCall(ctx);
     }
@@ -417,13 +427,16 @@ void __cdecl World_FlushTerrainBatches(void)
     World_DrawStageModels(ctx);
     Gfx_SetScenePassCall(1, ctx);
     Gfx_EmitPrimitiveBatchList(g_WorldTerrainRenderObject, ctx);
+    SM_LAYER(1);
     Gfx_EmitPrimitiveBatchList(g_WorldMiniMapRenderObject, ctx);
     Gfx_EmitPrimitiveBatchList(g_WorldRadarRenderObject, ctx);
+    SM_LAYER(0);
     Gfx_SetRenderStateCall(RENDER_STATE_LINEAR_FILTER, 0, ctx);
     Gfx_EmitPrimitiveBatchList(g_WorldDfxRenderObject0, ctx);
     Gfx_EmitPrimitiveBatchList(g_WorldDfxRenderObject1, ctx);
     Gfx_EmitPrimitiveBatchList(g_WorldDfxRenderObject2, ctx);
     Gfx_EmitPrimitiveBatchList(g_WorldDfxRenderObject3, ctx);
+    SM_LAYER(1);
     Gfx_EmitPrimitiveBatchList(g_WorldMapRenderObject, ctx);
     if (g_WorldMsgInputUpdated != 0) {
         Menu_SetMessageWindowYOffset(0);
@@ -432,6 +445,7 @@ void __cdecl World_FlushTerrainBatches(void)
         g_WorldMsgInputUpdated = 0;
         GfxSetViewportRect(g_WorldViewportX, g_WorldViewportY, g_WorldRenderWidth, g_WorldRenderHeight, ctx);
     }
+    SM_LAYER(0);
 }
 
 /*

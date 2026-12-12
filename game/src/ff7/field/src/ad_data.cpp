@@ -2,6 +2,12 @@
 //   the map list loaded from the field LGP, the section parsers for the field file, and debug dumps
 //   with tile draw ordering.
 /* C++ TU (retail .cpp); extern "C" keeps C symbol linkage. */
+#ifdef STEREO_MEASURE /* Stage 5.0 measurement: which branch of Field_ComputeTileDepthZ a tile takes */
+#include "gfx_native.h"
+#define SM_BRANCH(b) gfxn_sm_branch(b)
+#else
+#define SM_BRANCH(b) ((void)0)
+#endif
 #include "field_support.h"
 #include "ff7/types/field.h"
 #include "lib/types/graphics.h"
@@ -1479,12 +1485,15 @@ float __cdecl Field_ComputeTileDepthZ(void *camera, int depth, int x, int y)
     float projected[4];
 
     if (depth < 1) {
+        SM_BRANCH(0);
         return 0.0001f;
     }
     if ((float)depth <= *(float *)&g_FieldTileDepthThreshold[0x0] / 4.0f) {
+        SM_BRANCH(1);
         return (float)depth / 1000.0f;
     }
     if (depth >= 4095) {
+        SM_BRANCH(2);
         return 0.9999f;
     }
 
@@ -1497,7 +1506,10 @@ float __cdecl Field_ComputeTileDepthZ(void *camera, int depth, int x, int y)
     TransposeMatrix4x4((struct GfxTransposedMatrix *)viewMtx, (struct GfxTransposedMatrix *)projMtx);
     ProjectPointWithBuiltMatrix((int)projMtx, (int)worldPoint, (struct GfxHomogeneousVec4 *)clipVector, (int)projected);
     if (projected[2] < 0.0f || projected[2] > 1.0f) {
+        SM_BRANCH(3);
         projected[2] = (float)depth / 4096.0f;
+    } else {
+        SM_BRANCH(4);
     }
     return projected[2];
 }

@@ -97,6 +97,21 @@ void gfxn_trace_bg_mark(int on);
 void gfxn_trace_bg_set(int what, const int v[8]);
 #endif
 
+#ifdef STEREO_MEASURE
+/* Stage 5.0 measurement (port/3ds/stereo_measure.cpp): the game marks flat (UI) draws and reports field tile depth branches. */
+void gfxn_sm_layer(int flat);
+void gfxn_sm_bg(int on);
+void gfxn_sm_branch(int b);
+/* the driver's hooks */
+void sm_init(void);
+void sm_frame_begin(void);
+void sm_set_target(int toTexture);
+void sm_clear(int color, int depth, int rt);
+void sm_paint(int on);
+void sm_draw(const GfxnState *st, int prim, const GfxnVertex *v, int nv, const uint16_t *idx, int ni, int rt, int tw, int th, int tfmt);
+void sm_present(unsigned sizeWords, unsigned offWords, unsigned usageBytes);
+#endif
+
 #ifdef __cplusplus
 }
 #endif
