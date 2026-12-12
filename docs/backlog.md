@@ -2,6 +2,29 @@
 
 Observed issues and requests waiting for a work wave. Each entry states the symptom, the likely cause (unverified), and a deterministic check to add with the fix (see "Verification principle" in docs/port-plan.md).
 
+## Graphics track status (2026-12-12)
+
+- **Pacing (the real cause of slowness):** Stage 0 measurement and Stage 1's pacer are on main. `pace=vblank`
+  (ZL+ZR+SELECT, or registry `Pace`) locks frames to the vblank grid: Azahar fields 29.92 fps, battles 14.96, menus
+  59.83, game time exact even with injected overruns (`pacing_check.py --steps`). Default stays `pace=game` until a
+  hardware A/B confirms it. A game-clock variant (branch lead/pacing, not merged) already reached 15.0/30.0/59.8 fps
+  on a New 3DS (test9). The battle swirl and the boot logos have no working limiter in the original game and keep
+  the vblank wait.
+- **Movies:** the direct RGB565 upload is on main (43.8 -> 2.1 ms per frame in Azahar, 0 skipped frames).
+- **Full screen (Stage 2):** deferred by the owner: native wide only, and it needs many workarounds (about 13
+  battle and summon effect fixes, the world map, the swirl capture, off-edge actors in fields).
+- **Bottom-screen redraw (Stage 3):** not needed: hardware present time is under 1 ms.
+- **Battle HUD on the bottom screen (Stage 4):** needs the owner's approval.
+- **Stereo (Stage 5):** 5.0 measurement on main. 5a (two-eye machinery at zero disparity) and 5b (battle depth,
+  flat UI) are in progress on a branch. Fields are held back: their background tiles carry only two depth values
+  (<0.01 and 0.9999) while models sit at 0.89-0.99, so tiles and characters would conflict in depth.
+- **Old 3DS:** `make O3DS_TEST=1 cia` runs a New 3DS in its Old 3DS mode (268 MHz, no L2, 80 MB). Projected from
+  calibrated emulator runs: battles about 15 fps, fields 20-28 of 30, movies 15 after the upload fix. Needs a
+  session with that build; the GPU-side vertex transform is the next lever for fields if it falls short.
+- **60 fps:** skipped by the owner (interpolation is a large project).
+- **Open:** a HOME Menu panic after pressing HOME on test10 (the HOME Menu's own svcBreak, not our process; one
+  occurrence, repro pending).
+
 ## From the owner's first live play-through (2026-12-05, build 76c0159)
 
 **Status (v0.1.0-alpha.1): all four items below are fixed in Azahar, each with a deterministic check** (the quiet
@@ -142,7 +165,7 @@ Open:
 
 ## Performance track (main)
 
-Graphics currently go decomp D3D5 renderer → port/3ds/gfx_com.cpp (native implementations of the decomp's DirectDraw/Direct3D interfaces) → gfx_c3d.cpp (Citro3D) → PICA200. Native, but a translation layer. In priority order once hardware numbers exist; items 1-3 pay off regardless of measurements:
+Graphics currently go decomp D3D5 renderer → port/3ds/gfx_com.cpp (native implementations of the decomp's DirectDraw/Direct3D interfaces) → gfx_c3d.cpp (Citro3D) → PICA200. Native, but a translation layer. Phase 0 and 1 (2026-12-07/08) showed this layer is not what limits speed on a New 3DS: its cost sits inside the game's limiter window and turns into waiting, and with the pacer the console idles most of each frame (fields about 20 of 33 ms, battles 55 of 67). The items below buy headroom, which matters for the Old 3DS (fields) and for stereo; take them in that order of need, with hardware numbers:
 1. Collapse the layer: implement the engine's driver ops table directly on Citro3D (as FFNx does on PC) and drop the D3D5 object emulation and virtual-call indirection.
 2. Move work to the GPU: model/view/projection transforms in a PICA vertex shader; texture tiling with GX display transfer. (The 44 ms movie upload is already fixed on the CPU: the direct RGB565 upload, 2.1 ms.)
 3. Converted-texture caching, with hot textures in VRAM.
