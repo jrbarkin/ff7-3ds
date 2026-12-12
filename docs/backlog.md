@@ -15,9 +15,11 @@ Observed issues and requests waiting for a work wave. Each entry states the symp
   battle and summon effect fixes, the world map, the swirl capture, off-edge actors in fields).
 - **Bottom-screen redraw (Stage 3):** not needed: hardware present time is under 1 ms.
 - **Battle HUD on the bottom screen (Stage 4):** needs the owner's approval.
-- **Stereo (Stage 5):** 5.0 measurement on main. 5a (two-eye machinery at zero disparity) and 5b (battle depth,
-  flat UI) are in progress on a branch. Fields are held back: their background tiles carry only two depth values
-  (<0.01 and 0.9999) while models sit at 0.89-0.99, so tiles and characters would conflict in depth.
+- **Stereo (Stage 5):** on main, off by default (registry `Stereo`): battles have depth with the 3D slider, menus,
+  HUD, damage numbers and fades stay flat (docs/stereo.md). Fields are next: the 5.0 trace's "two tile depths" was a
+  measurement artifact (0.01 bins and a classification rule). Layer-2 tiles carry their own projected depth on the
+  models' z scale and our path already uses it; layer 1 (the painted base) sits at the backdrop. The field hook must
+  move before the first draw (it latches late today).
 - **Old 3DS:** `make O3DS_TEST=1 cia` runs a New 3DS in its Old 3DS mode (268 MHz, no L2, 80 MB). Projected from
   calibrated emulator runs: battles about 15 fps, fields 20-28 of 30, movies 15 after the upload fix. Needs a
   session with that build; the GPU-side vertex transform is the next lever for fields if it falls short.
