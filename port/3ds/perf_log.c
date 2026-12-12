@@ -412,7 +412,13 @@ static void start_session(void)
         is_new = false;
     n = snprintf(hdr, sizeof hdr,
                  "# ff7-3ds-perf 1\n# build=%s %s\n# console=%s\n# clock=%s\n# session=%s\n# spike_us=%u\n%s", __DATE__,
-                 __TIME__, is_new ? "New3DS" : "Old3DS", is_new ? "804MHz" : "268MHz", stamp, SPIKE_US, k_columns);
+                 __TIME__, is_new ? "New3DS" : "Old3DS",
+#ifdef O3DS_TEST
+                 "268MHz o3ds_test=1", /* a New 3DS running in its Old 3DS mode (make O3DS_TEST=1) */
+#else
+                 is_new ? "804MHz" : "268MHz",
+#endif
+                 stamp, SPIKE_US, k_columns);
     fwrite(hdr, 1, (size_t)n, P.fp);
     fflush(P.fp);
     P.buf = s_bufA;

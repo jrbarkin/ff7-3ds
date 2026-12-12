@@ -20,7 +20,7 @@ TARGET  := ff7-3ds
 # e.g. MEMDEBUG=1 EXTRA_DEFS="-DINPUT_TRACE" builds in build/target-memdebug-INPUT_TRACE.
 empty   :=
 space   := $(empty) $(empty)
-VARIANT := $(strip $(if $(filter 1,$(MEMDEBUG)),memdebug) $(if $(filter 1,$(ALIGNCHECK)),aligncheck) $(if $(filter 1,$(SEMCHECK)),semcheck) $(subst -D,,$(EXTRA_DEFS)))
+VARIANT := $(strip $(if $(filter 1,$(O3DS_TEST)),o3dstest) $(if $(filter 1,$(MEMDEBUG)),memdebug) $(if $(filter 1,$(ALIGNCHECK)),aligncheck) $(if $(filter 1,$(SEMCHECK)),semcheck) $(subst -D,,$(EXTRA_DEFS)))
 BUILD   := build/target$(if $(VARIANT),-$(subst =,_,$(subst $(space),-,$(VARIANT))))
 TOOLS   := $(DEVKITPRO)/tools/bin
 
@@ -47,6 +47,12 @@ COMMON  := $(ARCH) -O2 -g -mword-relocations -ffunction-sections -fdata-sections
            -D__3DS__ -DFF7_3DS -include port/include/prelude.h
 # make EXTRA_DEFS="-DGFX_DUMP_TEXTURES": extra preprocessor switches for debug builds.
 COMMON  += $(EXTRA_DEFS)
+# make O3DS_TEST=1 cia: a CIA that runs a New 3DS the way it runs Old 3DS games (268 MHz, no L2 cache, the 80 MB
+# memory layout), under its own title id and name so it installs beside the normal build. The only Old 3DS test
+# without an Old 3DS: Azahar doesn't scale time by model. docs/testing-azahar.md "Old 3DS".
+ifeq ($(O3DS_TEST),1)
+COMMON  += -DO3DS_TEST
+endif
 # make MEMDEBUG=1: heap checker (port/3ds/shell_memdebug.c) wrapping newlib's allocators.
 MEMDEBUG_LDFLAGS :=
 ifeq ($(MEMDEBUG),1)
@@ -87,7 +93,8 @@ PORT_CXXFLAGS := $(COMMON) $(INCLUDE) -std=gnu++17 -Wall -fno-exceptions -fno-rt
 LDFLAGS := -specs=3dsx.specs -g $(ARCH) -Wl,--gc-sections -Wl,-Map,$(BUILD)/$(TARGET).map $(MEMDEBUG_LDFLAGS)
 LIBDIRS := -L$(CTRULIB)/lib -L$(DEVKITPRO)/portlibs/3ds/lib
 # The CIA's title id, unique among homebrew (config/ff7-3ds.rsf).
-UNIQUE_ID  := 0xF7F73
+UNIQUE_ID  := $(if $(filter 1,$(O3DS_TEST)),0xF7F74,0xF7F73)
+CIA_MODE   := $(if $(filter 1,$(O3DS_TEST)),-DAPP_SYSMODE_EXT=Legacy -DAPP_CPU_SPEED=268MHz -DAPP_L2=false -DAPP_TITLE=FF7-3DS-O3DS,-DAPP_SYSMODE_EXT=124MB -DAPP_CPU_SPEED=804MHz -DAPP_L2=true -DAPP_TITLE=FF7-3DS)
 MAKEROM    ?= makerom
 BANNERTOOL ?= bannertool
 PYTHON     ?= python3
@@ -139,7 +146,7 @@ $(ART)/banner.png $(ART)/banner.wav: $(ART)/icon.png
 
 $(BUILD)/$(TARGET).smdh: $(ART)/icon.png
 	@mkdir -p $(@D)
-	$(TOOLS)/smdhtool --create "FF7-3DS" "Native 3DS port of the FF7 PC source" "ff7-3ds" $< $@
+	$(TOOLS)/smdhtool --create "$(if $(filter 1,$(O3DS_TEST)),FF7-3DS O3DS test,FF7-3DS)" "Native 3DS port of the FF7 PC source" "ff7-3ds" $< $@
 
 # The 3dsx is made inside the variant's build directory and copied to the root on every make, so the root
 # file always matches the variant just built (a release make after a debug make can't leave the debug binary).
@@ -156,9 +163,14 @@ FORCE:
 $(BUILD)/$(TARGET).bnr: $(ART)/banner.png $(ART)/banner.wav
 	$(BANNERTOOL) makebanner -i $(ART)/banner.png -a $(ART)/banner.wav -o $@
 
-$(TARGET).cia: $(BUILD)/$(TARGET).elf $(BUILD)/$(TARGET).smdh $(BUILD)/$(TARGET).bnr config/ff7-3ds.rsf
+# Built per variant inside $(BUILD), then copied to the root like the .3dsx: a root-level CIA rule let a newer CIA of
+# another variant pass as up to date (an O3DS_TEST=1 build once copied out the release CIA).
+$(BUILD)/$(TARGET).cia: $(BUILD)/$(TARGET).elf $(BUILD)/$(TARGET).smdh $(BUILD)/$(TARGET).bnr config/ff7-3ds.rsf
 	$(MAKEROM) -f cia -o $@ -elf $< -rsf config/ff7-3ds.rsf -icon $(BUILD)/$(TARGET).smdh \
-		-banner $(BUILD)/$(TARGET).bnr -target t -DAPP_UNIQUE_ID=$(UNIQUE_ID)
+		-banner $(BUILD)/$(TARGET).bnr -target t -DAPP_UNIQUE_ID=$(UNIQUE_ID) $(CIA_MODE)
+
+$(TARGET).cia: $(BUILD)/$(TARGET).cia FORCE
+	@cp $< $@
 
 cia: $(TARGET).cia
 

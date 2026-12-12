@@ -3,7 +3,7 @@
 # 804 MHz mode, L2 cache and extended (124 MB) memory requested. The title carries the program only: the game data
 # is read from sdmc:/3ds/ff7-3ds/data/, exactly as the .3dsx does. No RomFS.
 BasicInfo:
-  Title                   : "FF7-3DS"
+  Title                   : "$(APP_TITLE)"
   ProductCode             : "CTR-H-FF73"
   Logo                    : Homebrew
 
@@ -30,9 +30,9 @@ AccessControlInfo:
   IoAccessControl:
   MemoryType                    : Application
   SystemMode                    : 80MB
-  SystemModeExt                 : 124MB
-  CpuSpeed                      : 804MHz
-  EnableL2Cache                 : true
+  SystemModeExt                 : $(APP_SYSMODE_EXT) # 124MB; Legacy for make O3DS_TEST=1 (the Old 3DS layout)
+  CpuSpeed                      : $(APP_CPU_SPEED) # 804MHz; 268MHz for O3DS_TEST
+  EnableL2Cache                 : $(APP_L2) # true; false for O3DS_TEST
   CanAccessCore2                : true
   IdealProcessor                : 0
   AffinityMask                  : 1

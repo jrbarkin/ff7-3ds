@@ -227,10 +227,15 @@ void shell_boot(void)
 
     ensure_dirs();
     plat_log("---- FF7-3DS start ----");
+#ifdef O3DS_TEST
+    (void)is_new;
+    plat_log("O3DS test build: 268 MHz, no L2 cache, Old 3DS memory layout (the New 3DS's Old 3DS mode)");
+#else
     if (R_SUCCEEDED(APT_CheckNew3DS(&is_new)) && is_new) {
         osSetSpeedupEnable(true);
         plat_log("New 3DS: 804 MHz mode and L2 cache enabled");
     }
+#endif
 }
 
 int shell_apt_running(void)

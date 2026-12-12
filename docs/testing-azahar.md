@@ -331,6 +331,18 @@ the matching ELF, the functions and lines for pc, lr and the code addresses on t
 symbols to another process. A system process that crashes right after our game ran (the `fs` kernel panic of
 alpha.2, a HOME Menu svcBreak panic after pressing HOME) points at what the game left behind, not at a line of ours.
 
+### Old 3DS
+
+Azahar's Old 3DS mode (`is_new_3ds=false`) checks that the game boots and plays with the Old 3DS input model, but
+its timing doesn't change with the model, so it says nothing about speed. Throttling the emulated CPU
+(`cpu_clock_percentage` 50 in a profile copy) is a rough proxy: a real Old 3DS is about 3-4.5x slower than a real
+New 3DS (a third of the clock and no L2 cache), and Azahar at 100% is already about 2x slower than a real New 3DS
+on movie work. For a real measurement without an Old 3DS, `make O3DS_TEST=1 cia` builds a CIA that runs a New 3DS
+the way it runs Old 3DS games: 268 MHz, no L2 cache, the Old 3DS (80 MB) memory layout, title id 0xF7F74 and the name
+"FF7-3DS O3DS test", so it installs beside the normal build. Its perf sessions say `clock=268MHz o3ds_test=1`.
+`tools/cia_info.py <cia> --expect release|o3ds` reads a CIA's header (program id, CPU mode, L2, memory modes) and
+fails on a mismatch; run it before sending a CIA to the console.
+
 ### Strict-alignment emulator
 
 [tools/azahar-strict](../tools/azahar-strict/README.md) builds Azahar 2127.1 from source with a small dynarmic
