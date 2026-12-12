@@ -850,6 +850,9 @@ def run_scenario(run, steps, report):
                 top, bottom = run.screenshot(step["screenshot"], bool(step.get("full")))
                 rec["files"] = [top.name, bottom.name]
             else:
+                if "burst_start" in step or "burst_stop" in step:
+                    raise ValueError("burst_start/burst_stop are run by tools/transition_check.py run (and readme_media.py), "
+                                     "not by azahar_run.py: run this scenario through transition_check.py")
                 raise ValueError("unknown step")
         except Exception as e:  # recorded; the scenario stops at the first failure
             rec.update(ok=False, error="%s: %s" % (type(e).__name__, e))
