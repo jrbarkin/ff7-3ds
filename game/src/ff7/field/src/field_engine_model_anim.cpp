@@ -1348,8 +1348,10 @@ int __cdecl Field_RenderModels(GfxEngineContext *context)
                 Field_TraceBackground(1); /* PORT(gfx trace): see ad_list.cpp */
 #endif
                 Field_DrawBackgroundLayers(g_FieldBgLayer2ScrollX, g_FieldBgLayer2ScrollY);
+                plat_gfx_stereo_fill(1); /* PORT(stereo): halo fill copies of the opaque pages (docs/stereo.md) */
                 Field_DrawTexturePageRange(context, 0, 15);
                 Field_DrawTexturePageRange(context, 26, 33);
+                plat_gfx_stereo_fill(0);
 #ifdef GFX_TRACE
                 Field_TraceBackground(2);
 #endif

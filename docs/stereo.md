@@ -88,8 +88,8 @@ what a mono frame would show.
 All three counters must read 0.
 
 **Command buffer size.** `C3D_Init` keeps its 512 KiB buffer (`GFX_CMDBUF_BYTES`, in linear memory, not VRAM). The
-largest stereo frame is about 150 KB (a field frame, Stage 5c) and the largest mono frame (Stage 5.0) 80 KB, so the
-guard has 3.5x headroom today; a mono frame that fits 512 KiB with room for its own UI would fit a stereo frame in 1 MiB. Growing it would
+largest stereo frame is about 164 KB (a `to_md1_1` run with the field's halo fill, Stage 5c) and the largest mono frame (Stage 5.0) 80 KB, so the
+guard has 3.2x headroom today; a mono frame that fits 512 KiB with room for its own UI would fit a stereo frame in 1 MiB. Growing it would
 cost 512 KiB of linear memory against at least 22,885 KB free in the Stage 5a perf CSVs (`linear_free_kb`), so it is
 cheap if the guard counter ever reads above 0 in play; until then it stays as it was, and stereo off is unchanged.
 A debug build proves the guard: `EXTRA_DEFS="... -DGFX_CMDBUF_BYTES=0x10000"` (64 KiB) fits every mono frame of
@@ -182,11 +182,27 @@ because it binned z in steps of 0.01 and counted a page batch as background only
 - models and mid-depth tiles land in between, in the same order as the depth test.
 
 **Halo edges.** A layer-2 tile is an alpha-tested cut-out over the base layer. Shifting them by different amounts
-uncovers a strip along the cut-out's edge, at most s * Df / 2 px wide in each eye. Where the base layer paints
-something else under the cut-out, the strip shows it. In md1stin it shows pure green (0, 255, 0) pixels that a mono
-frame never shows, as thin lines along the train's outline. That view measures 0.54% halo pixels (the gate's limit is
-0.5%; see "Checks"), the other field views less. A fix would draw each layer-2 tile a second time at the base
-layer's shift, just in front of the base layer, so a strip shows the tile's own pixels instead; that is not built.
+uncovers a strip along the cut-out's edge, at most s * Df / 2 px wide in each eye, and the strip shows whatever the
+base layer paints under the cut-out. In md1stin's train view the base layer paints pure green (0, 255, 0) there, which
+a mono frame never shows: 561 green pixels in the left eye and 314 in the right, as thin lines along the train's
+outline. The green is the base layer's own texels: a debug build that draws the base layer without its cut-outs
+(`EXTRA_DEFS="-DPERF_DETAIL -DGFX_TRACE -DFIELD_BG_LAYER1_ONLY"`, which skips `Field_DrawBackgroundLayer2`) shows
+about 4,240 green pixels in each eye of that view, and every green pixel of the stereo dumps is green at the same
+pixel there. It is not the clear colour (fields clear to black or to (0, 12, 24), `ad_app.cpp`) and not a colour key
+(key texels are alpha 0 and alpha-tested out). The same picture in two frames and two builds says it is the field
+file's own art, hidden under layer 2, not uninitialised memory; which palette entry holds it was not decoded.
+
+**Halo fill.** `Field_RenderModels` brackets the opaque background pages with `plat_gfx_stereo_fill(1)` and `(0)`
+(`platform.h`). In a stereo frame, each draw inside the bracket is drawn a second time just before itself: only its
+triangles nearer than the far clamp (z < zc + Df/K = 0.995, the tiles that move differently from the base layer:
+mid-depth and front tiles), with z replaced by 0.9996 (`STEREO_FILL_Z`, through the eye uniform's y and z in
+`gfx_stereo.v.pica`). At that z the copy moves exactly as the base layer does (both clamp to +Df) and sits just in
+front of it, behind every layer-2 tile (the back tiles are at about 0.9985) and every model. It tests depth (less),
+so it lands only on the base layer or the clear. The uncovered strip then shows the tile's own pixels, stretched by
+at most s * Df / 2 px. The copy is recorded too (`REC_FILL`), so the replay draws it for the left eye; the probes skip
+it. With `StereoDebug=2` (noscene) there are no copies, and with `StereoDebug=1` they sit under their tiles. The cost
+in `to_md1_1`: about 3 copies per field frame (38 triangles each), field render 4.38 ms per frame against 4.23
+without, still 29.92 fps in `pace=vblank`. The `frames end` line counts them (`halo fill copies`).
 
 **One zc.** zc is global for fields. md1stin's mid-depth tiles sit near 0.92-0.98, but md1_1's sit at 0.988-0.991,
 so its action crowds into 3.5-4 px. A zc per field, computed at runtime from that field's own tile z, would spread
@@ -243,9 +259,12 @@ Azahar's window shows the left eye (`mono_render_option=0`). Azahar's `factor_3d
   must be within 1 px of the probe's D. At least 5 probes (`--min-probes`) must be measured. The probes are also
   counted by band: at the far clamp (s * Df), at the screen plane, and between.
 - depth, halo: in each saved dump, a game-area pixel of the left eye is a halo pixel when no right-eye pixel in the
-  frame's disparity band (from -s * Dn - 1 to s * Df + 1 px) is within 24 luma levels of it. A correct pair has such
-  pixels only where one eye sees what the other doesn't. They must stay at or below 0.5% of the game area
-  (`--halo-max`) in every dump.
+  frame's disparity band (from -s * Dn - 1 to s * Df + 1 px) is within 24 levels of it in each of R, G and B
+  (`--halo-tol`), and the same the other way (each right-eye pixel against the left eye); the worse direction
+  counts. A correct pair has such pixels only where one eye sees what the other doesn't. They must stay at or below
+  0.5% of the game area (`--halo-max`) in every dump. Until Stage 5c's fix the measure compared luma only, left to
+  right only: pure green's luma (about 150) matches mid-grey, so it read md1stin's green lines as 0.54% where RGB both
+  ways reads 0.629% (left to right) and 0.377% (right to left).
 - `--mode 1` or `--mode 2` checks only the battle or the field dumps.
 - In every mode, overflow, hazard, late and the command buffer guard must read 0. `MONO_RUN` is the same scenario with stereo off and the same `StereoDump`. The k-th
 dump of each run is the same game frame until an input lands on a different frame, so the check counts the leading
@@ -348,7 +367,7 @@ whose frames are stereo too. Every scenario run passed (report `ok`).
 | tile depth (`-DGFX_TRACE -DSTEREO_MEASURE`, the 5c.0 measurement) | md1stin's layer-2 tiles: z from 0.001 to 0.9985, median 0.9185, 75th percentile 0.9585, 5 distinct bins; md1_1's: 0.0001 to 0.9985, 75th percentile 0.9885, 7 bins. Layer 1 is 0.9997 in both. No layer 3 or 4 tiles and no `Field_ComputeTileDepthZ` calls. The field scene's 25th percentile reads 0.9295 (5.0: 0.915-0.935), so zc stays 0.935 |
 | hook | `late` 0 over the whole run; 2,840 field frames are stereo before the battle. The first build still had `late` 3 at the map change (md1stin to md1_1); the request in the reload path fixed it |
 | depth | 225 stereo dumps (200 field, 25 battle), all differ between the eyes; the battle UI band is the same in all 25. 26 probes measured, all within 1 px (worst 0.12 px): 19 at the far clamp (4.00 px), 1 at the screen plane (expected 0.08, measured 0.07), 6 between (mid-depth tiles, expected 2.90, measured 2.99 to 3.02) |
-| halo | **fails**: worst 0.540% of the game area (limit 0.5%), in 2 of 19 saved dumps, both the same md1stin view (0.540% and 0.524%; the green lines in "Fields"). The battle's worst is 0.113% |
+| halo | **failed** before the halo fill: worst 0.540% of the game area by the old luma measure (limit 0.5%), in 2 of 19 saved dumps, both the same md1stin view (the green lines in "Fields"). RGB both ways it reads 0.629% (L to R) and 0.377% (R to L). See "Halo fill" below for the fix |
 | zero (`StereoDebug=1`) | 231 stereo dumps, field and battle, L == R in all |
 | noscene (`StereoDebug=2`) | 238 dumps of `to_md1_1` and 672 field dumps of `text_dialogue` (`StereoDump=4`), L == R in all. The saved `text_dialogue` dumps hold a message window, drawn the same in both eyes |
 | slider at 0 | 235 dumps, no stereo frames and no record entries |
@@ -356,3 +375,19 @@ whose frames are stereo too. Every scenario run passed (report `ok`).
 | cost, `pace=vblank` (PERF_DETAIL), field stereo on | fields 29.92 fps, battles 14.96 (`pacing_check` passes); field render 4.23 ms per frame; at most 149,704 bytes of commands per frame (3.5x headroom in 512 KiB) |
 | battle, unchanged | `first_battle_vblank` without `StereoField`: 21 stereo dumps, UI band the same in all, 17 probes within 1 px (worst 0.19 px, as in 5b), halo 0.113% |
 | exit, field stereo on (PERF_DETAIL, slider 100) | `quit_battle`: 2,905 stereo field frames, then the quit lands in a stereo battle; `shutdown: complete`, `exit_check` passes. `quit_title` passes `exit_check`. `quit_menu` reaches the menu through a stereo field and logs `shell: Quit opens the HOME Menu`; as in 5a, Azahar has no HOME Menu to close, so it never logs `shutdown: complete` and `exit_check` can't pass there |
+
+**Halo fill** (the fix in "Fields"; runs `s5h-*`, the same settings). The halo measure is now RGB both ways (see
+"Checks"):
+
+| check | result |
+|---|---|
+| where the green comes from | `-DFIELD_BG_LAYER1_ONLY` (base layer only), depth: in md1stin's train view about 4,240 pure green pixels per eye; all 561 (L) and 314 (R) green pixels of the stereo dump are green at the same pixel there. The mono dumps of that view have none |
+| halo | worst 0.145% (R to L) of the game area, field and battle; the md1stin view 0.141% L to R and 0.145% R to L (was 0.629% and 0.377%), the other field dumps 0.119% or less |
+| colours a mono frame lacks | pure green: 0 in every field dump, in both eyes (was 561 and 314). Pixels whose colour is not within 24 levels per channel of any colour of the matching mono dump: 0 in both eyes of the md1stin view (was 565 and 383), and 0 in every other field dump |
+| depth | 225 stereo dumps, 224 differ between the eyes; battle UI band the same in all 26; 26 probes within 1 px (worst 0.13 px): 19 far, 1 screen plane, 6 between |
+| zero (`StereoDebug=1`) | 224 dumps, L == R in all. The first 88 dumps' left-eye hashes match those of the run without the fill and of the slider-0 run (two runs without the fill also agree for 89, then the game's timing drifts) |
+| noscene (`StereoDebug=2`), `text_dialogue`, `StereoDump=4` | 673 field dumps, L == R in all (message windows drawn the same in both eyes) |
+| slider at 0 | 235 dumps, no stereo frames, no record entries |
+| battle, unchanged | `first_battle_vblank` without `StereoField`: 21 dumps, UI band the same in all, 17 probes within 1 px (worst 0.19 px, as in 5b), halo 0.181% RGB both ways (the run without the fill: 0.264%; the dumps fall on other frames) |
+| counters, cost | overflow, hazard, late, forced clears and the command buffer guard at 0 in every run. About 3 fill copies per field frame (8,234 copies, 316,244 triangles over 2,835 frames). `pace=vblank`: fields 29.92 fps, battles 14.96, `pacing_check` passes; field render 4.38 ms per frame (4.23 without); at most 203 record entries (189) and 164,360 bytes of commands (149,704) per frame |
+| exit (PERF_DETAIL, slider 100) | `quit_battle`: 2,861 stereo field frames with 8,439 fill copies, then the quit; `exit_check` passes. `quit_title`: `exit_check` passes |

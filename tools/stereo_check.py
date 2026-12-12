@@ -21,9 +21,11 @@ say which StereoDebug mode the run used (debug=..., absent in Stage 5a logs, whi
   backdrop), at the screen plane (D = 0), and between.
 - depth, halo: in every dump whose eyes were saved, a game-area pixel of the left eye is a halo pixel when no pixel
   of the right eye in the frame's disparity band (x + d, d from -s*Dn - 1 to s*Df + 1, from the STEREOP line) is
-  within --halo-tol (default 24) luma levels of it. A correct pair only shows such pixels where one eye sees what
-  the other doesn't, a strip at most s*(Dn + Df) wide along depth edges. Each dump's halo pixels must stay at or
-  below --halo-max (default 0.5) percent of the game area.
+  within --halo-tol (default 24) levels of it in each of R, G and B; and the same the other way, each right-eye
+  pixel against the left eye at x - d. The worse of the two directions counts. A correct pair only shows such
+  pixels where one eye sees what the other doesn't, a strip at most s*(Dn + Df) wide along depth edges. Each dump's
+  halo pixels must stay at or below --halo-max (default 0.5) percent of the game area. (Luma alone missed the
+  field's pure green strips: green's luma, about 150, matches mid-grey.)
 
 In every mode the counters at the last line must read overflow=0 hazard=0 late=0, and cmdguard=0.
 
@@ -109,6 +111,16 @@ def read_eye(path):
     return img
 
 
+def read_rgb(path):
+    """A dumped top buffer as rows of (r, g, b), screen row y and column x (see read_eye)."""
+    with open(path, "rb") as f:
+        b = f.read()
+    if len(b) != W * H * 4:
+        raise ValueError("%s: %d bytes, expected %d" % (path, len(b), W * H * 4))
+    return [[(b[o + 3], b[o + 2], b[o + 1]) for o in (tiled_index(239 - y, x, 240) * 4 for x in range(W))]
+            for y in range(H)]
+
+
 def block_disparity(L, R, bx, by):
     """D (right x minus left x) of the 8x8 left block at (bx, by), or None for a flat or ambiguous block."""
     blk = [L[by + j][bx:bx + BLOCK] for j in range(BLOCK)]
@@ -158,8 +170,9 @@ def probe_disparity(L, R, box, d_exp):
 
 
 def halo_fraction(L, R, dlo, dhi, tol):
-    """Halo pixels of the left eye (no right-eye pixel in the band x+dlo..x+dhi within tol) and pixels tested, over
-    the game area minus a margin of the band's width at each side."""
+    """Halo pixels of eye L against eye R (no R pixel in the band x+dlo..x+dhi within tol in each of R, G and B) and
+    pixels tested, over the game area minus a margin of the band's width at each side. L and R are read_rgb rows;
+    call it with the eyes swapped and the band negated for the other direction."""
     m = max(abs(dlo), abs(dhi)) + 1
     bad = n = 0
     for y in range(H):
@@ -167,8 +180,12 @@ def halo_fraction(L, R, dlo, dhi, tol):
         for x in range(GAME_X0 + m, GAME_X1 - m):
             v = lr[x]
             n += 1
+            if rr[x] == v:
+                continue
+            r0, g0, b0 = v
             for d in range(dlo, dhi + 1):
-                if abs(rr[x + d] - v) <= tol:
+                r1, g1, b1 = rr[x + d]
+                if abs(r1 - r0) <= tol and abs(g1 - g0) <= tol and abs(b1 - b0) <= tol:
                     break
             else:
                 bad += 1
@@ -189,15 +206,19 @@ def check_halo(rows, params, folder, tol, max_pct):
             continue
         s, dn, df = params[f]
         dlo, dhi = -int(s * dn + 0.999) - 1, int(s * df + 0.999) + 1
-        bad, n = halo_fraction(read_eye(lp), read_eye(rp), dlo, dhi, tol)
+        L, R = read_rgb(lp), read_rgb(rp)
+        bad_lr, n = halo_fraction(L, R, dlo, dhi, tol)
+        bad_rl, _ = halo_fraction(R, L, -dhi, -dlo, tol)
+        bad, way = (bad_lr, "L->R") if bad_lr >= bad_rl else (bad_rl, "R->L")
         pct = 100.0 * bad / max(n, 1)
         dumps += 1
         worst = max(worst, pct)
         if pct > max_pct:
             ok = False
-            print("  f=%d halo %.3f%% (%d of %d pixels, band %d..%d)  OVER %.2f%%" % (f, pct, bad, n, dlo, dhi, max_pct))
-    print("halo: %d dumps with both eyes saved, worst %.3f%% of the game area (limit %.2f%%, tolerance %d levels)"
-          % (dumps, worst, max_pct, tol))
+            print("  f=%d halo %.3f%% %s (L->R %d, R->L %d of %d pixels, band %d..%d)  OVER %.2f%%"
+                  % (f, pct, way, bad_lr, bad_rl, n, dlo, dhi, max_pct))
+    print("halo: %d dumps with both eyes saved, worst %.3f%% of the game area, RGB both ways (limit %.2f%%, tolerance "
+          "%d levels per channel)" % (dumps, worst, max_pct, tol))
     return ok
 
 

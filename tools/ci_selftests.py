@@ -513,7 +513,7 @@ def main():
         # both disparities within 1 px; a probe that expects the wrong D, and a UI band that differs, must fail.
         import random
 
-        def stereo_run(name, probe_d, diffui, ghost=0):
+        def stereo_run(name, probe_d, diffui, ghost=0, stripes=0):
             rng = random.Random(7)
             bg = [[rng.randrange(256) for _ in range(400)] for _ in range(240)]
             objs = [((60, 40, 140, 120), 6), ((200, 30, 300, 110), -4)]
@@ -532,6 +532,13 @@ def main():
                     for y in range(150, 150 + ghost):
                         for x in range(60, 360):
                             img[y][x] = 255 if (x // 3 + y) % 2 else 0
+                colour = {}
+                if stripes:  # mid-grey rows in both eyes; the right eye has a pure green column every 4 px in them
+                    for y in range(150, 150 + stripes):
+                        for x in range(60, 360):
+                            img[y][x] = 149  # pure green's luma: luma alone sees no difference
+                            if e == 1 and x % 4 == 0:
+                                colour[(y, x)] = (0, 255, 0)
                 buf = bytearray(240 * 400 * 4)
                 for y in range(240):
                     for x in range(400):
@@ -539,7 +546,8 @@ def main():
                         m = (bx & 1) | ((by & 1) << 1) | ((bx & 2) << 1) | ((by & 2) << 2) | ((bx & 4) << 2) | ((by & 4) << 3)
                         o = (((by >> 3) * 30 + (bx >> 3)) * 64 + m) * 4
                         v = img[y][x]
-                        buf[o:o + 4] = bytes((255, v, v, v))  # A B G R
+                        c = colour.get((y, x), (v, v, v))
+                        buf[o:o + 4] = bytes((255, c[2], c[1], c[0]))  # A B G R
                 eyes.append(buf)
             for eye, buf in zip("LR", eyes):
                 with open(os.path.join(folder, "stereo", "000100-%s.bin" % eye), "wb") as fh:
@@ -560,6 +568,9 @@ def main():
         r = run("stereo_check.py", stereo_run("st_ghost", 6.0, 0, ghost=4), "--min-probes", "2")
         check("stereo_check: a 4-row band of the right eye that the left eye lacks fails the halo metric",
               r.returncode == 1 and "OVER" in r.stdout and "halo:" in r.stdout, r.stdout + r.stderr)
+        r = run("stereo_check.py", stereo_run("st_green", 6.0, 0, stripes=40), "--min-probes", "2")
+        check("stereo_check: thin pure green columns in one eye fail the halo metric (RGB, right eye against left)",
+              r.returncode == 1 and "OVER" in r.stdout and "R->L" in r.stdout, r.stdout + r.stderr)
         r = run("stereo_check.py", stereo_run("st_bad_ui", 6.0, 12), "--min-probes", "2")
         check("stereo_check: a UI band that differs between the eyes fails", r.returncode == 1 and "UI band differs" in r.stdout,
               r.stdout + r.stderr)

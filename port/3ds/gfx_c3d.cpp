@@ -118,14 +118,17 @@ static struct {
  * and per recorded clear the painted quad's state and draw (the live pass sent those as GX fills, no commands). */
 #define STEREO_CMD_MARGIN 4096u
 #define STEREO_CMD_PER_CLEAR 512u
-enum { REC_DRAW, REC_CLEAR, REC_FORCED };
+enum { REC_DRAW, REC_CLEAR, REC_FORCED, REC_FILL }; /* REC_FILL: a halo fill copy (stereo_fill_copy) */
+/* The halo fill copy's z: just in front of the field's base layer (0.9997) and behind every layer-2 tile (the back
+ * tiles sit at about 0.9985) and model, and past the far clamp (zc + Df/K = 0.995), so it moves as the base layer does. */
+#define STEREO_FILL_Z 0.9996f
 typedef struct StereoRec {
     GfxnState s;    /* includes the clip */
     Vtx *vb;        /* this frame's ring: the GPU reads it at C3D_FrameEnd, after the replay is queued */
     uint16_t *ib;
     unsigned n;     /* indices */
     uint8_t kind;   /* REC_* */
-    uint8_t layer;  /* 0 scene (shifted by the eye), 1 flat (zero parallax; clears are flat) */
+    uint8_t layer;  /* 0 scene (shifted by the eye), 1 flat (zero parallax; clears are flat); fill copies are 0 */
     uint8_t clearBits, pad; /* clears: 1 colour, 2 depth */
     uint32_t argb;  /* clears */
 } StereoRec;
@@ -137,9 +140,11 @@ static struct {
     int decided;   /* the frame's first base draw or clear has latched */
     int on, mono;  /* recording and replaying; mono: overflow or hazard, resolve the live image to the left only */
     int replaying, layer; /* layer: plat_gfx_layer's bracket, 1 flat */
+    int fill;      /* plat_gfx_stereo_fill's bracket: the field's opaque background pages get halo fill copies */
     int slider;    /* 0..100 at the latch */
     float k, zc, dn, df, s; /* this frame's D(z) = s * clamp(k*(z/w - zc), -dn, +df) top-screen pixels (stereo_uniforms) */
     float eyeCur;  /* the eye uniform's x as last set */
+    int eyeFill;   /* and whether it was set for a fill copy */
     StereoRec *rec;
     unsigned n;
     /* counters since boot */
@@ -152,6 +157,7 @@ static struct {
     /* base draws in stereo frames by layer decision (stereo_layer): bracket, the full-viewport rule, the screen-overlay
      * rule; untagged: w = 1 constant-z quads left in the scene (review aid); skipped: scene draws StereoDebug=2 drops */
     unsigned flatBracket, flatFull, flatOverlay, untagged, skipped;
+    unsigned fills, fillTris; /* halo fill copies drawn in stereo frames (live pass), and their triangles */
     int lastStereo, lastWant; /* the previous presented frame */
     unsigned dumpCount;
 } s3d;
@@ -1256,12 +1262,15 @@ static void stereo_uniforms(void)
     s3d.eyeCur = 1e30f; /* citro2d's UI pass shares the uniform table: set the eye at the first draw */
 }
 
-/* The eye uniform for the next draw: -s left (the replay), +s right (the live pass), 0 flat. */
-static void stereo_eye(float x)
+/* The eye uniform for the next draw: -s left (the replay), +s right (the live pass), 0 flat. Its y and z replace the
+ * vertex's z/w with y * z/w + z (gfx_stereo.v.pica): (1, 0) keeps it; a halo fill copy (fill = 1) gets (0,
+ * STEREO_FILL_Z), which moves it with the base layer and puts it just in front of the base layer in the depth test. */
+static void stereo_eye(float x, int fill = 0)
 {
-    if (x != s3d.eyeCur) {
-        C3D_FVUnifSet(GPU_VERTEX_SHADER, g.uEye, x, 0.0f, 0.0f, 0.0f);
+    if (x != s3d.eyeCur || fill != s3d.eyeFill) {
+        C3D_FVUnifSet(GPU_VERTEX_SHADER, g.uEye, x, fill ? 0.0f : 1.0f, fill ? STEREO_FILL_Z : 0.0f, 0.0f);
         s3d.eyeCur = x;
+        s3d.eyeFill = fill;
     }
 }
 
@@ -1319,6 +1328,63 @@ static int stereo_layer(const GfxnVertex *v, int nv, int quadOk)
 extern "C" void plat_gfx_layer(int flat)
 {
     s3d.layer = flat ? 1 : 0;
+}
+
+/* PORT(stereo): halo fill (docs/stereo.md, "Fields"). A layer-2 tile is an alpha-tested cut-out over the base layer,
+ * and the two move by different amounts, so each eye uncovers a strip of the base layer along the cut-out's edges,
+ * where the base layer holds pixels that a mono frame never shows (md1stin: pure green). Field_RenderModels brackets
+ * its opaque background pages with plat_gfx_stereo_fill(1) ... (0); in a stereo frame, each draw inside the bracket
+ * is drawn a second time first, at the base layer's shift and just in front of it (STEREO_FILL_Z), with only the
+ * triangles that sit nearer than the far clamp (the ones that move differently from the base layer). The strip then
+ * shows the tile's own pixels. The copy tests depth (less), so it lands only on the base layer or the clear, and
+ * every real tile and model covers it. */
+extern "C" void plat_gfx_stereo_fill(int on)
+{
+    s3d.fill = on ? 1 : 0;
+}
+
+/* The fill copy of a base draw of a stereo frame (stereo_fill above): its triangles nearer than the far clamp go into
+ * a new index list in the ring, drawn with the right eye's shift and recorded (REC_FILL) for the left. Called before
+ * the draw itself; st is the draw's state, ib its index list (into v, triangles only). */
+static void stereo_fill_copy(const GfxnState *st, const GfxnVertex *v, Vtx *vb, const uint16_t *ib, unsigned n)
+{
+    const float zfar = s3d.zc + s3d.df / s3d.k; /* nearer than this, a vertex moves less than the base layer */
+    uint16_t *fib = (uint16_t *)ring_alloc(n * 2);
+    if (!fib)
+        return;
+    unsigned nf = 0;
+    for (unsigned i = 0; i + 3 <= n; i += 3) {
+        int near = 0;
+        for (int c = 0; c < 3; c++) {
+            const GfxnVertex *p = &v[ib[i + c]];
+            near |= p->w > 0.0f && p->z / p->w < zfar;
+        }
+        if (near) {
+            fib[nf++] = ib[i];
+            fib[nf++] = ib[i + 1];
+            fib[nf++] = ib[i + 2];
+        }
+    }
+    if (!nf)
+        return;
+    GfxnState fs = *st;
+    fs.zTest = 1;
+    fs.zWrite = 1;
+    fs.zFunc = D3DCMP_LESS;
+    apply_state(&fs);
+    stereo_eye(s3d.s, 1);
+    C3D_BufInfo *bufs = C3D_GetBufInfo();
+    BufInfo_Init(bufs);
+    BufInfo_Add(bufs, vb, sizeof(Vtx), 3, 0x210);
+    C3D_DrawElements(GPU_TRIANGLES, (int)nf, C3D_UNSIGNED_SHORT, fib);
+    s3d.fills++;
+    s3d.fillTris += nf / 3;
+    if (!s3d.mono) {
+        const unsigned at = s3d.n;
+        stereo_record_draw(&fs, vb, fib, nf, 0);
+        if (s3d.n > at)
+            s3d.rec[at].kind = REC_FILL;
+    }
 }
 
 #ifdef GFX_TRACE
@@ -1600,7 +1666,7 @@ static void stereo_replay(void)
         if (!apply_clip(&e->s))
             continue;
         apply_state(&e->s);
-        stereo_eye(e->layer ? 0.0f : -s3d.s);
+        stereo_eye(e->layer ? 0.0f : -s3d.s, e->kind == REC_FILL);
         /* C3D_GetBufInfo marks the buffer config dirty: call it per draw, or every draw reuses the first draw's
          * vertex buffer (the first replay drew one smeared gradient this way). */
         C3D_BufInfo *bufs = C3D_GetBufInfo();
@@ -1625,10 +1691,10 @@ static void stereo_log_counters(const char *why)
     plat_log("gfx: stereo %s: frames %u, record entries %u (max %u per frame), overflow %u, hazard %u, late %u, "
              "forced clears %u, command buffer max %u bytes, command buffer guard %u, render-target switches %u, "
              "UI pass max %u bytes; flat draws: bracket %u, full viewport %u, screen overlay %u; untagged w=1 quads %u, "
-             "noscene skipped %u",
+             "noscene skipped %u; halo fill copies %u (%u triangles)",
              why, s3d.frames, s3d.entries, s3d.maxEntries, s3d.overflow, s3d.hazard, s3d.late, s3d.forced, s3d.cmdMax,
              s3d.cmdGuard, s3d.rtSwitches, s3d.uiMax, s3d.flatBracket, s3d.flatFull, s3d.flatOverlay, s3d.untagged,
-             s3d.skipped);
+             s3d.skipped, s3d.fills, s3d.fillTris);
 }
 
 /* After C3D_FrameEnd: the module's request lasts one frame. */
@@ -1645,6 +1711,7 @@ static void stereo_frame_end(void)
     s3d.n = 0;
     s3d.clears = 0;
     s3d.layer = 0; /* a bracket lasts one frame at most */
+    s3d.fill = 0;
 }
 
 extern "C" void plat_gfx_stereo_scene(int mode)
@@ -1866,6 +1933,9 @@ void gfxn_draw(const GfxnState *st, int prim, const GfxnVertex *v, int nv, const
             p[3] = b0 + 2; p[4] = b0 + 1; p[5] = b0 + 3;
         }
     }
+    if (s3d.on && s3d.fill && !s3d.layer && s3d.debug != 2 && !st->blend && !isLine && !isPoint && !g.curTarget
+        && !g.resolving && !s3d.replaying)
+        stereo_fill_copy(st, v, vb, ib, outIdx); /* PORT(stereo): halo fill, before the draw itself */
     apply_state(st);
     if (s3d.on)
         stereo_eye(layer ? 0.0f : s3d.s); /* the live pass is the right eye (a frame gone mono keeps it) */

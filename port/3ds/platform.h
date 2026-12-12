@@ -89,6 +89,11 @@ void plat_gfx_stereo_scene(int mode);
  * both eyes. A bracket lasts until 0 or the frame's present. The driver also keeps fades, flashes and screen
  * overlays flat by its own rules (gfx_c3d.cpp stereo_layer). Integers only (tools/proto_abi_check.py). */
 void plat_gfx_layer(int flat);
+/* PORT(stereo): 1 opens the halo fill bracket around the field's opaque background pages, 0 closes it: in a stereo
+ * frame each draw inside it is drawn a second time first, at the base layer's shift, so the strip that a cut-out
+ * tile uncovers shows the tile's own pixels (gfx_c3d.cpp stereo_fill_copy). A bracket lasts until 0 or the
+ * frame's present. Integers only (tools/proto_abi_check.py). */
+void plat_gfx_stereo_fill(int on);
 
 /* ---- graphics (game/src/lib/src/graphics, port/3ds/gfx_*) --------------- */
 

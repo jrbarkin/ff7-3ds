@@ -547,6 +547,9 @@ int __cdecl Field_DrawBackgroundLayer2DoubledQuads(short cameraX, short cameraY)
 int __cdecl Field_DrawBackgroundLayer2(short cameraX, short cameraY)
 {
     SM_TILE_LAYER(2);
+#ifdef FIELD_BG_LAYER1_ONLY
+    return 1; /* PORT(stereo): debug builds only, the base layer without its cut-outs (docs/stereo.md, halo edges) */
+#endif
     short xPos;
     short yOrigin;
     short xBase;

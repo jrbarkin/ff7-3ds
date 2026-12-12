@@ -4,6 +4,9 @@
 ; moves by eye.x * clamp(K*(z/w - zc), -Dn, +Df) game pixels, with stereo = (K, -K*zc, -Dn, +Df) in top-screen
 ; pixels and eye.x = -s for the left eye, +s for the right, 0 for flat (zero parallax) draws, where s is the slider
 ; times the strength. One top-screen pixel is two game pixels, so the eyes end s*clamp(...) top-screen pixels apart.
+; eye.y and eye.z replace z/w with eye.y * z/w + eye.z, for the shift and the depth test: (1, 0) keeps it, and a halo
+; fill copy (gfx_c3d.cpp stereo_fill_copy) gets (0, 0.9996), so it moves with the field's base layer and sits just
+; in front of it.
 ; projection is declared first, as in gfx.v.pica, so it gets the same registers (gfx_c3d.cpp checks).
 .fvec projection[4]
 .fvec stereo
@@ -14,14 +17,17 @@
 .out outclr color
 
 .proc main
+    mul r2.x, eye.y, v0.z
+    mad r2.x, v0.w, eye.z, r2.x
     rcp r0.x, v0.w
-    mul r0.x, v0.z, r0.x
+    mul r0.x, r2.x, r0.x
     mul r0.x, stereo.x, r0.x
     add r0.x, stereo.y, r0.x
     max r0.x, stereo.z, r0.x
     min r0.x, stereo.w, r0.x
     mul r0.x, eye.x, r0.x
     mov r1, v0
+    mov r1.z, r2.x
     mad r1.x, r0.x, v0.w, v0.x
     dp4 outpos.x, projection[0], r1
     dp4 outpos.y, projection[1], r1
