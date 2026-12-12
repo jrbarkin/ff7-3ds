@@ -8,6 +8,10 @@ All notable changes to this project are documented here. The format follows
 
 ### Fixed
 
+- Movies no longer drop frames in Azahar. Each movie frame's texture upload took 43.8 emulated ms; it now takes
+  2.1 ms, because the frame's RGB565 pixels go straight into the texture's tiled layout instead of through a
+  32-bit copy. The opening movie skipped 141 of its frames before and skips none now. This also leaves room for
+  movies on an Old 3DS.
 - Quitting with HOME then Close froze the console, leaving the HOME Menu stuck on the game's banner. After the main
   loop ends, the game no longer waits on the GPU, which it no longer owns.
 - The bottom screen no longer flashes its title panel ("Opening") during the swirl into a battle and the battle load.

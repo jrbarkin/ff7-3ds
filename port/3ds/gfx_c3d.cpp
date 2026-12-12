@@ -14,6 +14,7 @@
 #include <string.h>
 
 #include "gfx_native.h"
+#include "tex_tile.h"
 #include "platform.h"
 #include "gpu_guard.h" /* blocking GPU calls report themselves at shutdown */
 #include "gfx_shbin.h"
@@ -1058,46 +1059,52 @@ GfxnTex *gfxn_tex_create(int w, int h, int fmt)
     return t;
 }
 
+static_assert(GFXN_TEX_RGBA8 == TEX_TILE_RGBA8 && GFXN_TEX_RGBA4 == TEX_TILE_RGBA4 && GFXN_TEX_RGB5A1 == TEX_TILE_RGB5A1 &&
+                  GFXN_TEX_RGB565 == TEX_TILE_RGB565,
+              "tex_tile.h numbers the texture formats as gfx_native.h does");
+
 void gfxn_tex_set_pixels(GfxnTex *t, const uint32_t *argb)
 {
     if (!t || !argb)
         return;
     plat_perf_phase_begin(PLAT_PERF_TEX);
-    const int tilesX = t->tw / 8, tilesY = t->th / 8;
-    for (int ty = 0; ty < tilesY; ty++) {
-        for (int tx = 0; tx < tilesX; tx++) {
-            unsigned base = (unsigned)(ty * tilesX + tx) * 64u;
-            for (int y = 0; y < 8; y++) {
-                int sy = ty * 8 + y;
-                if (sy >= t->h) sy = t->h - 1;
-                for (int x = 0; x < 8; x++) {
-                    int sx = tx * 8 + x;
-                    if (sx >= t->w) sx = t->w - 1;
-                    uint32_t p = argb[sy * t->w + sx];
-                    unsigned a = p >> 24, r = (p >> 16) & 255, gg = (p >> 8) & 255, b = p & 255;
-                    unsigned at = base + morton8(x, y);
-                    switch (t->fmt) {
-                    case GFXN_TEX_RGBA8:
-                        ((uint32_t *)t->tex.data)[at] = (r << 24) | (gg << 16) | (b << 8) | a;
-                        break;
-                    case GFXN_TEX_RGBA4:
-                        ((uint16_t *)t->tex.data)[at] = (uint16_t)(((r >> 4) << 12) | ((gg >> 4) << 8) | ((b >> 4) << 4) | (a >> 4));
-                        break;
-                    case GFXN_TEX_RGB565:
-                        ((uint16_t *)t->tex.data)[at] = (uint16_t)(((r >> 3) << 11) | ((gg >> 2) << 5) | (b >> 3));
-                        break;
-                    default:
-                        ((uint16_t *)t->tex.data)[at] = (uint16_t)(((r >> 3) << 11) | ((gg >> 3) << 6) | ((b >> 3) << 1) | (a >= 128 ? 1u : 0u));
-                        break;
-                    }
-                }
-            }
-        }
-    }
+    tex_tile_argb(t->tex.data, t->fmt, t->tw, t->th, t->w, t->h, argb);
     C3D_TexFlush(&t->tex);
     plat_perf_phase_end(PLAT_PERF_TEX);
     plat_perf_note_tex((uint32_t)(t->tw * t->th * (t->fmt == GFXN_TEX_RGBA8 ? 4 : 2)));
 }
+
+int gfxn_tex_set_rgb565(GfxnTex *t, const void *src, int pitch)
+{
+    if (!t || !src || t->fmt != GFXN_TEX_RGB565)
+        return 0;
+    plat_perf_phase_begin(PLAT_PERF_TEX);
+    tex_tile_rgb565((uint16_t *)t->tex.data, t->tw, t->th, (const uint8_t *)src, t->w, t->h, pitch);
+    C3D_TexFlush(&t->tex);
+    plat_perf_phase_end(PLAT_PERF_TEX);
+    plat_perf_note_tex((uint32_t)(t->tw * t->th * 2));
+    return 1;
+}
+
+#ifdef UPLOAD_VERIFY
+unsigned gfxn_tex_verify(const GfxnTex *t, const uint32_t *argb)
+{
+    if (!t || !argb)
+        return 0;
+    const unsigned n = (unsigned)(t->tw * t->th), bpp = t->fmt == GFXN_TEX_RGBA8 ? 4u : 2u;
+    uint8_t *ref = (uint8_t *)malloc((size_t)n * bpp);
+    if (!ref)
+        return 0;
+    tex_tile_argb(ref, t->fmt, t->tw, t->th, t->w, t->h, argb);
+    unsigned bad = 0;
+    const uint8_t *cur = (const uint8_t *)t->tex.data;
+    for (unsigned i = 0; i < n; i++)
+        if (memcmp(ref + (size_t)i * bpp, cur + (size_t)i * bpp, bpp) != 0)
+            bad++;
+    free(ref);
+    return bad;
+}
+#endif
 
 void gfxn_tex_destroy(GfxnTex *t)
 {

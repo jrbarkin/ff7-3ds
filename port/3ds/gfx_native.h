@@ -69,6 +69,15 @@ GfxnTex *gfxn_tex_create(int w, int h, int fmt);
 #define GFXN_TEX_RGB5A1 2 /* 1-bit alpha: colour-keyed or opaque */
 #define GFXN_TEX_RGB565 3 /* opaque */
 void gfxn_tex_set_pixels(GfxnTex *t, const uint32_t *argb);
+/* The fast path for a 16-bit RGB565 source into an RGB565 texture: src is w x h RGB565, rows pitch bytes apart,
+ * moved into tile order unchanged (tex_tile.h). The same bytes gfxn_tex_set_pixels writes from the source's ARGB.
+ * Returns 0 and writes nothing unless t is an RGB565 texture (a render target's texture is RGBA8): use
+ * gfxn_tex_set_pixels then. */
+int gfxn_tex_set_rgb565(GfxnTex *t, const void *src, int pitch);
+#ifdef UPLOAD_VERIFY
+/* UPLOAD_VERIFY builds: how many texels of t differ from what gfxn_tex_set_pixels(t, argb) would write. */
+unsigned gfxn_tex_verify(const GfxnTex *t, const uint32_t *argb);
+#endif
 void gfxn_tex_destroy(GfxnTex *t);
 
 /* Memory accounting for the log. */

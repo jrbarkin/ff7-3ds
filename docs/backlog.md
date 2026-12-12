@@ -144,7 +144,7 @@ Open:
 
 Graphics currently go decomp D3D5 renderer → port/3ds/gfx_com.cpp (native implementations of the decomp's DirectDraw/Direct3D interfaces) → gfx_c3d.cpp (Citro3D) → PICA200. Native, but a translation layer. In priority order once hardware numbers exist; items 1-3 pay off regardless of measurements:
 1. Collapse the layer: implement the engine's driver ops table directly on Citro3D (as FFNx does on PC) and drop the D3D5 object emulation and virtual-call indirection.
-2. Move work to the GPU: model/view/projection transforms in a PICA vertex shader; texture tiling with GX display transfer; fixes the 44 ms movie upload.
+2. Move work to the GPU: model/view/projection transforms in a PICA vertex shader; texture tiling with GX display transfer. (The 44 ms movie upload is already fixed on the CPU: the direct RGB565 upload, 2.1 ms.)
 3. Converted-texture caching, with hot textures in VRAM.
 4. Use the New 3DS extra core for movie and music decode.
 5. Compiler: LTO and profile-guided tuning, within the correctness flags (-fno-toplevel-reorder and the others).
@@ -164,7 +164,7 @@ Design it into the performance track's graphics stack from the start rather than
 
 - Perf logging overhead rose from 0.026 to 0.092 ms per frame (Azahar) after the review fixes; still under the 0.1 ms budget, but find what grew (SD-timing atomics, per-frame context reads?) and bring it back down. The optional Perf tab in the companion UI wasn't built. The build id is __DATE__/__TIME__ of perf_log.c; move it to a Makefile-generated id. In battle, L+R+SELECT also triggers flee (L+R); prefer the Mark touch button there.
 
-- Movie upload costs about 44 ms per frame in Azahar, but only about 5 ms on a New 3DS (2026-12-06 session). Still worth an RGB565 tiled fast path in NSurface::convert or GX display transfer.
+- Movie texture upload: done 2026-12-11. A 16-bit RGB565 source loaded into an RGB565 texture with no colour key is tiled straight from its rows (`gfxn_tex_set_rgb565`, `port/3ds/tex_tile.h`) instead of going through ARGB. In Azahar the upload fell from 43.8 to 2.1 ms per frame and `opening` skipped no frames (141 before); the bytes match the old path (`tools/tex_tile_test.c`, and an `UPLOAD_VERIFY` build over a whole movie). The old upload took about 5 ms on a New 3DS (2026-12-06 session). Left: read the `texture upload` figure from `ff7.log` on a New 3DS and on an Old 3DS (`make O3DS_TEST=1 cia`). See [movies](movies.md).
 - ui_text_check.py bands only fit the Opening layout; make them layout-aware.
 - Remaining (float,float) Gfx_SetBlendFactorPair casts that afix6 listed (stardust_ray, summon_ramuh, ungarmax, vahamut0).
 - The afix1 note: Gfx_BeginSceneCall returning void, needing a g_drv.cpp/graphics.h change.

@@ -105,7 +105,7 @@ are not FF7's, so nothing is shared.
 
 ## Measured in Azahar
 
-Azahar 2127.1 in New 3DS mode, release builds. Times are `svcGetSystemTick` differences around each step,
+Azahar 2127.1 in New 3DS mode, release builds, before the direct RGB565 upload (below). Times are `svcGetSystemTick` differences around each step,
 logged by the player at close and every 30 s of movie time (`ff7.log`):
 
 | step, per frame (emulated ms) | `eidoslogo` 30 fps, mostly still | `opening` 15 fps, in the field | `ending2` 15 fps, busy, 44.1 kHz sound (first 90 s) |
@@ -125,12 +125,45 @@ In all three the sound clock held: the frame shown matched the sound position (`
 90.0 s of sound; `opening` all 2,632,946 samples played and its last frame reached at 119.5 s, its full
 length) and the sound queue never ran dry.
 
-**The texture upload is the bottleneck**: 43.7 ms of a 66.7 ms frame, fixed per frame whatever the movie.
-Everything the player itself does sums to 12 to 19 ms. In Azahar the game therefore misses about one 15 fps
-frame in ten on the busy movies (and half the frames of the 30 fps logo); the clock keeps the picture with
-the sound by showing the frame that is due. With a direct RGB565 upload (see "Open risks") the sum would be
-about 15 to 22 ms if the upload came down to about 3 ms, and both 15 and 30 fps movies would fit in
-Azahar's numbers.
+**The texture upload was the bottleneck**: 43.7 ms of a 66.7 ms frame, fixed per frame whatever the movie,
+while everything the player itself does sums to 12 to 19 ms. The game missed about one 15 fps frame in ten on
+the busy movies (and half the frames of the 30 fps logo); the clock kept the picture with the sound by showing
+the frame that was due.
+
+### The direct RGB565 upload (2026-12-11)
+
+The movie's two textures are loaded every frame from the game's system-memory surfaces (256x256 and 64x256,
+16-bit RGB565 masks, no colour key) into RGB565 textures. `NSurface::convert` used to expand every pixel to ARGB
+in a 320 KiB scratch buffer and `gfxn_tex_set_pixels` packed it back while moving it into the PICA's 8x8
+Morton-tiled order. For exactly that case (16-bit source with masks `F800/07E0/001F`, no alpha, no colour key,
+RGB565 texture) the texels are the source's own values, so `convert` now calls `gfxn_tex_set_rgb565`, which
+tiles them straight from the source rows (`port/3ds/tex_tile.h`: each 2x2 block is two words, one from each
+row). Every other case keeps the ARGB path. Any other 16-bit RGB565 surface the game loads or draws unkeyed
+takes the same path.
+
+It writes the same bytes as the old path, checked two ways: `tools/tex_tile_test.c` (in `tools/ci_selftests.py`)
+compares the two on random pixels at the movie's sizes, padded sizes and an unaligned source, and fails when
+either branch's tile order is broken. An `EXTRA_DEFS=-DUPLOAD_VERIFY` build also runs the old path on every
+direct upload and counts differing texels. Over `first_battle` (`eidoslogo` and the whole of `opening`) the log's
+last count was 2,900 uploads (118.8 million texels) with 0 differing, and no later upload differed (the first
+upload that differs is always logged).
+
+`first_battle` in Azahar, release builds, base `60e919c` against the direct upload:
+
+| | before | after |
+| --- | ---: | ---: |
+| `opening` texture upload, ms/frame (average / max) | 43.81 / 58.14 | 2.12 / 13.47 |
+| `eidoslogo` texture upload, ms/frame | 43.68 | 2.10 |
+| `opening` frames skipped / late | 141 / 18 | 0 / 0 |
+| `opening` updates, ms apart (frame period 66.7) | 72.40 | 66.60 |
+| `eidoslogo` frames skipped / late, until START at about 5 s | 95 / 92 | 1 / 1 |
+| perf CSV, movie context: fps / p95 ms | 13.8 / 102.4 | 15.5 / 78.7 |
+| perf CSV, movie context: ms per frame | game 38.9, tex 12.6, movie 12.5 | wait 46.8, movie 11.7, game 3.9, tex 1.7 |
+| `PERF_DETAIL` build (`media_capture`), movie context: frame / d3d / tex / wait, ms | 72.7 / 30.8 / 12.6 / 7.7 | 64.6 / 0.5 / 1.7 / 46.3 |
+
+The player's own work plus the upload is now about 19 ms of a 15 fps frame (`opening`: Theora 5.9, RGB565 6.1,
+upload 2.1, Vorbis about 5), so both 15 and 30 fps movies fit Azahar's numbers, and the movie frames' wait for
+their time went from 0 to 40.8 ms of each `opening` update.
 
 **What the emulated ticks mean.** Azahar advances the 268 MHz tick from the count of emulated instructions
 (about one tick each), with no model of the ARM11's pipeline stalls, caches or memory, and it does not apply
@@ -139,15 +172,13 @@ instructions. On hardware the same
 code needs those instructions at some cycles per instruction (CPI): for decoder loops on the ARM11 a CPI of
 1.3 to 2 is a reasonable range (cache misses on the reference frames, no SIMD). Estimates, not measurements:
 
-| | per emulated ms | player's own work (19 ms) | current texture upload (43.7 ms) |
-| --- | --- | ---: | ---: |
-| New 3DS, 804 MHz, L2 cache | 0.44 to 0.67 ms | 8 to 13 ms | 19 to 29 ms |
-| Old 3DS, 268 MHz, no L2 | 1.3 to 2.0 ms | 25 to 38 ms | 57 to 87 ms |
+| | per emulated ms | player's own work (19 ms) | old texture upload (43.7 ms) | direct upload (2.1 ms) |
+| --- | --- | ---: | ---: | ---: |
+| New 3DS, 804 MHz, L2 cache | 0.44 to 0.67 ms | 8 to 13 ms | 19 to 29 ms | 0.9 to 1.4 ms |
+| Old 3DS, 268 MHz, no L2 | 1.3 to 2.0 ms | 25 to 38 ms | 57 to 87 ms | 2.7 to 4.2 ms |
 
-On the New 3DS a 15 fps movie should fit even with today's upload (27 to 42 ms of 66.7), with room for the
-field's drawing; 30 fps (`eidoslogo` and the two `credits*` extras) needs the faster upload. The Old 3DS needs
-the faster upload for any movie (see "Old 3DS"). **Neither console has been measured**: the first hardware
-check is the per-step log of `opening` and `ending2` on a New 3DS.
+The New 3DS session of 2026-12-06 (see [backlog](backlog.md)) logged about 5 ms for the old upload, far below
+this estimate. The Old 3DS has not been measured, and neither console has run the direct upload.
 
 ## The converter: `tools/movie_convert.py`
 
@@ -271,10 +302,10 @@ Files: `port/3ds/movie_player.c|h` (the native decoder, sound and clock) under
 - **Memory** (measured): the player takes about 930 KiB of heap when it opens a 320x224 movie (Theora's
   reference frames, the Ogg and stream state), plus 128 KiB of linear memory for the sound; while
   `opening` played the game's heap peaked 818 KiB above its level at the open (this includes the graphics
-  driver's per-upload conversion buffer of 320 KiB and the field's own work). The 140 KiB movie surface and
+  field's own work; the direct RGB565 upload no longer takes the driver's 320 KiB ARGB conversion buffer). The 140 KiB movie surface and
   the 160 KiB of texture surfaces are the decomp's. The file is read 16 KiB at a time.
-- **Not threaded**: everything runs on the game thread. Most of the cost is the texture upload inside the
-  graphics driver, which has to stay on the game thread; the player's own 12 to 19 emulated ms could move to a
+- **Not threaded**: everything runs on the game thread. The texture upload inside the graphics driver (2.1
+  emulated ms with the direct RGB565 upload) has to stay on the game thread; the player's own 12 to 19 emulated ms could move to a
   worker (the New 3DS's third core, or the Old 3DS's system core with `APT_SetAppCpuTimeLimit`) decoding one
   frame ahead into a small ring of RGB565 frames, with the demultiplexing and the sound feed on the worker.
   Azahar runs every application thread on one emulated core, so it would not show the gain; this waits for
@@ -291,6 +322,9 @@ when changing them):
 - `-DFMV_FORCE_LOOP`: the first movie the game opens loops.
 - `-DFMV_MOVIE_DIR='"movies_none"'`: look for the converted movies in another folder (a missing one plays the
   "nothing converted yet" case).
+- `-DUPLOAD_VERIFY` (`port/3ds/gfx_com.cpp`, `gfx_c3d.cpp`): every direct RGB565 texture upload is also made the
+  old way and compared; `ff7.log` gets `upload verify: N direct RGB565 uploads ..., D differ` at the first and
+  every 100th upload, and at the first upload that differs. It is slower than the release build.
 - `-DFMV_TEST_FAULTS`: each movie resets its own sound channel at 3 s and stalls the game thread for 2 s at 6 s,
   to exercise the takeover recovery and the dry-queue wait.
 
@@ -324,9 +358,10 @@ Builds with `tools/dkp make -j6`; runs with the harness `tools/azahar_run.py` (o
 ## Old 3DS
 
 Everything here runs on the Old 3DS (no New-3DS-only service). By the estimate above, the player's own work
-(Theora, RGB565 conversion, Vorbis) is 25 to 38 ms of a 15 fps movie's 66.7 ms, and today's texture upload
-57 to 87 ms more, so the Old 3DS can't hold 15 fps until the upload is fixed; with the direct RGB565 upload
-(about 3 emulated ms, 4 to 6 ms on the console) about 23 to 38 ms of the 66.7 would remain for the game. What would make more room:
+(Theora, RGB565 conversion, Vorbis) is 25 to 38 ms of a 15 fps movie's 66.7 ms. The old texture upload would
+have added 57 to 87 ms more. The direct RGB565 upload (2.1 emulated ms, so about 2.7 to 4.2 ms on the console)
+adds 3 to 4 ms, which leaves about 25 to 39 ms of the 66.7 for the game. A 30 fps movie (33.3 ms) still does
+not fit by this estimate. What would make more room:
 
 - the Y2R hardware for YUV to RGB565 (both models; Azahar has a Y2R service), which takes the 6 emulated ms
   conversion off the CPU and can write the PICA's tiled layout (`BLOCK_8_BY_8`) straight into a texture;
@@ -339,13 +374,11 @@ Everything here runs on the Old 3DS (no New-3DS-only service). By the estimate a
 
 ## Open risks
 
-- **Texture upload** (see [backlog](backlog.md)): a fast path in `NSurface::convert` for a 16-bit RGB565 source
-  loaded into an RGB565 texture without a colour key (copy each 8x8 tile in Morton order straight from the source
-  rows, or let the GPU's display transfer tile a linear buffer) instead of expanding every pixel to ARGB in a
-  320 KiB scratch buffer and packing it back. It is 43.7 emulated ms per movie frame, about 70% of a 15 fps frame.
 - **Frame-exact hooks**: when the game falls behind, a skipped frame skips any check for exactly that frame
   number (the field's `== 1760` above fired in the observed run). The 1998 frame-dropping mode has the same
-  property; the faster upload removes the need to skip in Azahar.
+  property. With the direct upload, `opening` skipped no frame in Azahar. The `UPLOAD_VERIFY` build, which
+  runs both uploads, skipped 411 of its frames, and the field's music cue (`MIDI play: 2`) never came: a
+  slower console would show the same.
 - **Timing on hardware is unmeasured**: everything above is emulated ticks or estimates.
 - `sqlogo.avi` does not exist in the Steam Edition; the opening goes straight from the Eidos logo to the
   credits roll.
