@@ -508,6 +508,55 @@ def main():
         r = run("pacing_check.py", pacing_csv("pace_bad.csv", 26, 13))
         check("pacing_check: 26 fps fields and 13 fps battles fail", r.returncode == 1 and r.stdout.count("FAIL") >= 3, r.stdout + r.stderr)
 
+        # stereo_check (depth mode): two textured boxes drawn at D = +6 and -4 px over a background at D = 0, saved
+        # as the game saves its eyes (240x400 RGBA8, rotated, 8x8 Morton tiles). The probes' block matching must find
+        # both disparities within 1 px; a probe that expects the wrong D, and a UI band that differs, must fail.
+        import random
+
+        def stereo_run(name, probe_d, diffui):
+            rng = random.Random(7)
+            bg = [[rng.randrange(256) for _ in range(400)] for _ in range(240)]
+            objs = [((60, 40, 140, 120), 6), ((200, 30, 300, 110), -4)]
+            tex = [[[rng.randrange(256) for _ in range(120)] for _ in range(100)] for _ in objs]
+            folder = os.path.join(tmp, name)
+            os.makedirs(os.path.join(folder, "stereo"))
+            eyes = []
+            for e in (-1, 1):  # left, right: each eye moves by e * D / 2
+                img = [row[:] for row in bg]
+                for (box, d), t in zip(objs, tex):
+                    x0, y0, x1, y1 = box
+                    for y in range(y0, y1):
+                        for x in range(x0, x1):
+                            img[y][x + e * d // 2] = t[y - y0][x - x0]
+                buf = bytearray(240 * 400 * 4)
+                for y in range(240):
+                    for x in range(400):
+                        bx, by = 239 - y, x
+                        m = (bx & 1) | ((by & 1) << 1) | ((bx & 2) << 1) | ((by & 2) << 2) | ((bx & 4) << 2) | ((by & 4) << 3)
+                        o = (((by >> 3) * 30 + (bx >> 3)) * 64 + m) * 4
+                        v = img[y][x]
+                        buf[o:o + 4] = bytes((255, v, v, v))  # A B G R
+                eyes.append(buf)
+            for eye, buf in zip("LR", eyes):
+                with open(os.path.join(folder, "stereo", "000100-%s.bin" % eye), "wb") as fh:
+                    fh.write(buf)
+            diff = sum(1 for i in range(0, len(eyes[0]), 4) if eyes[0][i:i + 4] != eyes[1][i:i + 4])
+            with open(os.path.join(folder, "ff7.log"), "w") as fh:
+                fh.write("STEREO f=100 stereo=1 slider=100 diffpx=%d hashL=1 hashR=2 frames=50 overflow=0 hazard=0 "
+                         "late=0 forced=0 maxentries=90 cmdguard=0 rt=0 debug=0 strength=2 diffui=%d flat=1/2/3 "
+                         "untagged=0\n" % (diff, diffui))
+                fh.write("STEREOP f=100 s=1.000 k=266.7 zc=0.965 dn=4.0 df=8.0 n=2 60,40,140,120,%.2f "
+                         "200,30,300,110,-4.00\n" % probe_d)
+            return folder
+        r = run("stereo_check.py", stereo_run("st_ok", 6.0, 0), "--min-probes", "2")
+        check("stereo_check: disparities +6 and -4 px measured within 1 px pass", r.returncode == 0, r.stdout + r.stderr)
+        r = run("stereo_check.py", stereo_run("st_bad_d", 2.0, 0), "--min-probes", "2")
+        check("stereo_check: a probe 4 px off its expected disparity fails", r.returncode == 1 and "OFF BY" in r.stdout,
+              r.stdout + r.stderr)
+        r = run("stereo_check.py", stereo_run("st_bad_ui", 6.0, 12), "--min-probes", "2")
+        check("stereo_check: a UI band that differs between the eyes fails", r.returncode == 1 and "UI band differs" in r.stdout,
+              r.stdout + r.stderr)
+
     print("ci_selftests: %s" % ("all passed" if not failures else "%d failed" % len(failures)))
 
     return 1 if failures else 0

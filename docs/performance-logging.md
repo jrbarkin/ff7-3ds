@@ -89,6 +89,7 @@ More PERF_DETAIL columns, appended after `steps` (release rows are unchanged; sp
 | `vb1..vb6` | per-second counts of presented frames by the vblanks since the previous present (`C3D_FrameCounter(0)` sampled at the end of `gfxn_present`); `vb6` is six or more |
 | `vt_tl`, `vt_lv`, `vt_v` | per-second draws by vertex type: transformed (`D3DTLVERTEX`), lit (`D3DLVERTEX`), untransformed (`D3DVERTEX`) |
 | `pr_list`, `pr_strip`, `pr_fan`, `pr_line` | per-second draws by primitive: triangle list, strip, fan, lines (list and strip; points are not counted) |
+| `stereo_ms` | the last column: the stereo replay of a stereo frame's recorded draws ([stereo 3D](stereo.md#cost)), 0 in mono frames. Nested in `resolve_ms`; `perf_report.py` adds it back into the render total |
 
 `perf_report.py` prints a "Pacing" table per context from the steady seconds (the first and last second of each stretch of consecutive seconds, and any second holding a frame over 200 ms, are dropped): median frame, target (`budget_ms`), render (the whole present), the residual `frame - target - render`, how many steady seconds have |residual| under 0.5 ms, the vblank histogram, `gpu_ms` and `steps/s`, plus the render and wait splits. The vblank, gpu and split columns show `-` for sessions that lack them; release sessions still get the median, residual and detector.
 

@@ -1327,6 +1327,8 @@ int __cdecl Field_RenderModels(GfxEngineContext *context)
     int batchIndex;
 
     PERF_SCOPE(PLAT_PERF_L3); /* PORT(perf): field render setup: background layers, model draw, message windows */
+    if (g_FieldMoviePlaying != 1 && g_MovieFlag != 1) /* PORT(stereo): fields are off unless StereoField=1 (docs/stereo.md) */
+        plat_gfx_stereo_scene(2);
     temp = 0;
     workStatus = 0;
     flagBits = 0;

@@ -106,7 +106,7 @@ def contexts(rows, by_sub=False):
         if f.get("vsync_ms") is not None:  # a build with the wait and render splits
             a["sp_frames"] += n
             for c in SPLIT_COLS:
-                a["sp"][c] += (f[c] or 0) * n
+                a["sp"][c] += (f.get(c) or 0) * n
         if f.get("l1_ms") is not None:  # a build with the logic split
             a["lg_frames"] += n
             for p in LOGIC_PHASES:
@@ -196,7 +196,7 @@ def print_detail(rows, by_sub):
         lg = sum(agg[key]["lg"][p] for p in LOGIC_PHASES) / (agg[key]["lg_frames"] or 1) if agg[key]["lg_frames"] else 0.0
         # vsync+gpuwait and resolve+ui+frame_end are nested in wait and render: add them back for the totals
         sp = {c: agg[key]["sp"][c] / agg[key]["sp_frames"] for c in SPLIT_COLS} if agg[key]["sp_frames"] else {}
-        render = ph["render"] + sum(sp.get(c, 0.0) for c in ("resolve_ms", "ui_ms", "frame_end_ms"))
+        render = ph["render"] + sum(sp.get(c, 0.0) for c in ("resolve_ms", "ui_ms", "frame_end_ms", "stereo_ms"))
         wait = ph["wait"] + sum(sp.get(c, 0.0) for c in ("vsync_ms", "gpuwait_ms"))
         print("%-14s %7.2f %7.2f %6.2f %6.2f %6.2f %7.2f %6.2f %6.2f %6.2f %6.2f" % (
             key, frame, ph["game"] + lg, d["gte"], d["d3d"], d["driver"], ph["tex"], render, wait, rest,
@@ -217,7 +217,7 @@ PACING_MIN_STEADY = 5     # fewer steady seconds than this and a context is neve
 PACING_SKIP = ("movie",)  # paced by the movie clock, with a nominal budget: the equation does not apply
 PACING_SPIKE_MS = 200.0   # a second holding a frame over this is not steady
 VB_COLS = ["vb1", "vb2", "vb3", "vb4", "vb5", "vb6"]
-SPLIT_COLS = ["vsync_ms", "gpuwait_ms", "resolve_ms", "ui_ms", "frame_end_ms"]
+SPLIT_COLS = ["vsync_ms", "gpuwait_ms", "resolve_ms", "ui_ms", "frame_end_ms", "stereo_ms"]
 
 
 def median(v):
@@ -280,10 +280,10 @@ def pacing_stats(steady):
     render = mean("render_ms")
     split = {c: mean(c) for c in SPLIT_COLS if c in has}
     # resolve/ui/frame_end are nested in render, so the whole present is render plus them
-    render_total = render + sum(split.get(c, 0.0) for c in ("resolve_ms", "ui_ms", "frame_end_ms"))
+    render_total = render + sum(split.get(c, 0.0) for c in ("resolve_ms", "ui_ms", "frame_end_ms", "stereo_ms"))
     res = []
     for d in steady:
-        rt = (d["ph"]["render_ms"] + sum(d["ph"][c] for c in ("resolve_ms", "ui_ms", "frame_end_ms"))) / d["n"]
+        rt = (d["ph"]["render_ms"] + sum(d["ph"].get(c, 0.0) for c in ("resolve_ms", "ui_ms", "frame_end_ms", "stereo_ms"))) / d["n"]
         res.append((d["span"] / d["n"]) - d["budget"] - rt)
     fits = sum(1 for x in res if abs(x) < PACING_TOL_MS)
     vb = [sum(d["ctr"][c] for d in steady) for c in VB_COLS] if "vb1" in has else None
@@ -332,7 +332,7 @@ def print_pacing(rows):
         sp = st["split"]
         if sp:
             print("  %s: render split %s; wait split %s" % (
-                ctx, " ".join("%s %.2f" % (c[:-3], sp[c]) for c in ("resolve_ms", "ui_ms", "frame_end_ms") if c in sp),
+                ctx, " ".join("%s %.2f" % (c[:-3], sp[c]) for c in ("resolve_ms", "ui_ms", "frame_end_ms", "stereo_ms") if c in sp),
                 " ".join("%s %.2f" % (c[:-3], sp[c]) for c in ("vsync_ms", "gpuwait_ms") if c in sp)))
     for ctx in flagged:
         st = stats[ctx]

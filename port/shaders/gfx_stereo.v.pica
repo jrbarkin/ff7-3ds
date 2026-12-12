@@ -1,0 +1,33 @@
+; gfx_stereo.v.pica: gfx.v.pica plus the stereo eye shift (docs/stereo.md, Stage 5b). Only stereo frames bind it;
+; mono frames keep gfx.v.pica, so with the 3D slider at 0 the port runs exactly the old shader.
+; The vertex comes in as (x*w, y*w, z*w, w) in the game's 640x480 screen space. Before the projection, its screen x
+; moves by eye.x * clamp(K*(z/w - zc), -Dn, +Df) game pixels, with stereo = (K, -K*zc, -Dn, +Df) in top-screen
+; pixels and eye.x = -s for the left eye, +s for the right, 0 for flat (zero parallax) draws, where s is the slider
+; times the strength. One top-screen pixel is two game pixels, so the eyes end s*clamp(...) top-screen pixels apart.
+; projection is declared first, as in gfx.v.pica, so it gets the same registers (gfx_c3d.cpp checks).
+.fvec projection[4]
+.fvec stereo
+.fvec eye
+.constf cscale(0.00392156862, 0.00392156862, 0.00392156862, 0.00392156862)
+.out outpos position
+.out outtc texcoord0
+.out outclr color
+
+.proc main
+    rcp r0.x, v0.w
+    mul r0.x, v0.z, r0.x
+    mul r0.x, stereo.x, r0.x
+    add r0.x, stereo.y, r0.x
+    max r0.x, stereo.z, r0.x
+    min r0.x, stereo.w, r0.x
+    mul r0.x, eye.x, r0.x
+    mov r1, v0
+    mad r1.x, r0.x, v0.w, v0.x
+    dp4 outpos.x, projection[0], r1
+    dp4 outpos.y, projection[1], r1
+    dp4 outpos.z, projection[2], r1
+    dp4 outpos.w, projection[3], r1
+    mov outtc, v1
+    mul outclr, cscale, v2
+    end
+.end

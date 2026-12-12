@@ -262,6 +262,8 @@ longer owns. Azahar never hangs there, so:
 - `tools/scenarios/quit_title.json` quits from the title with START+SELECT and waits for `shutdown: complete`.
   `tools/exit_check.py RUN_DIR` passes only with that line and no assert line. A probe build with one deliberately
   unguarded C3D_FrameSync fails it.
+- `tools/scenarios/quit_battle.json` walks into the first battle, waits 8 s in it, quits with START+SELECT and waits for
+  `shutdown: complete` (with `Stereo=1` and the slider up, the quit lands in a stereo frame).
 - `tools/exit_check.py --static` fails if a port file calls one of those functions without including
   `gpu_guard.h`. It runs in `ci_selftests.py`.
 - `tools/scenarios/quit_menu.json` chooses Quit in the game's menu, which must log

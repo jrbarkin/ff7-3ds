@@ -335,7 +335,10 @@ class XInput:
 
 class AzaharRun:
     def __init__(self, threedsx, outdir, gdb_port=None, log_filter=None, validation=None,
-                 template=None, keep_profile=False, screen=(1280, 1024), save_files=None):
+                 template=None, keep_profile=False, screen=(1280, 1024), save_files=None, registry=None,
+                 qt_u32=None):
+        self.registry = list(registry or [])  # lines written to sdmc:/3ds/ff7-3ds/registry.txt before boot
+        self.qt_u32 = list(qt_u32 or [])      # (section, key, int) set in qt-config.ini as Azahar's integer variant
         self.threedsx = str(Path(threedsx).resolve())
         self.out = Path(outdir).resolve()
         self.out.mkdir(parents=True, exist_ok=True)
@@ -404,6 +407,7 @@ class AzaharRun:
                 ("Renderer", "bg_red", "1"), ("Renderer", "bg_green", "0"),
                 ("Renderer", "bg_blue", "1"),
                 ("Layout", "mono_render_option", variant_u32(0))]
+        sets += [(sec, key, variant_u32(val)) for sec, key, val in self.qt_u32]
         if self.gdb_port:
             sets += [("Debugging", "use_gdbstub", "true"),
                      ("Debugging", "gdbstub_port", variant_u32(self.gdb_port))]
@@ -444,6 +448,9 @@ class AzaharRun:
         for stale in (self.guest_log, self.emu_log):
             stale.unlink(missing_ok=True)
         self.installed_saves = self.install_saves()
+        if self.registry:  # the port's registry overlay (port/3ds/shell_registry.c), e.g. "1 4 Stereo 01000000"
+            reg = self.profile / "data/azahar-emu/sdmc/3ds/ff7-3ds/registry.txt"
+            reg.write_text("".join(l + "\n" for l in self.registry))
         self._write_config()
         self._start_xvfb(xvfb)
         env = dict(os.environ, HOME=str(self.profile), XDG_CONFIG_HOME=str(self.profile / "config"),
@@ -586,14 +593,14 @@ class AzaharRun:
         return str(dsts[-1] / name)
 
     def collect(self):
-        """Copy ff7.log, azahar_log.txt, texdump/, save/ and perf/ into the output folder."""
+        """Copy ff7.log, azahar_log.txt, texdump/, save/, perf/ and stereo/ into the output folder."""
         for src, dst in ((self.guest_log, "ff7.log"), (self.emu_log, "azahar_log.txt")):
             try:
                 shutil.copyfile(src, self.out / dst)
             except OSError as e:
                 print("collect: %s: %s" % (dst, e), file=sys.stderr)
         base = self.profile / "data/azahar-emu/sdmc/3ds/ff7-3ds"
-        for d in ("texdump", "save", "perf"):
+        for d in ("texdump", "save", "perf", "stereo"):
             if (base / d).is_dir():
                 shutil.copytree(base / d, self.out / d, dirs_exist_ok=True)
 
@@ -929,8 +936,15 @@ def cmd_run(a):
     if uses_state and a.gdb_backtrace is not None:
         raise SystemExit("state steps and --gdb-backtrace both need the single GDB stub client")
     port = free_port() if (a.gdb_backtrace is not None or uses_state) else None
+    qt_u32 = []
+    for spec in a.qt_u32 or []:
+        name, _, val = spec.partition("=")
+        sec, _, key = name.partition("/")
+        qt_u32.append((sec, key, int(val)))
+    report["registry"] = list(a.registry or [])
+    report["qt_u32"] = list(a.qt_u32 or [])
     with AzaharRun(a.threedsx, out, gdb_port=port, keep_profile=a.keep_profile,
-                   save_files=saves) as run:
+                   save_files=saves, registry=a.registry, qt_u32=qt_u32) as run:
         run.elf = REPO / a.elf
         report["display"] = run.display
         if saves:
@@ -1001,6 +1015,11 @@ def main(argv=None):
     r.add_argument("--save-file", action="append", metavar="PATH[=saveNN.ff7]",
                    help="install a save file (or a folder of *.ff7) into the run's sdmc save folder before "
                         "boot; repeatable; the scenario header's \"save_files\" does the same")
+    r.add_argument("--registry", action="append", metavar="LINE",
+                   help="a line of the run's sdmc:/3ds/ff7-3ds/registry.txt (port/3ds/shell_registry.c), e.g. "
+                        "\"1 4 Stereo 01000000\" (Graphics key, REG_DWORD 1); repeatable")
+    r.add_argument("--qt-u32", action="append", metavar="SECTION/KEY=N",
+                   help="set an integer qt-config.ini key, e.g. Layout/factor_3d=100 (the 3D slider); repeatable")
     r.set_defaults(fn=cmd_run)
     a = ap.parse_args(argv)
     return a.fn(a)
