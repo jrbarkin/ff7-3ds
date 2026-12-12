@@ -316,7 +316,7 @@ int plat_config_pace(void)
     LightLock_Lock(&g_lock);
     v = find_value(1, "Pace");
     if (v && v->type == REG_DWORD && v->size == 4) {
-        pace = v->data[0] | v->data[1] << 8 | v->data[2] << 16 | v->data[3] << 24;
+        pace = (int)((uint32_t)v->data[0] | (uint32_t)v->data[1] << 8 | (uint32_t)v->data[2] << 16 | (uint32_t)v->data[3] << 24);
     }
     LightLock_Unlock(&g_lock);
     return pace == 1;
@@ -330,7 +330,8 @@ int plat_config_dword(const char *name, int def)
     LightLock_Lock(&g_lock);
     v = find_value(1, name);
     if (v && v->type == REG_DWORD && v->size == 4) {
-        r = v->data[0] | v->data[1] << 8 | v->data[2] << 16 | v->data[3] << 24;
+        r = (int)((uint32_t)v->data[0] | (uint32_t)v->data[1] << 8 | (uint32_t)v->data[2] << 16 |
+                  (uint32_t)v->data[3] << 24); /* unsigned shifts: a top byte >= 0x80 is no longer undefined */
     }
     LightLock_Unlock(&g_lock);
     return r;
