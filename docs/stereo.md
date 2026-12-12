@@ -189,8 +189,12 @@ outline. The green is the base layer's own texels: a debug build that draws the 
 (`EXTRA_DEFS="-DPERF_DETAIL -DGFX_TRACE -DFIELD_BG_LAYER1_ONLY"`, which skips `Field_DrawBackgroundLayer2`) shows
 about 4,240 green pixels in each eye of that view, and every green pixel of the stereo dumps is green at the same
 pixel there. It is not the clear colour (fields clear to black or to (0, 12, 24), `ad_app.cpp`) and not a colour key
-(key texels are alpha 0 and alpha-tested out). The same picture in two frames and two builds says it is the field
-file's own art, hidden under layer 2, not uninitialised memory; which palette entry holds it was not decoded.
+(key texels are alpha 0 and alpha-tested out). Under the cut-outs the base layer is mostly pure black with patches of
+that green (the base-layer-only dump has about 30,000 game-area pixels at 6 or below per channel against about 6,000
+in mono), so the old strips were black as well as green: about 330 (L) and 170 (R) extra near-black pixels beside the
+green ones, which the luma halo metric missed. The fill below removes both. That the hidden pixels are the field
+file's art rather than filler texels that are never written is not proven; the same picture in two frames and two
+builds only rules out random memory, and which palette entry holds the green was not decoded.
 
 **Halo fill.** `Field_RenderModels` brackets the opaque background pages with `plat_gfx_stereo_fill(1)` and `(0)`
 (`platform.h`). In a stereo frame, each draw inside the bracket is drawn a second time just before itself: only its
