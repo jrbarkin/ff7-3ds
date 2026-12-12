@@ -415,9 +415,10 @@ void __cdecl Battle_FrameLimiterWait(struct GfxEngineContext *ctx)
     ReadTimestampCounter(&g_BattleFrameLimiterTimestamp);
     Sub64(&g_BattleFrameLimiterTimestamp, &g_BattleFrameLimiterLastTimestamp, &tickDelta);
     elapsed = CombineSplitValueToFloat(&tickDelta);
+    plat_frame_target((int)g_BattleFrameLimiterTargetTime, 0); /* PORT(pace): see platform.h */
     if (g_BattleFrameLimiterFlag == 0) {
         if (elapsed <= g_BattleFrameLimiterTargetTime) {
-            while (elapsed < g_BattleFrameLimiterTargetTime) {
+            while (!plat_frame_paced() && elapsed < g_BattleFrameLimiterTargetTime) { /* PORT(pace) */
                 ReadTimestampCounter(&g_BattleFrameLimiterTimestamp);
                 Sub64(&g_BattleFrameLimiterTimestamp, &g_BattleFrameLimiterLastTimestamp, &tickDelta);
                 elapsed = CombineSplitValueToFloat(&tickDelta);
@@ -427,9 +428,10 @@ void __cdecl Battle_FrameLimiterWait(struct GfxEngineContext *ctx)
         } else {
             g_BattleFrameLimiterCarryTime = elapsed - g_BattleFrameLimiterTargetTime;
             g_BattleFrameLimiterFlag = 1;
+            plat_frame_target((int)g_BattleFrameLimiterTargetTime, 1); /* PORT(pace): overran */
         }
     } else {
-        while (g_BattleFrameLimiterTargetTime - g_BattleFrameLimiterCarryTime > elapsed) {
+        while (!plat_frame_paced() && g_BattleFrameLimiterTargetTime - g_BattleFrameLimiterCarryTime > elapsed) { /* PORT(pace) */
             ReadTimestampCounter(&g_BattleFrameLimiterTimestamp);
             Sub64(&g_BattleFrameLimiterTimestamp, &g_BattleFrameLimiterLastTimestamp, &tickDelta);
             elapsed = CombineSplitValueToFloat(&tickDelta);

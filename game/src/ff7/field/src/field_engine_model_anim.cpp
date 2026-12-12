@@ -136,9 +136,10 @@ void __cdecl Field_ThrottleFrameRate(GfxEngineContext *unused)
     ReadTimestampCounter(&g_FieldTimestampDelta);
     Sub64(&g_FieldTimestampDelta, &g_FieldTimestampCounter, (struct Timestamp64 *)diff64);
     elapsed = CombineSplitValueToFloat((struct Timestamp64 *)diff64);
+    plat_frame_target((int)g_FieldFrameTimeDelta, 0); /* PORT(pace): see platform.h */
     if (g_FieldRenderActive == 0) {
         if (elapsed <= g_FieldFrameTimeDelta) {
-            while (elapsed < g_FieldFrameTimeDelta) {
+            while (!plat_frame_paced() && elapsed < g_FieldFrameTimeDelta) { /* PORT(pace) */
                 ReadTimestampCounter(&g_FieldTimestampDelta);
                 Sub64(&g_FieldTimestampDelta, &g_FieldTimestampCounter, (struct Timestamp64 *)diff64);
                 elapsed = CombineSplitValueToFloat((struct Timestamp64 *)diff64);
@@ -148,9 +149,10 @@ void __cdecl Field_ThrottleFrameRate(GfxEngineContext *unused)
         } else {
             g_FieldRenderTimeAccum = elapsed - g_FieldFrameTimeDelta;
             g_FieldRenderActive = 1;
+            plat_frame_target((int)g_FieldFrameTimeDelta, 1); /* PORT(pace): overran */
         }
     } else {
-        while (g_FieldFrameTimeDelta - g_FieldRenderTimeAccum > elapsed) {
+        while (!plat_frame_paced() && g_FieldFrameTimeDelta - g_FieldRenderTimeAccum > elapsed) { /* PORT(pace) */
             ReadTimestampCounter(&g_FieldTimestampDelta);
             Sub64(&g_FieldTimestampDelta, &g_FieldTimestampCounter, (struct Timestamp64 *)diff64);
             elapsed = CombineSplitValueToFloat((struct Timestamp64 *)diff64);
@@ -180,9 +182,10 @@ void __cdecl Field_ThrottleFrameRateCapped(GfxEngineContext *unused)
     ReadTimestampCounter(&g_FieldTimestampDelta);
     Sub64(&g_FieldTimestampDelta, &g_FieldTimestampCounter, (struct Timestamp64 *)diff64);
     elapsed = CombineSplitValueToFloat((struct Timestamp64 *)diff64);
+    plat_frame_target((int)g_FieldFrameTimeDelta, 0); /* PORT(pace): see platform.h */
     if (g_FieldRenderActive == 0) {
         if (elapsed <= g_FieldFrameTimeDelta) {
-            while (elapsed < g_FieldFrameTimeDelta) {
+            while (!plat_frame_paced() && elapsed < g_FieldFrameTimeDelta) { /* PORT(pace) */
                 ReadTimestampCounter(&g_FieldTimestampDelta);
                 Sub64(&g_FieldTimestampDelta, &g_FieldTimestampCounter, (struct Timestamp64 *)diff64);
                 elapsed = CombineSplitValueToFloat((struct Timestamp64 *)diff64);
@@ -192,10 +195,11 @@ void __cdecl Field_ThrottleFrameRateCapped(GfxEngineContext *unused)
         } else {
             g_FieldRenderTimeAccum = elapsed - g_FieldFrameTimeDelta;
             g_FieldRenderActive = 1;
+            plat_frame_target((int)g_FieldFrameTimeDelta, 1); /* PORT(pace): overran */
         }
     } else {
         if (g_FieldRenderTimeAccum - 2000000.0 <= g_FieldFrameTimeDelta) {
-            while (g_FieldFrameTimeDelta - g_FieldRenderTimeAccum > elapsed) {
+            while (!plat_frame_paced() && g_FieldFrameTimeDelta - g_FieldRenderTimeAccum > elapsed) { /* PORT(pace) */
                 ReadTimestampCounter(&g_FieldTimestampDelta);
                 Sub64(&g_FieldTimestampDelta, &g_FieldTimestampCounter, (struct Timestamp64 *)diff64);
                 elapsed = CombineSplitValueToFloat((struct Timestamp64 *)diff64);
@@ -205,6 +209,7 @@ void __cdecl Field_ThrottleFrameRateCapped(GfxEngineContext *unused)
         } else {
             g_FieldRenderTimeAccum = g_FieldRenderTimeAccum + elapsed - g_FieldFrameTimeDelta;
             g_FieldRenderActive = 1;
+            plat_frame_target((int)g_FieldFrameTimeDelta, 1); /* PORT(pace): overran (debt kept) */
         }
     }
 }

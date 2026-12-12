@@ -31,6 +31,13 @@ All notable changes to this project are documented here. The format follows
 
 ### Added
 
+- A second frame pacer to try, `pace=vblank`, off by default. Fields, battles and menus run at the speed the game
+  asks for (30, 15 and 60 fps, in whole screen refreshes) instead of slower: the game's own frame limiters used to
+  wait out their target and then the port waited for the next screen refresh on top. Press ZL+ZR+SELECT while
+  playing to switch between the two (`pace=game` is the old behaviour), or start in `pace=vblank` with the registry
+  line in [performance logging](docs/performance-logging.md#frame-pacing-stage-1-pacegamevblank). Each switch is
+  logged and marked in the performance log, so one session compares both. `tools/pacing_check.py` checks a run.
+
 - `tools/azahar-strict`: builds Azahar 2127.1 with a small patch that logs every misaligned access that would
   fault on the 3DS's CPU (`ALIGNFAULT pc=... addr=...`). The test harness uses it by default when it is built,
   and `tools/azahar_log_check.py` fails a run on such a line. It reproduces the alignment fault the alpha.2-era

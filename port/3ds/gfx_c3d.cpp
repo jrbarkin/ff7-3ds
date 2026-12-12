@@ -387,16 +387,162 @@ static void pipeline_state(void)
     g.haveLast = 0;
 }
 
+/* PORT(pace): one frame pacer, pace=game|vblank (docs/performance-logging.md "Frame pacing").
+ *
+ * pace=game is the port as it was: each game module's limiter busy-waits until its target has passed since its frame
+ * started, then the present runs outside that window and the next frame begin waits for a vblank (SYNCDRAW). Two
+ * pacers in series: frame = target + present, 36 ms fields and 71 ms battles on hardware instead of 33.3 and 66.7.
+ *
+ * pace=vblank: the limiters register their target (plat_frame_target) and skip their busy-wait, and gfxn_present
+ * waits before C3D_FrameEnd until the vblank counter reaches this frame's `due`, N = round(target / vblank) after the
+ * previous one: 2 for 30 fps fields, 4 for 15 fps battles, 1 for the 60 fps menu. The swap follows at the next
+ * vblank once the GPU is done, so each frame shows for N vblanks. A late frame doesn't wait, and one rule decides
+ * what follows it:
+ *   - the limiter saw no overrun: the time went after its window, where the decomp can't see it, so the grid stays
+ *     (due += N) and the next frame makes up the lost vblanks (less than one interval; later than that re-anchors);
+ *   - it saw an overrun: the decomp's own catch-up step compensates, so the grid re-anchors (due = now + N).
+ * A frame with no target (the battle swirl, whose limiter the original never reaches; boot logos; movies; the world
+ * map and minigames, not converted) keeps the vblank wait at frame begin, which is what paced it on a 60 Hz PC. The
+ * frame begin can only know the previous frame's target, so the first such frame after a paced one waits for one
+ * vblank at its present instead.
+ *
+ * The chord ZL+ZR+SELECT flips the mode between frames (logged, with a perf marker); the registry value "Pace"
+ * (plat_config_pace) sets the starting mode. The first switch to vblank times 30 vblanks; more than 5% off 16.71 ms
+ * logs it and stays on pace=game. Every wait checks plat_shutting_down() and is bounded. */
+#define PACE_CHORD (KEY_ZL | KEY_ZR | KEY_SELECT)
+#define PACE_MAX_N 6
+static struct {
+    int want, on;           /* requested (config, chord) and applied mode; applied only between frames */
+    int checked;            /* vblank self-check: 0 not run, 1 passed, -1 failed (stays on pace=game) */
+    uint32_t vbTicks;       /* measured vblank period in svcGetSystemTick ticks */
+    int target, overran;    /* this frame's registration */
+    int prevPaced, begin0;  /* the previous frame had a target; this frame began without SYNCDRAW */
+    int anchored;           /* due is on the grid of the frames before */
+    uint32_t due, lastVb;   /* vblank counter values: this frame's deadline, the previous submit */
+    uint32_t prevHeld;
+} pace;
+
+extern "C" void plat_frame_target(int ticks, int overran)
+{
+    if (ticks > 0)
+        pace.target = ticks;
+    pace.overran |= overran != 0;
+}
+
+extern "C" int plat_frame_paced(void)
+{
+    return pace.on;
+}
+
+/* Times 30 vblanks; 1 when the period is within 5% of 16.71 ms (the 3DS LCD runs at about 59.83 Hz). */
+static int pace_self_check(void)
+{
+    uint64_t t0, dt;
+    uint32_t c0, n, us;
+    int i;
+    if (plat_shutting_down())
+        return 0;
+    C3D_FrameSync(); /* start on a vblank */
+    t0 = svcGetSystemTick();
+    c0 = C3D_FrameCounter(0);
+    for (i = 0; i < 30 && !plat_shutting_down(); i++)
+        C3D_FrameSync();
+    dt = svcGetSystemTick() - t0;
+    n = C3D_FrameCounter(0) - c0;
+    if (plat_shutting_down() || n == 0)
+        return 0;
+    us = (uint32_t)(dt * 1000000u / SYSCLOCK_ARM11 / n);
+    pace.vbTicks = (uint32_t)(dt / n);
+    if (us < 15875u || us > 17546u) { /* 16710 us +- 5% */
+        plat_log("gfx: pace self-check: %lu vblanks in %lu us, %lu us each, more than 5%% off 16710: staying on pace=game",
+                 (unsigned long)n, (unsigned long)(dt * 1000000u / SYSCLOCK_ARM11), (unsigned long)us);
+        return -1;
+    }
+    plat_log("gfx: pace self-check: %lu vblanks, %lu us each: ok", (unsigned long)n, (unsigned long)us);
+    return 1;
+}
+
+/* After the swap is queued: read the chord, apply a requested change. */
+static void pace_between_frames(void)
+{
+    static int configRead;
+    if (!configRead) { /* the first present: the game has read its registry by now */
+        configRead = 1;
+        pace.want = plat_config_pace();
+        if (pace.want)
+            plat_log("gfx: pace=vblank (registry value Pace)");
+    }
+    uint32_t held = hidKeysHeld() & PACE_CHORD;
+    if (held == PACE_CHORD && pace.prevHeld != PACE_CHORD) {
+        pace.want = !pace.want;
+        plat_log("gfx: pace=%s (ZL+ZR+SELECT)", pace.want ? "vblank" : "game");
+        plat_perf_marker();
+    }
+    pace.prevHeld = held;
+    if (pace.want && !pace.on && pace.checked == 0)
+        pace.checked = pace_self_check();
+    if ((pace.want && pace.checked == 1) != pace.on) {
+        pace.on = !pace.on;
+        pace.anchored = 0;
+        pace.prevPaced = 0;
+        pace.target = pace.overran = 0;
+    }
+}
+
+/* In gfxn_present, before C3D_FrameEnd (pace=vblank only). */
+static void pace_wait(void)
+{
+    int target = pace.target, overran = pace.overran, syncs = 0;
+    uint32_t n, next;
+    int32_t late;
+    pace.target = pace.overran = 0;
+    if (target > 0) {
+        n = ((uint32_t)target + pace.vbTicks / 2) / pace.vbTicks;
+        n = n < 1 ? 1 : n > PACE_MAX_N ? PACE_MAX_N : n;
+        if (!pace.anchored)
+            pace.due = pace.lastVb + n;
+    } else if (pace.begin0) {
+        n = 1; /* no limiter, and the frame begin didn't wait for a vblank: the old SYNCDRAW pacing */
+        pace.due = pace.lastVb + 1;
+    } else {
+        pace.anchored = pace.prevPaced = 0; /* no limiter: the frame begin already waited (SYNCDRAW) */
+        return;
+    }
+    plat_perf_phase_begin(PLAT_PERF_WAIT);
+    {
+        PERF_SCOPE(PLAT_PERF_VSYNC);
+        while ((int32_t)(C3D_FrameCounter(0) - pace.due) < 0 && syncs < (int)n + 2 && !plat_shutting_down()) {
+            C3D_FrameSync();
+            syncs++;
+        }
+    }
+    plat_perf_phase_end(PLAT_PERF_WAIT);
+    if (target <= 0) {
+        pace.anchored = pace.prevPaced = 0;
+        return;
+    }
+    late = (int32_t)(C3D_FrameCounter(0) - pace.due);
+    if (late <= 0)
+        next = pace.due + n; /* on time */
+    else if (overran || !pace.anchored || late >= (int32_t)n)
+        next = C3D_FrameCounter(0) + n; /* re-anchor */
+    else
+        next = pace.due + n; /* keep the grid: the next frame makes up `late` vblanks */
+    pace.due = next;
+    pace.anchored = pace.prevPaced = 1;
+}
+
 void gfxn_frame_begin(void)
 {
     if (plat_shutting_down()) return;
     if (!g.ready || g.inFrame)
         return;
     plat_perf_phase_begin(PLAT_PERF_WAIT); /* blocks until the GPU and vblank allow a new frame */
+    pace.begin0 = pace.on && pace.prevPaced; /* pace=vblank after a paced frame: the present waits instead */
 #ifdef PERF_DETAIL
     /* What C3D_FRAME_SYNCDRAW does (citro3d renderqueue.c C3D_FrameBegin): C3D_FrameSync, then the GPU-queue wait.
      * Timed apart as vsync and gpuwait; release keeps the single call. */
-    {
+    if (!pace.begin0) {
         PERF_SCOPE(PLAT_PERF_VSYNC);
         C3D_FrameSync();
     }
@@ -406,7 +552,7 @@ void gfxn_frame_begin(void)
     }
     PERF_COUNT(PLAT_CTR_GPU_US, (uint32_t)(C3D_GetDrawingTime() * 1000.0f)); /* the previous frame's GPU time */
 #else
-    C3D_FrameBegin(C3D_FRAME_SYNCDRAW);
+    C3D_FrameBegin(pace.begin0 ? 0 : C3D_FRAME_SYNCDRAW); /* flag 0 still waits for the previous frame's GPU queue */
 #endif
     plat_perf_phase_end(PLAT_PERF_WAIT);
     free_doomed(); /* the previous frame's draw has finished */
@@ -571,6 +717,9 @@ void gfxn_present(void)
         PERF_SCOPE(PLAT_PERF_UI);
         plat_ui_frame(g.bottom); /* last draw of the frame; gfxn_frame_begin restores top-screen state */
     }
+    if (pace.on)
+        pace_wait();
+    pace.lastVb = C3D_FrameCounter(0);
     {
         PERF_SCOPE(PLAT_PERF_FRAMEEND);
         C3D_FrameEnd(0);
@@ -589,6 +738,7 @@ void gfxn_present(void)
         lastVb = vb ? vb : 1;
     }
 #endif
+    pace_between_frames();
     plat_perf_phase_end(PLAT_PERF_RENDER);
 }
 

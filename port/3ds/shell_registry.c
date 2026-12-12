@@ -304,3 +304,20 @@ long shell_reg_close(HKEY key)
     (void)key;
     return 0;
 }
+
+/* PORT(pace): the frame pacer's starting mode (gfx_c3d.cpp, docs/performance-logging.md "Frame pacing"). Not a game
+ * value and not in the defaults, so registry.txt holds it only when the player adds the line "1 4 Pace 01000000"
+ * (Graphics key, REG_DWORD 1 = pace=vblank). Absent or 0: pace=game. */
+int plat_config_pace(void)
+{
+    RegValue *v;
+    int pace = 0;
+    ensure_loaded();
+    LightLock_Lock(&g_lock);
+    v = find_value(1, "Pace");
+    if (v && v->type == REG_DWORD && v->size == 4) {
+        pace = v->data[0] | v->data[1] << 8 | v->data[2] << 16 | v->data[3] << 24;
+    }
+    LightLock_Unlock(&g_lock);
+    return pace == 1;
+}
