@@ -3,7 +3,7 @@
 
 Looks for: absolute home paths, the owner's username and machine names, email addresses,
 secrets and tokens, Steam account data, retail game data file types and binaries. The only binary files
-allowed are docs/media/*.png pictures under 300 KB (the README's emulator captures and art).
+allowed are docs/media/*.png and *.gif pictures under 300 KB (the README's emulator captures and art).
 Prints one line per finding and exits 1 if there is any, 0 otherwise.
 
     python3 tools/publication_scan.py            # scan `git ls-files`
@@ -29,6 +29,7 @@ MAX_ANY_BYTES = 2 * 1024 * 1024      # any tracked file above this is a finding
 MEDIA_DIR = "docs/media/"
 MAX_MEDIA_BYTES = 300 * 1024
 PNG_MAGIC = b"\x89PNG\r\n\x1a\n"
+GIF_MAGICS = (b"GIF87a", b"GIF89a")
 
 # Retail game data and proprietary build inputs, matched case-insensitively on the extension.
 RETAIL_EXT = {".lgp", ".flevel", ".iso", ".bin", ".cue", ".img", ".dat", ".exe", ".dll", ".sys",
@@ -97,12 +98,16 @@ def scan_tree(root):
             data = f.read()
         binary = b"\0" in data[:8192]
         in_media = rel.startswith(MEDIA_DIR)
-        if in_media or rel.lower().endswith(".png") or data.startswith(PNG_MAGIC):
-            # docs/media/*.png under 300 KB is the one allowed kind of binary; a picture anywhere else is not.
-            if not (in_media and rel.endswith(".png") and "/" not in rel[len(MEDIA_DIR):]):
-                findings.append(f"{rel}: only docs/media/*.png pictures are allowed")
-            elif not data.startswith(PNG_MAGIC):
+        pic = rel.lower().endswith((".png", ".gif")) or data.startswith(PNG_MAGIC) or data.startswith(GIF_MAGICS)
+        if in_media or pic:
+            # docs/media/*.png and *.gif under 300 KB are the one allowed kind of binary; a picture anywhere else is not.
+            ext = rel.lower()[-4:]
+            if not (in_media and ext in (".png", ".gif") and "/" not in rel[len(MEDIA_DIR):]):
+                findings.append(f"{rel}: only docs/media/*.png and *.gif pictures are allowed")
+            elif ext == ".png" and not data.startswith(PNG_MAGIC):
                 findings.append(f"{rel}: not a PNG file")
+            elif ext == ".gif" and not data.startswith(GIF_MAGICS):
+                findings.append(f"{rel}: not a GIF file")
             elif size > MAX_MEDIA_BYTES:
                 findings.append(f"{rel}: picture over {MAX_MEDIA_BYTES} bytes ({size})")
             continue  # a picture is not scanned as text
@@ -111,7 +116,7 @@ def scan_tree(root):
         elif binary and size > MAX_BINARY_BYTES:
             findings.append(f"{rel}: large binary ({size} bytes)")
         elif binary:
-            findings.append(f"{rel}: binary file (only docs/media/*.png is allowed)")
+            findings.append(f"{rel}: binary file (only docs/media/*.png and *.gif is allowed)")
         if not binary:
             scan_text(rel, data.decode("utf-8", "replace"), findings)
         else:
@@ -165,19 +170,23 @@ def self_test():
                 f.write(PNG_MAGIC + b"\0" * size)
         with open(os.path.join(d, "docs", "media", "x.gif"), "wb") as f:
             f.write(b"GIF89a\0")
+        with open(os.path.join(d, "docs", "media", "huge.gif"), "wb") as f:
+            f.write(b"GIF89a" + b"\0" * MAX_MEDIA_BYTES)
+        with open(os.path.join(d, "stray.gif"), "wb") as f:
+            f.write(b"GIF89a\0")
         with open(os.path.join(d, "stray.png"), "wb") as f:
             f.write(PNG_MAGIC + b"\0" * 10)
         git("add", "-A")
         found = "\n".join(scan_tree(d))
         want = ["home path", "email address", "secret or token", "machine name",
                 "retail or proprietary", "large binary", "small.o: binary file",
-                "huge.png: picture over", "x.gif: only docs/media", "stray.png: only docs/media"]
+                "huge.png: picture over", "huge.gif: picture over", "stray.png: only docs/media", "stray.gif: only docs/media"]
         missing = [k for k in want if k not in found]
         if missing:
             print("self-test FAILED, missing:", missing)
             return 1
-        if "ok.png" in found:
-            print("self-test FAILED: a small docs/media PNG was flagged")
+        if "ok.png" in found or "x.gif" in found:
+            print("self-test FAILED: a small docs/media PNG or GIF was flagged")
             return 1
     print("self-test ok")
     return 0
