@@ -6,99 +6,78 @@ All notable changes to this project are documented here. The format follows
 
 ## [Unreleased]
 
-### Fixed
+## [0.1.0-alpha.4] - 2026-12-12 - Full speed and 3D battles
 
-- Pressing HOME while the music was starting (entering a battle, or a new field track) could crash the HOME Menu
-  itself; this happened twice on a New 3DS. The likely cause, not yet confirmed on a console: the music decoder kept
-  making DSP service calls while the HOME Menu took over the sound hardware. The game's sound threads now park while
-  the DSP sleeps and resume once the game is back, and while it sleeps every sound-buffer flush goes through the
-  kernel instead of a system service. `ff7.log` records each suspend and how many DSP service calls the game made
-  during it (0 in the emulator's simulated HOME press, 8 before the fix).
-- Movies no longer drop frames in Azahar. Each movie frame's texture upload took 43.8 emulated ms; it now takes
-  2.1 ms, because the frame's RGB565 pixels go straight into the texture's tiled layout instead of through a
-  32-bit copy. The opening movie skipped 141 of its frames before and skips none now. This also leaves room for
-  movies on an Old 3DS.
-- Quitting with HOME then Close froze the console, leaving the HOME Menu stuck on the game's banner. After the main
-  loop ends, the game no longer waits on the GPU, which it no longer owns.
-- The bottom screen no longer flashes its title panel ("Opening") during the swirl into a battle and the battle load.
-- Menu > Quit opens the HOME Menu, like the HOME button; close the game there. It used to ask the PC's
-  "return to Windows?" question, which froze the console (no button, HOME included, did anything).
-- A crash risk on hardware when opening the battle Magic menu, and two more in the snowboard, submarine and
-  highway minigames. Some files declared a function with a `float` parameter where its definition has an `int`.
-  That is harmless on x86, but on the 3DS it shifts every later argument, so the function read its data from stale
-  stack.
-- Battle animation data decodes with the PC's shift semantics (x86 masks the shift count; ARM does not).
-- The "M" in battle messages such as "Machine Gun" no longer touches the next letter.
+Played on a New 3DS from boot through the first reactor, including its boss. The game now runs at its own speed,
+movies play smoothly, battles have stereo 3D, and the HOME button and quitting work.
 
 ### Changed
 
-- The bottom-screen windows use the game's own window colours and shading.
-- The bottom-screen UI draws with the game's own menu font, text colours, window frames, hand cursor and gauges, read
-  at run time from the player's game data, and it falls back to the system font if they can't be read. As in the PC
+- **The game runs at its own speed.** Fields at 30 fps, battles at 15 and menus at 60, the rates the game itself
+  asks for, measured on a New 3DS (they were 27.8, 14.1 and 49.9). The game's logic is tied to the frame, so before
+  this the whole game, walking, the ATB, animations and scenes, ran 6-17% slow. Every frame is now shown for the
+  same time (in battle 72% of frames were before), so movement is also smoother. The game's own frame limiter and
+  the port's wait for the screen used to add up; there is now one pacer, locked to the screen refresh.
+  ZL+ZR+SELECT switches to the old pacing while playing, for comparison, and the registry line `1 4 Pace 00000000`
+  starts in it ([performance logging](docs/performance-logging.md#frame-pacing-stage-1-pacegamevblank)).
+- **Movies play smoothly.** Each movie frame's upload to the GPU took about 19 ms on a New 3DS; it now takes 2 ms,
+  because the frame's pixels go straight into the texture's tiled layout. The opening movie plays without a single
+  late or skipped frame.
+- The bottom-screen UI draws with the game's own menu font, text colours, window colours and shading, frames, hand
+  cursor and gauges, read at run time from the player's game data (with the system font as a fallback). As in the PC
   game, HP and MP show current/max with a thin underline gauge, and the limit is a boxed gauge that blinks when full.
-  Panels use the game's text inset, text is never squeezed, and M, W, m and w no longer crowd the next letter.
+- A new HOME Menu icon and banner: FF7's own blue window gradient with plain white text. If the icon looks unchanged
+  after installing over an older version, delete the title in FBI and install again (the HOME Menu caches icons).
 - The builder copies only the archives the game reads, so the SD data is about 0.55 GB smaller.
 
 ### Added
 
-- A PC 3D viewer for stereo scenes (docs/stereo.md "PC 3D viewer"). A trace build with `SceneDump` saves a stereo
-  frame's scene (every draw with the depth its eye shift used, the walkmesh and the textures) next to the stereo
-  dumps, and `tools/scene_viewer.py` turns it into one HTML page with an orbit view, anaglyph, side by side and a
-  depth map, where the depth the game data has and our extrapolations are separate layers, plus PNG previews. The
-  eyes it renders from a capture match the console's own to within 0.4 levels per channel in fields and 2.3 in a
-  battle. The output holds game art and stays outside the repository.
-- Stereo 3D groundwork (Stage 5a), off by default: with the registry value `Stereo` set to 1 and the 3D slider up,
-  battles draw a second, right-eye image. Both eyes are still identical (no depth yet). This stage checks that the
-  second eye is drawn correctly and measures its cost before depth is added. With the slider at 0, or stereo off,
-  frames are drawn exactly as before. The settings, the counters and the checks are in [stereo 3D](docs/stereo.md).
-  `tools/azahar_run.py` gained `--registry` and `--qt-u32` (the 3D slider is `Layout/factor_3d`) for such runs.
-  A stereo frame whose second eye might not fit in the GPU command buffer is drawn in mono instead of crashing
-  (the command buffer guard, with its own counter), and `tools/scenarios/quit_battle.json` quits in the middle of a
-  battle.
-- Stereo 3D is on by default in battles: raise the 3D slider (registry `Stereo` 0 turns it off). Fields stay off
-  unless `StereoField` is 1.
-- Stereo 3D depth in battles (Stage 5b), still off by default: with `Stereo` set to 1, the battle scene now has
-  depth, from 4 px in front of the screen to 8 px behind it at full slider. The 3D slider scales the depth, and the
-  new `StereoStrength` setting (low, normal, high) scales it again. The battle UI, the banner, fades, flashes,
-  screen-wide effects and damage numbers stay at the screen plane, the same in both eyes. With the slider at 0, or
-  stereo off, the port draws exactly as before, with the old shader. `StereoDebug=2` draws only that flat layer, for
-  checks. `tools/stereo_check.py` now block-matches each probe's disparity against the one expected from its depth,
-  and checks that the UI band is the same in both eyes. `tools/azahar_run.py` copies the stereo dumps into the run
-  folder. See [stereo 3D](docs/stereo.md).
-- Stereo 3D depth in fields (Stage 5c), off by default: with `Stereo` and `StereoField` set to 1, each background
-  tile moves by the depth the field file already gives it. The painted backdrop, with the floor, sits a few pixels
-  behind the screen, front props sit at the screen plane, and characters stand in between. The hand cursor, fades
-  and message windows stay flat. Where a cut-out prop moves apart from the backdrop behind it, the uncovered strip
-  shows the prop's own pixels: the backdrop paints pure green under the train in the first reactor field, which
-  showed as thin green lines. `tools/stereo_check.py` gains a halo measure, in colour and in both directions, and
-  checks battle and field dumps apart. See [stereo 3D](docs/stereo.md#fields-stage-5c).
-- Field stereo: the floor now has depth. Each field's walkmesh (its walkable floor, stored as 3D triangles) gives
-  the painted floor its parallax, so characters stand on it instead of floating in front of it. Sorting doesn't
-  change, and mono frames are untouched. The painted floor below the walkable part continues the walkmesh's plane
-  down each screen column, so it never sits behind the floor beyond it; floor painted on sorted tiles, walls and
-  props keep their old depth. A scroll reuses the projected floor, and its memory is taken only when field stereo
-  is on. Off with `StereoFloor=0`. `tools/stereo_check.py --min-feet` measures each character's lowest drawn
-  pixels against the floor at the same rows beside them, and it fails a floor inversion. See
-  [stereo 3D](docs/stereo.md#fields-stage-5c).
+- **Stereo 3D in battles.** Raise the 3D slider: the battle scene gets depth, from a little in front of the screen to
+  a little behind it, while the menus, HP, damage numbers, the banner and fades stay flat on the screen surface. With
+  the slider down (or on a 2DS) the game draws exactly as before, at no extra cost. The registry value
+  `StereoStrength` (1 low, 2 normal, 3 high) scales the depth, and `Stereo` 0 turns it off. See
+  [stereo 3D](docs/stereo.md).
+- Stereo 3D in fields, experimental and off by default (registry `StereoField` 1). Characters, cut-out props and the
+  walkable floor get depth from the field's own data, but the painted backgrounds have no depth of their own, so
+  seams show where they meet. It stays off until that is solved ([stereo 3D](docs/stereo.md#fields-stage-5c)).
 
-- A second frame pacer, `pace=vblank`, now the default (after a hardware A/B on a New 3DS: battles 14.07 -> 14.96 fps,
-  every frame shown for the same time). Fields, battles and menus run at the speed the game
-  asks for (30, 15 and 60 fps, in whole screen refreshes) instead of slower: the game's own frame limiters used to
-  wait out their target and then the port waited for the next screen refresh on top. Press ZL+ZR+SELECT while
-  playing to switch between the two (`pace=game` is the old behaviour), or start in `pace=game` with the registry
-  line in [performance logging](docs/performance-logging.md#frame-pacing-stage-1-pacegamevblank). Each switch is
-  logged and marked in the performance log, so one session compares both. `tools/pacing_check.py` checks a run.
+### Fixed
 
-- `tools/azahar-strict`: builds Azahar 2127.1 with a small patch that logs every misaligned access that would
-  fault on the 3DS's CPU (`ALIGNFAULT pc=... addr=...`). The test harness uses it by default when it is built,
-  and `tools/azahar_log_check.py` fails a run on such a line. It reproduces the alignment fault the alpha.2-era
-  build hit on a New 3DS.
-- `tools/detector_fixtures.py`: builds that crashed a real 3DS are kept as fixtures (including the Braver crash),
-  and each detector must still flag its crash.
-- `tools/proto_abi_check.py`, run in CI: declarations that disagree in the ARM calling convention.
-- `SEMCHECK=1` build and `tools/semcheck_report.py`: float-to-int, shift and division-by-zero sites whose result
-  differs between x86 and ARM. Every build logs divisions by zero.
-- Test scenarios can write game state (`write_state`), save the game (`capture_save`) and start from save files.
+- Pressing HOME during a battle, or as a field's music started, could crash the HOME Menu itself. The game's sound
+  threads now pause while the HOME Menu owns the sound hardware and resume after it; on a New 3DS, repeated HOME
+  presses during battles no longer crash, and the music resumes cleanly. `ff7.log` records each suspend.
+- Quitting with HOME then Close froze the console, leaving the HOME Menu stuck on the game's banner.
+- Menu > Quit froze the console on the PC's "return to Windows?" question (no button worked, HOME included). Quit
+  now opens the HOME Menu, like the HOME button; close the game there.
+- The bottom screen no longer flashes its title panel ("Opening") during the swirl into a battle.
+- A crash risk when opening the battle Magic menu, and two more in the snowboard, submarine and highway minigames:
+  some files declared a function with a `float` parameter where its definition has an `int`, harmless on x86 but
+  on the 3DS every later argument was read from the wrong place.
+- Battle animation data decodes with the PC's shift semantics (x86 masks the shift count; ARM does not).
+- The "M" in battle messages such as "Machine Gun" no longer touches the next letter.
+
+### For developers
+
+- Tests and detectors for the bug classes the console found: `tools/azahar-strict` (an Azahar build that logs every
+  misaligned access the 3DS's CPU would fault on; the harness uses it by default), `tools/proto_abi_check.py`
+  (declarations that disagree in the ARM calling convention, in CI), `SEMCHECK=1` with
+  `tools/semcheck_report.py` (float-to-int, shift and division sites whose result differs between x86 and ARM),
+  and `tools/detector_fixtures.py` (builds that crashed a real 3DS, each detector must still flag its crash).
+- Frame-time measurement: `-DPERF_DETAIL` splits each frame into the game's logic, its limiter's wait, the
+  Direct3D translation, the driver, the GPU and the end-of-frame work; `tools/perf_report.py` adds a pacing table
+  and a double-pacer detector, and `tools/pacing_check.py` checks a run's frame rates and game speed.
+- Hardware sessions: `tools/hw_ftp.py` pushes builds to a 3DS running ftpd and pulls the log, the performance
+  session and new crash dumps; `tools/luma_dump.py` decodes a Luma3DS crash dump and says whether the crashed
+  process is the game or a system process; `tools/cia_info.py` checks a CIA's header.
+- `make O3DS_TEST=1 cia` builds a CIA that runs a New 3DS in its Old 3DS mode (268 MHz, no L2 cache, the Old 3DS
+  memory layout) under its own title, the only Old 3DS test without an Old 3DS. The Old 3DS stays untested.
+- Stereo: `tools/stereo_check.py` (both eyes identical at zero depth, depth probes, the UI band, halos, feet on the
+  floor), and a PC 3D viewer: a debug build saves a stereo frame's scene and `tools/scene_viewer.py` turns it into a
+  local HTML page (orbit view, anaglyph, side by side, a depth map by source). Its output holds game art and stays
+  outside the repository.
+- Test scenarios can write game state (`write_state`), save the game (`capture_save`) and start from save files;
+  `tools/azahar_run.py` gained `--registry` and `--qt-u32`, and fails any run whose log has an `ASSERT FAILED`
+  line.
 
 ## [0.1.0-alpha.3] - 2026-12-06 - First hardware fixes
 
@@ -200,7 +179,8 @@ console**. Releases ship the program and the builder, never game data.
 - The port has not had a human line-by-line code review (see the README's AI disclosure). See
   [docs/backlog.md](docs/backlog.md).
 
-[Unreleased]: https://github.com/jrbarkin/ff7-3ds/compare/v0.1.0-alpha.3...HEAD
+[Unreleased]: https://github.com/jrbarkin/ff7-3ds/compare/v0.1.0-alpha.4...HEAD
+[0.1.0-alpha.4]: https://github.com/jrbarkin/ff7-3ds/compare/v0.1.0-alpha.3...v0.1.0-alpha.4
 [0.1.0-alpha.3]: https://github.com/jrbarkin/ff7-3ds/releases/tag/v0.1.0-alpha.3
 [0.1.0-alpha.2]: https://github.com/jrbarkin/ff7-3ds/releases/tag/v0.1.0-alpha.2
 [0.1.0-alpha.1]: https://github.com/jrbarkin/ff7-3ds/releases/tag/v0.1.0-alpha.1
