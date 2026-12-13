@@ -5,15 +5,16 @@
     tools/readme_gifs.py build RUNDIR         build docs/media/clip-*.gif from a recorded run (no emulator needed)
 
 `record` drives the same harness as tools/readme_media.py capture (tools/azahar_run.py) and grabs the top screen
-with XGetImage on the harness's Xvfb display at the rate of each `clip_start` step (30 Hz; the game runs fields at
+with XGetImage on the harness's Xvfb display at the rate of each `clip_start` step (60 Hz, twice the field's rate; the game runs fields at
 30 fps, battles and movies at 15). A clip with a "marker" is cut around the first appearance of that ff7.log line.
 Every grab is stamped with the run clock, and `clips.json` records the stamps and the measured rate. Nothing
 else may run in the emulator meanwhile, or the capture is not at real speed.
 
-`build` resamples each clip on its stamps to the GIF rate, keeps the top screen at its native 400x240, and
-encodes with ffmpeg (palettegen/paletteuse, frame differencing), choosing the best frame rate/length that stays
-under 300 KB (the tools/publication_scan.py cap). The 30 fps field clip drops to every 2nd frame (15 fps) if
-needed; the log says which. Only emulator captures of the port are committed, never game asset files.
+`build` keeps one grab per game frame (consecutive identical grabs dropped), places them on the game's own 1/rate
+grid by their stamps, keeps the top screen at its native 400x240, and encodes with ffmpeg (palettegen/paletteuse,
+frame differencing), then sets every frame delay to the exact cadence (15 fps: 70/60/70 ms; 30 fps: 30/30/40 ms).
+It takes the longest of 3, 2.5 and 2 s that stays under 300 KB (the tools/publication_scan.py cap); the rate is
+never lowered. Only emulator captures of the port are committed, never game asset files.
 """
 import argparse
 import ctypes as C
@@ -139,44 +140,70 @@ def record(outdir):
 
 
 
-def build_one(rundir, name, info, out, log):
+def game_frames(files, stamps, native):
+    """One image per game frame: drop consecutive identical grabs (the grab rate is a multiple of the game's), place
+    each remaining grab on the 1/native grid by its run-clock stamp, and hold the previous image in an empty slot.
+    Returns (list of PNG paths per slot, distinct game frames seen)."""
     from PIL import Image
+    t0, slots, last, distinct = None, {}, None, 0
+    for f, t in zip(files, stamps):
+        data = Image.open(f).convert("RGB").tobytes()
+        if data == last:
+            continue
+        last = data
+        if t0 is None:
+            t0 = t
+        slots[int(round((t - t0) * native))] = f
+        distinct += 1
+    out, cur = [], None
+    for k in range(max(slots) + 1):
+        cur = slots.get(k, cur)
+        out.append(cur)
+    return out, distinct
+
+
+def set_delays(path, native):
+    """Rewrite every frame delay of a GIF to the game's exact cadence: 10 ms units, error-diffused, so 15 fps gives
+    70/60/70 ms (mean 66.7) and 30 fps gives 30/30/40 ms (mean 33.3)."""
+    b = bytearray(Path(path).read_bytes())
+    k, prev, i = 0, 0, 0
+    while True:
+        i = b.find(b"\x21\xf9\x04", i)
+        if i < 0:
+            break
+        cum = int(round(100.0 * (k + 1) / native))
+        b[i + 4:i + 6] = (cum - prev).to_bytes(2, "little")
+        prev, k, i = cum, k + 1, i + 8
+    Path(path).write_bytes(bytes(b))
+    return k
+
+
+def build_one(rundir, name, info, out, log):
     secs, native = CLIPS[name]
     src = Path(rundir) / "clips" / name
     files = sorted(src.glob("*.png"))
-    stamps = info["stamps"]
-    t0 = stamps[0]
-    best = None
-    # candidates: native rate, then half rate, over decreasing lengths
-    rates = [native] + ([native // 2] if native >= 30 else [])
-    for fps in rates:
-        for length in (3.0, 2.5, 2.0):
-            n = int(length * fps)
-            tmp = Path(tempfile.mkdtemp(prefix="gif-"))
-            try:
-                names = []
-                for k in range(n):
-                    tt = t0 + k / fps
-                    i = max(j for j, s in enumerate(stamps) if s <= tt + 1e-6)
-                    dst = tmp / ("%04d.png" % k)
-                    shutil.copy(files[i], dst)
-                    names.append(dst.name)
-                if stamps[-1] - t0 < (n - 1) / fps:
-                    break
-                lst = tmp / "list.txt"
-                lst.write_text("".join(f"file '{x}'\nduration {1.0 / fps:.6f}\n" for x in names))
-                for colors in (128, 96, 64):
-                    vf = ("split[a][b];[a]palettegen=stats_mode=diff:max_colors=%d[p];"
-                          "[b][p]paletteuse=dither=none:diff_mode=rectangle" % colors)
-                    subprocess.run(["ffmpeg", "-v", "error", "-y", "-f", "concat", "-safe", "0", "-i", str(lst),
-                                    "-vf", vf, "-loop", "0", str(out)], check=True)
-                    size = os.path.getsize(out)
-                    if size < MAX_BYTES:
-                        how = "every 2nd frame of the 30 fps game" if fps < native else "the game's own rate"
-                        log(f"{name}: {length:g} s at {fps} fps ({how}), {colors} colours, {size} bytes")
-                        return {"path": str(out), "bytes": size, "seconds": length, "fps": fps}
-            finally:
-                shutil.rmtree(tmp, ignore_errors=True)
+    slots, distinct = game_frames(files, info["stamps"], native)
+    for length in (3.0, 2.5, 2.0):
+        n = int(length * native)
+        if len(slots) < n:
+            continue
+        tmp = Path(tempfile.mkdtemp(prefix="gif-"))
+        try:
+            for k in range(n):
+                shutil.copy(slots[k], tmp / ("%04d.png" % k))
+            for colors in (128, 96, 64):
+                vf = ("split[a][b];[a]palettegen=stats_mode=diff:max_colors=%d[p];"
+                      "[b][p]paletteuse=dither=none:diff_mode=rectangle" % colors)
+                subprocess.run(["ffmpeg", "-v", "error", "-y", "-framerate", str(native), "-i", str(tmp / "%04d.png"),
+                                "-vf", vf, "-fps_mode", "passthrough", "-loop", "0", str(out)], check=True)
+                frames = set_delays(out, native)
+                size = os.path.getsize(out)
+                if frames == n and size < MAX_BYTES:
+                    log(f"{name}: {length:g} s at {native} fps, {colors} colours, {size} bytes, "
+                        f"{distinct} distinct grabs in the capture")
+                    return {"path": str(out), "bytes": size, "seconds": length, "fps": native}
+        finally:
+            shutil.rmtree(tmp, ignore_errors=True)
     log(f"{name}: does not fit under {MAX_BYTES} bytes at any option")
     return None
 

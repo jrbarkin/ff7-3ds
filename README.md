@@ -69,8 +69,8 @@ game's code, with its behaviour and its bugs. The architecture is in [docs/archi
 ## Screenshots
 
 Recorded in the Azahar emulator, from this port running with the game data prepared from the author's own Steam
-copy. The clips show the top screen at full speed (the game's own rates: fields 30 fps, battles and movies 15 fps;
-the movie clip is 2 s so it fits the repository's 300 KB file cap); real-hardware footage may follow. The stills are
+copy. The clips show the top screen at full speed (the game's own rates: fields 30 fps, battles and movies 15 fps);
+real-hardware footage may follow. The stills are
 captures from the same run. Regenerate with [`tools/readme_gifs.py`](tools/readme_gifs.py) and
 [`tools/readme_media.py`](tools/readme_media.py).
 
@@ -85,7 +85,7 @@ captures from the same run. Regenerate with [`tools/readme_gifs.py`](tools/readm
   </tr>
   <tr>
     <td align="center"><img src="docs/media/3ds-field-ui.png" alt="Back on the field, the bottom screen shows the party and items" width="400"><br><sub>Back on the field: the companion UI shows the party and items</sub></td>
-    <td align="center"><img src="docs/media/3ds-swirl.png" alt="The swirl transition into battle" width="400"><br><sub>The swirl transition into battle (still: as a GIF it is over the 300 KB cap)</sub></td>
+    <td align="center"><img src="docs/media/3ds-swirl.png" alt="The swirl transition into battle" width="400"><br><sub>The swirl transition into battle</sub></td>
   </tr>
 </table>
 
