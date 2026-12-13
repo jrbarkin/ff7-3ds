@@ -3,9 +3,10 @@
 
     tools/make_banner.py OUTDIR      writes OUTDIR/banner.png (256x128), icon.png (48x48), banner.wav
 
-The picture is the text FF7-3DS in a built-in 5x7 pixel font (so the output does not depend on installed fonts
-and is the same on every machine) over a dusk gradient, with a green ring and a wireframe cube. The sound is a
-short rising three-note chime. Only Pillow and the standard library are used. tools/readme_media.py imports
+The picture is the game's own window gradient (a four-corner blend of the default window colours, from the
+decomp's g_FieldWindowColours) with plain white text in a built-in 5x7 pixel font (so the output does not depend
+on installed fonts and is the same on every machine): FFVII and 3DS on the banner, FF7 on the icon. There is no
+logo, ring, cube or game artwork. The sound is a short rising three-note chime. Only Pillow and the standard library are used. tools/readme_media.py imports
 draw_banner() for the README banner. The approach (a generated banner image and chime fed to bannertool) follows
 maurizi/ff9-3ds (GPL-3.0), see docs/provenance.md.
 """
@@ -23,20 +24,28 @@ GLYPHS = {
     "3": ["####.", "....#", "....#", ".###.", "....#", "....#", "####."],
     "D": ["####.", "#...#", "#...#", "#...#", "#...#", "#...#", "####."],
     "S": [".####", "#....", "#....", ".###.", "....#", "....#", "####."],
-    "-": [".....", ".....", ".....", "#####", ".....", ".....", "....."],
+    "V": ["#...#", "#...#", "#...#", "#...#", ".#.#.", ".#.#.", "..#.."],
+    "I": ["#####", "..#..", "..#..", "..#..", "..#..", "..#..", "#####"],
 }
-TEXT = "FF7-3DS"
-GREEN = (120, 240, 170)
-GREEN_DIM = (40, 120, 90)
-WHITE = (238, 244, 250)
+WHITE = (255, 255, 255)
+SHADOW = (0, 0, 40)
+# The game's default window colours, RGB, top-left, top-right, bottom-left, bottom-right: the bytes of
+# g_FieldWindowColours in game/src/ff7/src/menu/btlmenu/english/message_window_draw.cpp (the same default the
+# companion UI's winColor starts from, port/3ds/ui_state.h).
+CORNERS = ((0x00, 0x58, 0xB0), (0x00, 0x00, 0x80), (0x00, 0x00, 0x50), (0x00, 0x00, 0x20))
 
 
-def gradient(w, h, top=(10, 16, 42), bottom=(34, 60, 96)):
+def gradient(w, h, corners=CORNERS):
+    """The four-corner (bilinear) window gradient."""
+    tl, tr, bl, br = corners
     img = Image.new("RGB", (w, h))
-    d = ImageDraw.Draw(img)
+    px = img.load()
     for y in range(h):
-        t = y / max(h - 1, 1)
-        d.line((0, y, w, y), fill=tuple(int(a + (b - a) * t) for a, b in zip(top, bottom)))
+        v = y / max(h - 1, 1)
+        for x in range(w):
+            u = x / max(w - 1, 1)
+            px[x, y] = tuple(round((tl[i] * (1 - u) + tr[i] * u) * (1 - v) + (bl[i] * (1 - u) + br[i] * u) * v)
+                             for i in range(3))
     return img
 
 
@@ -60,54 +69,25 @@ def text_width(text, scale):
     return len(text) * 6 * scale - scale
 
 
-def draw_cube(d, cx, cy, s, color, width=1):
-    """A wireframe cube (isometric-ish), size s."""
-    dx, dy = s * 0.45, s * 0.35
-    front = [(cx - s / 2, cy - s / 2 + dy / 2), (cx + s / 2, cy - s / 2 + dy / 2),
-             (cx + s / 2, cy + s / 2 + dy / 2), (cx - s / 2, cy + s / 2 + dy / 2)]
-    back = [(x + dx, y - dy) for x, y in front]
-    for pts in (front, back):
-        d.line(pts + [pts[0]], fill=color, width=width)
-    for a, b in zip(front, back):
-        d.line([a, b], fill=color, width=width)
-
-
-def draw_ring(d, cx, cy, r, color, width):
-    d.ellipse((cx - r, cy - r, cx + r, cy + r), outline=color, width=width)
+def draw_centered(d, w, y, text, scale):
+    draw_text(d, (w - text_width(text, scale)) // 2, y, text, scale, WHITE, shadow=SHADOW)
 
 
 def draw_banner(w=256, h=128):
-    """The banner: gradient, stars, a ring and cube on the left, the title text on the right."""
+    """The banner: the window gradient with "FFVII" and a smaller "3DS" below it, in white."""
     img = gradient(w, h)
     d = ImageDraw.Draw(img)
-    for i in range(40):  # deterministic stars
-        x, y = (i * 97 + 31) % w, (i * 53 + 11) % (h - 20)
-        d.point((x, y), fill=(120 + (i * 7) % 100,) * 3)
-    ring_r = int(h * 0.30)
-    cx, cy = int(h * 0.50), h // 2
-    draw_ring(d, cx, cy, ring_r + 3, GREEN_DIM, 1)
-    draw_ring(d, cx, cy, ring_r, GREEN, 3)
-    draw_cube(d, cx, cy, int(ring_r * 0.9), WHITE, 1)
-    scale = max(2, (w - h - 12) // text_width(TEXT, 1))
-    scale = min(scale, 4)
-    tw = text_width(TEXT, scale)
-    tx = h + (w - h - tw) // 2
-    ty = h // 2 - 7 * scale // 2 - 4
-    draw_text(d, tx, ty, TEXT, scale, WHITE, shadow=(8, 12, 30))
-    sub = "NATIVE 3DS PORT"
-    sub_scale = 1
-    d.text((tx + max(0, (tw - len(sub) * 6) // 2), ty + 7 * scale + 8), sub, fill=GREEN)
+    draw_centered(d, w, 20, "FFVII", 7)
+    draw_centered(d, w, 20 + 7 * 7 + 14, "3DS", 4)
     return img
 
 
 def draw_icon(size=48):
-    img = gradient(size, size, (10, 16, 42), (30, 70, 90))
+    """The icon: the window gradient with "FF7" in white."""
+    img = gradient(size, size)
     d = ImageDraw.Draw(img)
-    c = size // 2
-    draw_ring(d, c, c - 4, 15, GREEN, 2)
-    draw_cube(d, c, c - 4, 13, WHITE, 1)
-    tw = text_width("FF7", 2)
-    draw_text(d, (size - tw) // 2, size - 17, "FF7", 2, WHITE, shadow=(8, 12, 30))
+    draw_centered(d, size, (size - 14) // 2 - 2, "FF7", 2)
+    draw_centered(d, size, (size - 14) // 2 + 14, "3DS", 1)
     return img
 
 
