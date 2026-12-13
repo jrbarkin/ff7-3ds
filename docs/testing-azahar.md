@@ -193,14 +193,14 @@ tools/dkp make -j6
 python3 tools/readme_media.py capture ~/.local/share/ff7-3ds/runs/media-1     # about 5 minutes in Azahar
 python3 tools/readme_media.py compose ~/.local/share/ff7-3ds/runs/media-1 --pc <PC dialogue capture>.png
 python3 tools/readme_gifs.py record ~/.local/share/ff7-3ds/runs/gifs-1                # about 6 minutes, nothing else in Azahar
-python3 tools/readme_gifs.py build ~/.local/share/ff7-3ds/runs/gifs-1                 # docs/media/clip-*.gif
+python3 tools/readme_gifs.py build ~/.local/share/ff7-3ds/runs/gifs-1              
 ```
 
 `tools/readme_gifs.py` records the animated clips (movie, field walk, swirl, battle attack) with
 `tools/scenarios/media_clips.json`: it grabs the top screen with XGetImage on the harness's Xvfb display every 1/30 s,
 stamping each grab with the run clock (`clips.json`; the grab rate and the distinct-frame rate, about 15 per second
 in movies and battles, are checked against the game's own rates). Run it with no other emulator active, or the
-capture is not at real speed. `build` keeps the native 400x240 top screen and encodes with ffmpeg
+capture is not at real speed. `build` writes the clip GIFs in `docs/media`, keeps the native 400x240 top screen and encodes with ffmpeg
 (`palettegen`/`paletteuse`, frame differencing) at the game's own rate, trying shorter clips, a half rate (every
 2nd frame of the 30 fps field) and fewer colours until the file is under 300 KB. The swirl blurs the whole frame
 every frame, so no acceptable GIF fits the cap and it stays a still. The README labels the clips "recorded in
