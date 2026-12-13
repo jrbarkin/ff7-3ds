@@ -18,6 +18,7 @@ value is 8 hex digits, little endian (`01000000` = 1, `64000000` = 100).
 | `Stereo` | 1 sets stereo up at boot. Absent or 0 (the default): off, and the port is exactly as it was. |
 | `StereoStrength` | 1 = low, 2 = normal (the default), 3 = high: 0.5, 1 and 1.5 times the depth. The 3D slider scales it. |
 | `StereoField` | 1 also gives fields depth (Stage 5c). Absent or 0 (the default): fields stay mono. See "Fields" below. |
+| `StereoFloor` | Fields only: 0 keeps the floor at the backdrop (the Stage 5c look). Absent or 1 (the default): the floor takes the walkmesh's parallax (see "Floor depth" under "Fields"). |
 | `StereoDebug` | 1 = `zero`: both eyes with zero disparity (Stage 5a's check). 2 = `noscene`: only the flat layer (see "Depth") is drawn, in both eyes, so L == R everywhere unless something flat got shifted. Absent or 0: depth. |
 | `StereoSlider` | 0..100 replaces the 3D slider (for scenarios). Absent: the console's slider (`osGet3DSliderState`). |
 | `StereoDump` | N > 0, GFX_TRACE builds only: every Nth frame of a scene that asked for stereo, check and save both eyes (see "Checks" below). This works with stereo off too, as the mono reference. |
@@ -174,9 +175,8 @@ because it binned z in steps of 0.01 and counted a page batch as background only
 
 **The look.** With zc 0.935, K 66.7, Dn 0 and Df 4 (the table in "Depth"), a field is a diorama:
 - the base layer, the back tiles (about 0.9985) and the backdrop all land at +Df, 4 px behind the screen at full
-  slider. **The floor is part of the base layer**, so it sits at the backdrop, and a character standing near the
-  camera has its feet up to 4 px in front of the floor under it. That limit is inherent (the base layer has no
-  depth) and bounded by Df;
+  slider, except where the walkmesh covers the base layer: **the floor is part of the base layer**, and it takes the
+  walkmesh's depth (see "Floor depth" below), so a character stands on it;
 - front tiles (z 0.0001 and 0.001, props that are always in front) land at the screen plane, level with the nearest
   characters (both clamp to 0). Nothing comes out of the screen (Dn = 0);
 - models and mid-depth tiles land in between, in the same order as the depth test.
@@ -196,6 +196,30 @@ green ones, which the luma halo metric missed. The fill below removes both. That
 file's art rather than filler texels that are never written is not proven; the same picture in two frames and two
 builds only rules out random memory, and which palette entry holds the green was not decoded.
 
+**Floor depth.** The base layer has no depth of its own, but every field stores its walkable floor as 3D triangles
+(the walkmesh). In a stereo field frame, `Field_StereoPublishFloor` (`field_engine_model_anim.cpp`) projects them
+to the screen the way `Field_ComputeTileDepthZ` projects a tile's depth: the camera's matrix, then the context's
+view, projection and viewport (`BuildModelToScreenMatrix`), the path the models' z takes. It projects again only
+when that matrix or the walkmesh changes (42 times in a `to_md1_1` run of about 4,600 field frames); the driver keeps
+the triangles in 32x32-pixel buckets. Each base-layer vertex (w = 1, z = 0.9997) of a stereo field frame then takes
+the walkmesh's z/w at its screen position as its parallax depth (`floor_at`, memoized per screen position, so the
+shared corners of neighbouring tiles get the same value and a smooth floor doesn't crack). The value goes into a
+second vertex buffer that only those draws load; the stereo shader's `floor` bool takes the shift from it
+(`gfx_stereo.v.pica`), and the depth test still uses 0.9997, so sorting doesn't change. Mono frames never run any of
+this. A corner off the walkmesh keeps 0.9997 (+Df), so the floor steps to the backdrop where the walkmesh ends, inside
+the tile that holds the edge; where the walkmesh overlaps itself on the screen, the nearest triangle counts.
+
+The check (`STEREOFEET`, below): the walkmesh's z/w under an entity matches the z/w of its lowest drawn vertex to
+within 0.002 (0.13 px of D), for example 0.97738 against 0.97753. Limits:
+- **Only the base layer moves.** Floor painted on layer-2 tiles keeps the tile's own z, which is a sorting depth, not
+  the surface: in `md1_1`, the floor under the crowd is partly mid-depth tiles that measure 1 to 2 px nearer than the
+  walkmesh, so the feet there still sit up to 2 px behind the floor beside them. The train's square is the same case.
+- Walls, props and anything off the walkmesh stay at the backdrop.
+- The cost (Azahar, `pace=vblank`, PERF_DETAIL, field stereo on): driver 4.46 ms per field frame against 3.48 for
+  Stage 5c, field render 4.49 against 4.37, still 29.92 fps. Most of it is the halo fill (next paragraph), which now
+  copies about 4 draws of about 160 triangles per frame, against 3 of 38.
+- `StereoFloor=0` turns it off.
+
 **Halo fill.** `Field_RenderModels` brackets the opaque background pages with `plat_gfx_stereo_fill(1)` and `(0)`
 (`platform.h`). In a stereo frame, each draw inside the bracket is drawn a second time just before itself: only its
 triangles nearer than the far clamp (z < zc + Df/K = 0.995, the tiles that move differently from the base layer:
@@ -203,7 +227,10 @@ mid-depth and front tiles), with z replaced by 0.9996 (`STEREO_FILL_Z`, through 
 `gfx_stereo.v.pica`). At that z the copy moves exactly as the base layer does (both clamp to +Df) and sits just in
 front of it, behind every layer-2 tile (the back tiles are at about 0.9985) and every model. It tests depth (less),
 so it lands only on the base layer or the clear. The uncovered strip then shows the tile's own pixels, stretched by
-at most s * Df / 2 px. The copy is recorded too (`REC_FILL`), so the replay draws it for the left eye; the probes skip
+at most s * Df / 2 px. With the floor's depth, the base layer under a tile moves by the walkmesh's shift there, not by
++Df, so a copy takes that shift per vertex too (the same `floor_at`, through the floor buffer) and copies the
+triangles whose shift differs from the base layer's under them at some vertex (by more than 1/64 px), never the base
+layer's own. The copy is recorded too (`REC_FILL`), so the replay draws it for the left eye; the probes skip
 it. With `StereoDebug=2` (noscene) there are no copies, and with `StereoDebug=1` they sit under their tiles. The cost
 in `to_md1_1`: about 3 copies per field frame (38 triangles each), field render 4.38 ms per frame against 4.23
 without, still 29.92 fps in `pace=vblank`. The `frames end` line counts them (`halo fill copies`).
@@ -229,7 +256,13 @@ next frame begin. They still hold the presented frame at that point. It then log
 STEREO f=<frame> stereo=<0|1> slider=<0..100> diffpx=<pixels where L != R> hashL=<fnv64> hashR=<fnv64> frames=... overflow=... hazard=... late=... forced=... maxentries=... cmdguard=... rt=... debug=<StereoDebug> strength=<1..3> diffui=<pixels where L != R in the UI band> flat=<bracket>/<full viewport>/<overlay> untagged=...
 STEREOM f=<frame> mode=<1 battle | 2 field>
 STEREOP f=<frame> s=... k=... zc=... dn=... df=... n=<probes> x0,y0,x1,y1,D ...
+STEREOFEET f=<frame> n=<entities> x,y,zroot,zfloor,xfeet,yfeet,zfeet,occl,tiles ...
 ```
+
+`STEREOFEET` (field frames) lists each visible entity: its position on the screen (game pixels) and its z/w, the
+floor's parallax z/w there (0.9997 off the walkmesh), its lowest drawn model vertex near it, the nearer model
+triangles over the boxes that `stereo_check.py --min-feet` measures, and the layer-2 tile triangles in the box below.
+`StereoDumpEvery=N` saves the eyes of every Nth dump after the first 16 (64 when absent).
 
 `diffui` covers game rows 332 to 479 (top-screen rows 166 to 239), the battle's UI band below the 332-row scene
 viewport. The `STEREOP` line lists up to 8 disparity probes for a stereo frame: the largest opaque, textured scene
@@ -297,7 +330,11 @@ and `first_battle.json`: in `pace=game` a battle runs catch-up steps whenever it
   rule catches first.
 - **Damage numbers and the target marker** are flat by the screen-overlay rule (its counter rises through the
   battle), but no saved dump has been looked at with one on screen.
-- **Fields on hardware.** Comfort, the field values and the halo lines wait for the owner's review (5c.4).
+- **Fields on hardware.** Comfort, the field values and the halo lines wait for the owner's review (5c.4), and so
+  does the floor depth.
+- **Mono frames against main, frame for frame.** The field dumps of two builds fall on different frames (3,682
+  against 3,676 for the first), so a stereo-off run can't be compared hash by hash. Mono frames run none of the floor
+  code (it needs a stereo field frame) and keep `gfx.v.pica`; `StereoDebug=1` gives L == R.
 - **Field probes on models.** Every measured field probe is a tile run (the base layer, front tiles, mid-depth
   tiles). No model probe was measured: the field models are small, mostly untextured, and their boxes hold the
   background around them. Models share the tiles' z scale and the depth test, so they follow the same formula.

@@ -73,6 +73,7 @@ static struct {
     DVLB_s *dvlbS;          /* PORT(stereo): gfx_stereo.v.pica, bound only in stereo frames */
     shaderProgram_s progS;
     int uStereo, uEye, progSUp;
+    int uFloor;             /* PORT(stereo): the stereo shader's floor bool (-1: no floor parallax) */
     C3D_Mtx proj;
     uint8_t *ring[2];
     unsigned ringUsed, ringIdx;
@@ -131,10 +132,13 @@ typedef struct StereoRec {
     uint8_t layer;  /* 0 scene (shifted by the eye), 1 flat (zero parallax; clears are flat); fill copies are 0 */
     uint8_t clearBits, pad; /* clears: 1 colour, 2 depth */
     uint32_t argb;  /* clears */
+    const float *par; /* the floor's parallax z/w per vertex (floor_par), or null: the shader shifts by z/w */
 } StereoRec;
 
 static struct {
     int cfg, field, debug, dump, sliderSet; /* registry: Stereo, StereoField, StereoDebug, StereoDump, StereoSlider */
+    int dumpEvery; /* registry StereoDumpEvery (GFX_TRACE): after the first 16 dumps, every Nth saves its eyes (64) */
+    int floorCfg;  /* registry StereoFloor: 1 (the default) gives a stereo field's floor the walkmesh's parallax */
     int strength;  /* registry StereoStrength: 1 low, 2 normal (the default), 3 high */
     int want;      /* this frame's plat_gfx_stereo_scene mode (0: none); present clears it */
     int decided;   /* the frame's first base draw or clear has latched */
@@ -158,6 +162,7 @@ static struct {
      * rule; untagged: w = 1 constant-z quads left in the scene (review aid); skipped: scene draws StereoDebug=2 drops */
     unsigned flatBracket, flatFull, flatOverlay, untagged, skipped;
     unsigned fills, fillTris; /* halo fill copies drawn in stereo frames (live pass), and their triangles */
+    unsigned floorDraws, floorVerts, floorSets; /* draws with floor parallax, their base-layer vertices, walkmesh sets */
     int lastStereo, lastWant; /* the previous presented frame */
     unsigned dumpCount;
 } s3d;
@@ -298,6 +303,8 @@ int gfxn_init(void)
     s3d.cfg = GFX_SUPERSAMPLE && plat_config_dword("Stereo", 0) == 1;
 #ifdef GFX_TRACE
     s3d.dump = plat_config_dword("StereoDump", 0); /* with stereo off too: the mono reference */
+    s3d.dumpEvery = plat_config_dword("StereoDumpEvery", 64); /* after the first 16, every Nth dump saves its eyes */
+    s3d.dumpEvery = s3d.dumpEvery > 0 ? s3d.dumpEvery : 64;
 #endif
     if (!g.gfxUp) {
         gfxInitDefault();
@@ -380,6 +387,7 @@ int gfxn_init(void)
     if (s3d.cfg) {
         gfxSet3D(true); /* mono frames still swap without the right eye: libctru shows the left image to both */
         s3d.field = plat_config_dword("StereoField", 0) == 1;
+        s3d.floorCfg = plat_config_dword("StereoFloor", 1) == 1 && g.uFloor >= 0; /* the floor's parallax (fields) */
         s3d.debug = plat_config_dword("StereoDebug", 0);
         s3d.sliderSet = plat_config_dword("StereoSlider", -1);
         if (s3d.sliderSet > 100)
@@ -416,6 +424,7 @@ int gfxn_init(void)
             if (R_SUCCEEDED(shaderProgramSetVsh(&g.progS, &g.dvlbS->DVLE[0]))) {
                 g.uStereo = shaderInstanceGetUniformLocation(g.progS.vertexShader, "stereo");
                 g.uEye = shaderInstanceGetUniformLocation(g.progS.vertexShader, "eye");
+                g.uFloor = shaderInstanceGetUniformLocation(g.progS.vertexShader, "floor");
                 if (shaderInstanceGetUniformLocation(g.progS.vertexShader, "projection") == g.uProj && g.uStereo >= 0
                     && g.uEye >= 0)
                     g.progSUp = 2;
@@ -1194,15 +1203,18 @@ static StereoRec *stereo_rec(void)
     e->clearBits = 0;
     e->pad = 0;
     e->argb = 0;
+    e->par = NULL;
     return e;
 }
 
-static void stereo_record_draw(const GfxnState *st, Vtx *vb, uint16_t *ib, unsigned n, int layer)
+static void stereo_record_draw(const GfxnState *st, Vtx *vb, uint16_t *ib, unsigned n, int layer,
+                               const float *par = NULL)
 {
     StereoRec *e = stereo_rec();
     if (!e)
         return;
     e->layer = (uint8_t)layer;
+    e->par = par;
     e->s = *st;
     e->vb = vb;
     e->ib = ib;
@@ -1343,21 +1355,236 @@ extern "C" void plat_gfx_stereo_fill(int on)
     s3d.fill = on ? 1 : 0;
 }
 
+/* PORT(stereo): the field floor's parallax (docs/stereo.md "Fields"). The base layer (layer 1, which holds the floor)
+ * draws at the constant z 0.9997, so its own z would put the floor at the backdrop (+Df). Field_RenderModels hands the
+ * driver the field's walkmesh projected to the screen (plat_gfx_stereo_floor, new triangles only when the camera, the
+ * projection or the walkmesh changed), and in a stereo field frame each base-layer vertex (w = 1, z = 0.9997) takes
+ * the walkmesh's z/w at its screen position as its parallax depth, in a second vertex buffer that only these draws
+ * load (gfx_stereo.v.pica's floor bool). The depth test keeps 0.9997. A vertex off the walkmesh keeps 0.9997 (+Df);
+ * where the walkmesh overlaps itself on the screen, the nearest triangle counts. The value depends on the screen
+ * position alone (memoized per walkmesh set), so neighbouring tiles' shared corners get the same parallax. */
+#define FLOOR_Z 0.9997f /* the base layer's z (Field_DrawBackgroundLayer1, ad_tile.cpp) */
+#define FLOOR_TRIS 4096
+#define FLOOR_CELL 32.0f /* the triangle buckets: 32x32 game-pixel cells over x -128..767, y -128..607 */
+#define FLOOR_GX0 (-128.0f)
+#define FLOOR_GY0 (-128.0f)
+#define FLOOR_GW 28
+#define FLOOR_GH 23
+#define FLOOR_REFS 32768
+#define FLOOR_MEMO 4096
+typedef struct FloorTri {
+    float x2, y2, a, b, c, d; /* barycentric weights of corners 0 and 1: a*(x-x2) + b*(y-y2), c*(x-x2) + d*(y-y2) */
+    float z0, z1, z2;
+} FloorTri;
+static struct {
+    int have;      /* this stereo field frame has a walkmesh */
+    unsigned n, gen, refFull;
+    FloorTri tri[FLOOR_TRIS];
+    uint8_t span[FLOOR_TRIS][4]; /* each triangle's cell range: x0, y0, x1, y1 */
+    uint16_t cell[FLOOR_GW * FLOOR_GH + 1]; /* each cell's first entry in ref */
+    uint16_t ref[FLOOR_REFS];
+    struct { uint32_t x, y, gen; float z; } memo[FLOOR_MEMO];
+} fl;
+
+extern "C" int plat_gfx_stereo_floor_wanted(void)
+{
+    return s3d.on && s3d.want == 2 && s3d.floorCfg;
+}
+
+extern "C" void plat_gfx_stereo_floor(const float *t, int n, int changed)
+{
+    if (!plat_gfx_stereo_floor_wanted())
+        return;
+    if (changed || !fl.gen) {
+        fl.gen++; /* drops every memoized value */
+        fl.n = 0;
+        s3d.floorSets++;
+        static uint16_t cnt[FLOOR_GW * FLOOR_GH];
+        memset(cnt, 0, sizeof cnt);
+        unsigned refs = 0;
+        for (int i = 0; t && i < n && fl.n < FLOOR_TRIS; i++) {
+            const float *q = t + i * 9;
+            const float x0 = q[0], y0 = q[1], x1 = q[3], y1 = q[4], x2 = q[6], y2 = q[7];
+            const float det = (y1 - y2) * (x0 - x2) + (x2 - x1) * (y0 - y2);
+            if (!(fabsf(det) > 1e-3f))
+                continue; /* edge-on to the camera */
+            const float bx0 = fminf(x0, fminf(x1, x2)), bx1 = fmaxf(x0, fmaxf(x1, x2));
+            const float by0 = fminf(y0, fminf(y1, y2)), by1 = fmaxf(y0, fmaxf(y1, y2));
+            int c0 = (int)floorf((bx0 - FLOOR_GX0) / FLOOR_CELL), c1 = (int)floorf((bx1 - FLOOR_GX0) / FLOOR_CELL);
+            int r0 = (int)floorf((by0 - FLOOR_GY0) / FLOOR_CELL), r1 = (int)floorf((by1 - FLOOR_GY0) / FLOOR_CELL);
+            if (c1 < 0 || r1 < 0 || c0 >= FLOOR_GW || r0 >= FLOOR_GH)
+                continue; /* off the screen */
+            c0 = c0 < 0 ? 0 : c0;
+            r0 = r0 < 0 ? 0 : r0;
+            c1 = c1 >= FLOOR_GW ? FLOOR_GW - 1 : c1;
+            r1 = r1 >= FLOOR_GH ? FLOOR_GH - 1 : r1;
+            FloorTri *f = &fl.tri[fl.n];
+            f->x2 = x2;
+            f->y2 = y2;
+            f->a = (y1 - y2) / det;
+            f->b = (x2 - x1) / det;
+            f->c = (y2 - y0) / det;
+            f->d = (x0 - x2) / det;
+            f->z0 = q[2];
+            f->z1 = q[5];
+            f->z2 = q[8];
+            fl.span[fl.n][0] = (uint8_t)c0;
+            fl.span[fl.n][1] = (uint8_t)r0;
+            fl.span[fl.n][2] = (uint8_t)c1;
+            fl.span[fl.n][3] = (uint8_t)r1;
+            for (int r = r0; r <= r1; r++)
+                for (int c = c0; c <= c1; c++)
+                    cnt[r * FLOOR_GW + c]++;
+            refs += (unsigned)((c1 - c0 + 1) * (r1 - r0 + 1));
+            fl.n++;
+        }
+        if (refs > FLOOR_REFS) {
+            if (fl.refFull++ < 4)
+                plat_log("gfx: stereo floor: %u cell entries (room for %u): this floor stays at the backdrop", refs,
+                         (unsigned)FLOOR_REFS);
+            fl.n = 0;
+            refs = 0;
+            memset(cnt, 0, sizeof cnt);
+        }
+        unsigned at = 0;
+        for (int c = 0; c < FLOOR_GW * FLOOR_GH; c++) {
+            fl.cell[c] = (uint16_t)at;
+            at += cnt[c];
+            cnt[c] = fl.cell[c];
+        }
+        fl.cell[FLOOR_GW * FLOOR_GH] = (uint16_t)at;
+        for (unsigned i = 0; i < fl.n; i++)
+            for (int r = fl.span[i][1]; r <= fl.span[i][3]; r++)
+                for (int c = fl.span[i][0]; c <= fl.span[i][2]; c++)
+                    fl.ref[cnt[r * FLOOR_GW + c]++] = (uint16_t)i;
+    }
+    fl.have = fl.n > 0;
+}
+
+/* The base layer's parallax z/w at a screen point: the nearest walkmesh triangle under it, else FLOOR_Z. */
+static float floor_at(float x, float y)
+{
+    uint32_t xb, yb;
+    memcpy(&xb, &x, 4);
+    memcpy(&yb, &y, 4);
+    const unsigned h = ((xb * 2654435761u) ^ (yb * 2246822519u)) >> 20;
+    auto &m = fl.memo[h & (FLOOR_MEMO - 1)];
+    if (m.gen == fl.gen && m.x == xb && m.y == yb)
+        return m.z;
+    float best = 1e30f;
+    const int cx = (int)floorf((x - FLOOR_GX0) / FLOOR_CELL), cy = (int)floorf((y - FLOOR_GY0) / FLOOR_CELL);
+    if (cx >= 0 && cx < FLOOR_GW && cy >= 0 && cy < FLOOR_GH) {
+        const unsigned c = (unsigned)(cy * FLOOR_GW + cx);
+        for (unsigned r = fl.cell[c]; r < fl.cell[c + 1]; r++) {
+            const FloorTri *f = &fl.tri[fl.ref[r]];
+            const float dx = x - f->x2, dy = y - f->y2;
+            const float l0 = f->a * dx + f->b * dy, l1 = f->c * dx + f->d * dy, l2 = 1.0f - l0 - l1;
+            if (l0 >= -1e-4f && l1 >= -1e-4f && l2 >= -1e-4f) {
+                const float z = l0 * f->z0 + l1 * f->z1 + l2 * f->z2;
+                best = z < best ? z : best;
+            }
+        }
+    }
+    m.x = xb;
+    m.y = yb;
+    m.gen = fl.gen;
+    m.z = best < 1e30f ? best : FLOOR_Z;
+    return m.z;
+}
+
+/* A draw's parallax buffer, in the ring: base-layer vertices (or, with base, every vertex: a halo fill copy moves
+ * with the base layer under it) get floor_at; the others their own z/w, which the shader would have used. Null when
+ * the draw has no base-layer vertex. */
+static const float *floor_par(const GfxnVertex *v, int nv, int base)
+{
+    int any = base;
+    for (int i = 0; i < nv && !any; i++)
+        any = v[i].w == 1.0f && v[i].z == FLOOR_Z;
+    if (!any)
+        return NULL;
+    float *p = (float *)ring_alloc((unsigned)nv * 4u);
+    if (!p)
+        return NULL;
+    unsigned nb = 0;
+    for (int i = 0; i < nv; i++) {
+        const GfxnVertex *q = &v[i];
+        const int bl = q->w == 1.0f && q->z == FLOOR_Z;
+        if (bl || base) {
+            const float w = q->w > 0.0f ? q->w : 1.0f;
+            p[i] = floor_at(q->x / w, q->y / w);
+            nb += (unsigned)bl;
+        } else {
+            p[i] = q->w > 0.0f ? q->z / q->w : q->z;
+        }
+    }
+    if (!base) {
+        s3d.floorDraws++;
+        s3d.floorVerts += nb;
+    }
+    return p;
+}
+
+/* The attribute layout: the floor's adds v3 (the parallax buffer) and sets the shader's floor bool. */
+static void floor_attrs(int on)
+{
+    C3D_AttrInfo *attrs = C3D_GetAttrInfo();
+    AttrInfo_Init(attrs);
+    AttrInfo_AddLoader(attrs, 0, GPU_FLOAT, 4);
+    AttrInfo_AddLoader(attrs, 1, GPU_FLOAT, 2);
+    AttrInfo_AddLoader(attrs, 2, GPU_UNSIGNED_BYTE, 4);
+    if (on)
+        AttrInfo_AddLoader(attrs, 3, GPU_FLOAT, 1);
+    C3D_BoolUnifSet(GPU_VERTEX_SHADER, g.uFloor, on != 0);
+}
+
+/* One draw from the ring; par (floor_par) loads the parallax buffer for it and puts the layout back after. */
+static void draw_vb(const Vtx *vb, const float *par, unsigned n, const uint16_t *ib)
+{
+    if (par)
+        floor_attrs(1);
+    /* C3D_GetBufInfo marks the buffer config dirty: call it per draw, or every draw reuses the first draw's
+     * vertex buffer (the first replay drew one smeared gradient this way). */
+    C3D_BufInfo *bufs = C3D_GetBufInfo();
+    BufInfo_Init(bufs);
+    BufInfo_Add(bufs, vb, sizeof(Vtx), 3, 0x210);
+    if (par)
+        BufInfo_Add(bufs, par, 4, 1, 0x3);
+    C3D_DrawElements(GPU_TRIANGLES, (int)n, C3D_UNSIGNED_SHORT, ib);
+    if (par)
+        floor_attrs(0);
+}
+
+/* D(z) / s for the floor's fill test. */
+static float floor_d(float z)
+{
+    const float t = s3d.k * (z - s3d.zc);
+    return t < -s3d.dn ? -s3d.dn : t > s3d.df ? s3d.df : t;
+}
+
 /* The fill copy of a base draw of a stereo frame (stereo_fill above): its triangles nearer than the far clamp go into
  * a new index list in the ring, drawn with the right eye's shift and recorded (REC_FILL) for the left. Called before
  * the draw itself; st is the draw's state, ib its index list (into v, triangles only). */
-static void stereo_fill_copy(const GfxnState *st, const GfxnVertex *v, Vtx *vb, const uint16_t *ib, unsigned n)
+static void stereo_fill_copy(const GfxnState *st, const GfxnVertex *v, int nv, Vtx *vb, const uint16_t *ib,
+                             unsigned n)
 {
     const float zfar = s3d.zc + s3d.df / s3d.k; /* nearer than this, a vertex moves less than the base layer */
+    /* With the floor's parallax, the base layer under a tile moves by floor_at there, not by +Df: a copy moves with
+     * it (bp) and takes the triangles whose shift differs from the base layer's at some vertex, not base-layer ones. */
+    const float *bp = fl.have ? floor_par(v, nv, 1) : NULL;
     uint16_t *fib = (uint16_t *)ring_alloc(n * 2);
     if (!fib)
         return;
     unsigned nf = 0;
     for (unsigned i = 0; i + 3 <= n; i += 3) {
         int near = 0;
+        if (bp && v[ib[i]].w == 1.0f && v[ib[i]].z == FLOOR_Z)
+            continue;
         for (int c = 0; c < 3; c++) {
             const GfxnVertex *p = &v[ib[i + c]];
-            near |= p->w > 0.0f && p->z / p->w < zfar;
+            if (bp)
+                near |= p->w > 0.0f && fabsf(floor_d(p->z / p->w) - floor_d(bp[ib[i + c]])) > 1.0f / 64.0f;
+            else
+                near |= p->w > 0.0f && p->z / p->w < zfar;
         }
         if (near) {
             fib[nf++] = ib[i];
@@ -1373,15 +1600,12 @@ static void stereo_fill_copy(const GfxnState *st, const GfxnVertex *v, Vtx *vb, 
     fs.zFunc = D3DCMP_LESS;
     apply_state(&fs);
     stereo_eye(s3d.s, 1);
-    C3D_BufInfo *bufs = C3D_GetBufInfo();
-    BufInfo_Init(bufs);
-    BufInfo_Add(bufs, vb, sizeof(Vtx), 3, 0x210);
-    C3D_DrawElements(GPU_TRIANGLES, (int)nf, C3D_UNSIGNED_SHORT, fib);
+    draw_vb(vb, bp, nf, fib);
     s3d.fills++;
     s3d.fillTris += nf / 3;
     if (!s3d.mono) {
         const unsigned at = s3d.n;
-        stereo_record_draw(&fs, vb, fib, nf, 0);
+        stereo_record_draw(&fs, vb, fib, nf, 0, bp);
         if (s3d.n > at)
             s3d.rec[at].kind = REC_FILL;
     }
@@ -1435,7 +1659,7 @@ static void stereo_probes_field(void)
                     if (!(p->w > 0.0f))
                         break;
                     const float x = p->x / p->w, y = p->y / p->w, z = p->z / p->w;
-                    float t = s3d.k * (z - s3d.zc);
+                    float t = s3d.k * ((e->par ? e->par[e->ib[m]] : z) - s3d.zc); /* the floor's parallax */
                     t = t < -s3d.dn ? -s3d.dn : t > s3d.df ? s3d.df : t;
                     const float d = s3d.s * t;
                     tx0 = x < tx0 ? x : tx0;
@@ -1523,6 +1747,94 @@ static void stereo_probes_field(void)
             for (int q = 0; q < 4; q++)
                 s3dProbe.box[n][q] = s3dRun[a].box[q];
         }
+}
+
+/* The feet probe (STEREOFEET): for each visible field entity (gfxn_trace_feet: its position projected to the screen),
+ * the floor's parallax z/w there (floor_at, or FLOOR_Z when this frame has no walkmesh) and the lowest vertex of the
+ * scene's projected draws (w != 1: the models) within 12 game pixels left or right and 48 above to 10 below it. occl
+ * counts the projected triangles nearer than that vertex (by 0.003 in z/w) whose box overlaps the image boxes that
+ * tools/stereo_check.py measures around the feet (80x36 game pixels above it, 80x38 below): another model in front.
+ * tiles counts the opaque background triangles other than the base layer's (w = 1, z != 0.9997) that overlap the box
+ * below: there the floor beneath is a layer-2 tile, which keeps its own z for the shift. */
+#define STEREO_FEET 18
+static struct {
+    unsigned in, frame, n;
+    float p[STEREO_FEET][3];
+    float r[STEREO_FEET][9]; /* x, y, zroot, zfloor, xfeet, yfeet, zfeet (game pixels), occl, tiles */
+} s3dFeet;
+
+extern "C" void gfxn_trace_feet(const float *p, int n)
+{
+    s3dFeet.in = 0;
+    for (int i = 0; i < n && i < STEREO_FEET; i++) {
+        memcpy(s3dFeet.p[i], p + i * 3, sizeof s3dFeet.p[i]);
+        s3dFeet.in++;
+    }
+}
+
+static void stereo_feet(void)
+{
+    s3dFeet.n = 0;
+    s3dFeet.frame = g.frameNo;
+    for (unsigned f = 0; f < s3dFeet.in; f++) {
+        const float fx = s3dFeet.p[f][0], fy = s3dFeet.p[f][1];
+        float bx = 0.0f, by = -1e30f, bz = 0.0f;
+        for (unsigned i = 0; i < s3d.n; i++) {
+            const StereoRec *e = &s3d.rec[i];
+            if (e->kind != REC_DRAW || e->layer)
+                continue;
+            for (unsigned m = 0; m < e->n; m++) {
+                const Vtx *q = &e->vb[e->ib[m]];
+                if (!(q->w > 0.0f) || q->w == 1.0f)
+                    continue;
+                const float x = q->x / q->w, y = q->y / q->w;
+                if (x >= fx - 12.0f && x <= fx + 12.0f && y >= fy - 48.0f && y <= fy + 10.0f && y > by) {
+                    bx = x;
+                    by = y;
+                    bz = q->z / q->w;
+                }
+            }
+        }
+        if (by < -1e29f)
+            continue;
+        unsigned occl = 0, tiles = 0;
+        for (unsigned i = 0; i < s3d.n; i++) {
+            const StereoRec *e = &s3d.rec[i];
+            if (e->kind != REC_DRAW)
+                continue;
+            for (unsigned m = 0; m + 3 <= e->n; m += 3) {
+                float x0 = 1e30f, x1 = -1e30f, y0 = 1e30f, y1 = -1e30f, z0 = 1e30f;
+                int persp = 0, tile = 1;
+                for (unsigned c = m; c < m + 3; c++) {
+                    const Vtx *q = &e->vb[e->ib[c]];
+                    if (!(q->w > 0.0f))
+                        break;
+                    persp |= q->w != 1.0f;
+                    tile &= q->w == 1.0f && q->z != FLOOR_Z;
+                    const float x = q->x / q->w, y = q->y / q->w, z = q->z / q->w;
+                    x0 = x < x0 ? x : x0;
+                    x1 = x > x1 ? x : x1;
+                    y0 = y < y0 ? y : y0;
+                    y1 = y > y1 ? y : y1;
+                    z0 = z < z0 ? z : z0;
+                }
+                occl += !e->layer && persp && z0 < bz - 0.003f && x1 >= bx - 40.0f && x0 <= bx + 40.0f
+                        && y1 >= by - 36.0f && y0 <= by + 40.0f;
+                tiles += tile && !e->s.blend && x1 >= bx - 40.0f && x0 <= bx + 40.0f && y1 >= by + 2.0f
+                         && y0 <= by + 40.0f;
+            }
+        }
+        float *r = s3dFeet.r[s3dFeet.n++];
+        r[0] = fx;
+        r[1] = fy;
+        r[2] = s3dFeet.p[f][2];
+        r[3] = fl.have ? floor_at(fx, fy) : FLOOR_Z;
+        r[4] = bx;
+        r[5] = by;
+        r[6] = bz;
+        r[7] = (float)occl;
+        r[8] = (float)tiles;
+    }
 }
 
 static void stereo_probes(void)
@@ -1667,20 +1979,17 @@ static void stereo_replay(void)
             continue;
         apply_state(&e->s);
         stereo_eye(e->layer ? 0.0f : -s3d.s, e->kind == REC_FILL);
-        /* C3D_GetBufInfo marks the buffer config dirty: call it per draw, or every draw reuses the first draw's
-         * vertex buffer (the first replay drew one smeared gradient this way). */
-        C3D_BufInfo *bufs = C3D_GetBufInfo();
-        BufInfo_Init(bufs);
-        BufInfo_Add(bufs, e->vb, sizeof(Vtx), 3, 0x210);
-        C3D_DrawElements(GPU_TRIANGLES, (int)e->n, C3D_UNSIGNED_SHORT, e->ib);
+        draw_vb(e->vb, e->par, e->n, e->ib);
     }
     s3d.replaying = 0;
     s3d.entries += s3d.n;
     s3d.maxEntries = s3d.n > s3d.maxEntries ? s3d.n : s3d.maxEntries;
 #ifdef GFX_TRACE
     if (s3d.dump > 0 && s3d.want == 2) {
-        if ((s3d.dumpCount + 1u) % (unsigned)s3d.dump == 0)
+        if ((s3d.dumpCount + 1u) % (unsigned)s3d.dump == 0) {
             stereo_probes_field(); /* only for a frame that the next frame begin dumps */
+            stereo_feet();
+        }
     } else if (s3d.dump > 0)
         stereo_probes();
 #endif
@@ -1691,10 +2000,11 @@ static void stereo_log_counters(const char *why)
     plat_log("gfx: stereo %s: frames %u, record entries %u (max %u per frame), overflow %u, hazard %u, late %u, "
              "forced clears %u, command buffer max %u bytes, command buffer guard %u, render-target switches %u, "
              "UI pass max %u bytes; flat draws: bracket %u, full viewport %u, screen overlay %u; untagged w=1 quads %u, "
-             "noscene skipped %u; halo fill copies %u (%u triangles)",
+             "noscene skipped %u; halo fill copies %u (%u triangles); floor parallax draws %u (%u base-layer vertices), "
+             "walkmesh sets %u",
              why, s3d.frames, s3d.entries, s3d.maxEntries, s3d.overflow, s3d.hazard, s3d.late, s3d.forced, s3d.cmdMax,
              s3d.cmdGuard, s3d.rtSwitches, s3d.uiMax, s3d.flatBracket, s3d.flatFull, s3d.flatOverlay, s3d.untagged,
-             s3d.skipped, s3d.fills, s3d.fillTris);
+             s3d.skipped, s3d.fills, s3d.fillTris, s3d.floorDraws, s3d.floorVerts, s3d.floorSets);
 }
 
 /* After C3D_FrameEnd: the module's request lasts one frame. */
@@ -1712,6 +2022,7 @@ static void stereo_frame_end(void)
     s3d.clears = 0;
     s3d.layer = 0; /* a bracket lasts one frame at most */
     s3d.fill = 0;
+    fl.have = 0;
 }
 
 extern "C" void plat_gfx_stereo_scene(int mode)
@@ -1784,8 +2095,20 @@ static void stereo_dump(void)
                             s3dProbe.box[i][1], s3dProbe.box[i][2], s3dProbe.box[i][3], (double)s3dProbe.d[i]);
         plat_log("%s", line);
     }
+    if (R && s3dFeet.frame == frame && s3d.lastWant == 2) {
+        /* STEREOFEET: per entity "x,y,zroot,zfloor,xfeet,yfeet,zfeet,occl,tiles", game pixels (tools/stereo_check.py) */
+        char line[1400];
+        int len = snprintf(line, sizeof line, "STEREOFEET f=%u n=%u", frame, s3dFeet.n);
+        for (unsigned i = 0; i < s3dFeet.n && len > 0 && len < (int)sizeof line - 80; i++) {
+            const float *r = s3dFeet.r[i];
+            len += snprintf(line + len, sizeof line - (unsigned)len, " %.1f,%.1f,%.5f,%.5f,%.1f,%.1f,%.5f,%u,%u",
+                            (double)r[0], (double)r[1], (double)r[2], (double)r[3], (double)r[4], (double)r[5],
+                            (double)r[6], (unsigned)r[7], (unsigned)r[8]);
+        }
+        plat_log("%s", line);
+    }
     const unsigned k = s3d.dumpCount / (unsigned)s3d.dump;
-    if (k > 16 && k % 64)
+    if (k > 16 && k % (unsigned)s3d.dumpEvery)
         return;
     if (!dirMade) {
         mkdir("sdmc:/3ds/ff7-3ds/stereo", 0777);
@@ -1935,16 +2258,23 @@ void gfxn_draw(const GfxnState *st, int prim, const GfxnVertex *v, int nv, const
     }
     if (s3d.on && s3d.fill && !s3d.layer && s3d.debug != 2 && !st->blend && !isLine && !isPoint && !g.curTarget
         && !g.resolving && !s3d.replaying)
-        stereo_fill_copy(st, v, vb, ib, outIdx); /* PORT(stereo): halo fill, before the draw itself */
+        stereo_fill_copy(st, v, nv, vb, ib, outIdx); /* PORT(stereo): halo fill, before the draw itself */
+    const float *par = NULL; /* PORT(stereo): the floor's parallax for the base layer's vertices */
+    if (s3d.on && fl.have && !layer && !isLine && !isPoint && !g.curTarget && !g.resolving && !s3d.replaying)
+        par = floor_par(v, nv, 0);
     apply_state(st);
     if (s3d.on)
         stereo_eye(layer ? 0.0f : s3d.s); /* the live pass is the right eye (a frame gone mono keeps it) */
-    C3D_BufInfo *bufs = C3D_GetBufInfo();
-    BufInfo_Init(bufs);
-    BufInfo_Add(bufs, vb, sizeof(Vtx), 3, 0x210);
-    C3D_DrawElements(GPU_TRIANGLES, (int)outIdx, C3D_UNSIGNED_SHORT, ib);
+    if (par) {
+        draw_vb(vb, par, outIdx, ib);
+    } else {
+        C3D_BufInfo *bufs = C3D_GetBufInfo();
+        BufInfo_Init(bufs);
+        BufInfo_Add(bufs, vb, sizeof(Vtx), 3, 0x210);
+        C3D_DrawElements(GPU_TRIANGLES, (int)outIdx, C3D_UNSIGNED_SHORT, ib);
+    }
     if (s3d.on && !s3d.mono && !g.curTarget && !g.resolving && !s3d.replaying)
-        stereo_record_draw(st, vb, ib, outIdx, layer);
+        stereo_record_draw(st, vb, ib, outIdx, layer, par);
 #ifdef STEREO_MEASURE
     if (!g.resolving)
         sm_draw(st, prim, v, nv, idx, ni, g.curTarget != NULL, t ? t->w : 0, t ? t->h : 0, t ? t->fmt : -1);

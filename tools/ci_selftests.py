@@ -513,10 +513,12 @@ def main():
         # both disparities within 1 px; a probe that expects the wrong D, and a UI band that differs, must fail.
         import random
 
-        def stereo_run(name, probe_d, diffui, ghost=0, stripes=0):
+        def stereo_run(name, probe_d, diffui, ghost=0, stripes=0, feet=None):
             rng = random.Random(7)
             bg = [[rng.randrange(256) for _ in range(400)] for _ in range(240)]
             objs = [((60, 40, 140, 120), 6), ((200, 30, 300, 110), -4)]
+            if feet:  # (model D, floor D): a floor strip, then a model standing on it with its lowest row at y 171
+                objs += [((150, 172, 260, 200), feet[1]), ((185, 140, 225, 172), feet[0])]
             tex = [[[rng.randrange(256) for _ in range(120)] for _ in range(100)] for _ in objs]
             folder = os.path.join(tmp, name)
             os.makedirs(os.path.join(folder, "stereo"))
@@ -559,6 +561,9 @@ def main():
                          "untagged=0\n" % (diff, diffui))
                 fh.write("STEREOP f=100 s=1.000 k=266.7 zc=0.965 dn=4.0 df=8.0 n=2 60,40,140,120,%.2f "
                          "200,30,300,110,-4.00\n" % probe_d)
+                if feet:  # game pixels: top-screen (205, 171); z from D = k * (z - zc)
+                    fh.write("STEREOFEET f=100 n=1 330.0,342.0,%.5f,%.5f,330.0,342.0,%.5f\n"
+                             % (0.965 + feet[0] / 266.7, 0.965 + feet[1] / 266.7, 0.965 + feet[0] / 266.7))
             return folder
         r = run("stereo_check.py", stereo_run("st_ok", 6.0, 0), "--min-probes", "2")
         check("stereo_check: disparities +6 and -4 px measured within 1 px pass", r.returncode == 0, r.stdout + r.stderr)
@@ -571,6 +576,12 @@ def main():
         r = run("stereo_check.py", stereo_run("st_green", 6.0, 0, stripes=40), "--min-probes", "2")
         check("stereo_check: thin pure green columns in one eye fail the halo metric (RGB, right eye against left)",
               r.returncode == 1 and "OVER" in r.stdout and "R->L" in r.stdout, r.stdout + r.stderr)
+        r = run("stereo_check.py", stereo_run("st_feet", 6.0, 0, feet=(4, 4)), "--min-probes", "2", "--min-feet", "1")
+        check("stereo_check: feet probe: a model standing on a floor strip at its own disparity passes",
+              r.returncode == 0 and "feet: 1 measured, 1 within 1 px" in r.stdout, r.stdout + r.stderr)
+        r = run("stereo_check.py", stereo_run("st_feet_off", 6.0, 0, feet=(4, 0)), "--min-probes", "2", "--min-feet", "1")
+        check("stereo_check: feet probe: a model 4 px in front of the floor beneath it fails",
+              r.returncode == 1 and "FEET OFF" in r.stdout, r.stdout + r.stderr)
         r = run("stereo_check.py", stereo_run("st_bad_ui", 6.0, 12), "--min-probes", "2")
         check("stereo_check: a UI band that differs between the eyes fails", r.returncode == 1 and "UI band differs" in r.stdout,
               r.stdout + r.stderr)

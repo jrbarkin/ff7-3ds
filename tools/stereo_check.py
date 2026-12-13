@@ -27,6 +27,16 @@ say which StereoDebug mode the run used (debug=..., absent in Stage 5a logs, whi
   halo pixels must stay at or below --halo-max (default 0.5) percent of the game area. (Luma alone missed the
   field's pure green strips: green's luma, about 150, matches mid-grey.)
 
+- depth, feet (--min-feet N): a field dump's STEREOFEET line gives, per visible entity, its position projected to
+  the screen, the floor's parallax z/w there (the walkmesh, gfx_c3d.cpp floor_at; 0.9997 off the walkmesh) and the
+  lowest model vertex near it, and how many nearer model triangles overlap the boxes below. For each entity on the
+  walkmesh with no such triangle and no layer-2 tile in the box below (those keep their own z; they are reported, not
+  gated), whose lowest vertex is within 16 game rows of its position, two boxes are block matched like a probe: the lowest model pixels (56x11 top-screen pixels ending at the
+  lowest vertex) and the floor directly beneath (56x11 below it; one row of blocks, since a floor that comes
+  toward the camera changes its D quickly with the row). The expected D of the feet (that vertex's z) and of
+  the floor must be within 1 px of each other, and so must the two measured disparities, and the floor's measured D
+  must be within 1 px of its expected D. At least N such entities must be measured (default 0: no feet gate).
+
 In every mode the counters at the last line must read overflow=0 hazard=0 late=0, and cmdguard=0.
 
 --mono MONO_RUN is the same scenario with stereo off and the same StereoDump. A scene's frames are the same in both
@@ -51,6 +61,9 @@ PROBE_LINE = re.compile(r"STEREOP f=(\d+) .*? n=(\d+)((?: -?\d+,-?\d+,-?\d+,-?\d
 PROBE_PARAMS = re.compile(r"STEREOP f=(\d+) s=([\d.]+) .*?dn=([\d.]+) df=([\d.]+)")
 GAME_X0, GAME_X1 = 40, 360  # the game area's columns on the top screen
 MODE_LINE = re.compile(r"STEREOM f=(\d+) mode=(\d+)")
+FEET_LINE = re.compile(r"STEREOFEET f=(\d+) n=(\d+)((?: [-\d.]+(?:,[-\d.]+){6,8})*)")
+FULL_PARAMS = re.compile(r"STEREOP f=(\d+) s=([\d.]+) k=([\d.]+) zc=([\d.]+) dn=([\d.]+) df=([\d.]+)")
+FLOOR_Z = 0.9997  # the base layer's z: STEREOFEET's floor value off the walkmesh
 W, H = 400, 240  # the top screen in pixels; the game area is x 40..359
 BLOCK, SEARCH = 8, 24
 
@@ -85,6 +98,92 @@ def load(path):
     for r in rows:
         r["mode"] = modes.get(r["f"], 1)  # 1 battle, 2 field; logs before Stage 5c are all battle
     return rows, probes, os.path.dirname(os.path.abspath(path)), params
+
+
+def load_feet(path):
+    """STEREOFEET entries {f: [(x, y, zroot, zfloor, xfeet, yfeet, zfeet)]} and {f: (s, k, zc, dn, df)}."""
+    if os.path.isdir(path):
+        path = os.path.join(path, "ff7.log")
+    feet, full = {}, {}
+    with open(path, errors="replace") as f:
+        for line in f:
+            m = FEET_LINE.search(line)
+            if m:
+                feet[int(m.group(1))] = [(tuple(float(v) for v in item.split(",")) + (0.0, 0.0))[:9]
+                                         for item in m.group(3).split()]
+                continue
+            m = FULL_PARAMS.search(line)
+            if m:
+                full[int(m.group(1))] = tuple(float(v) for v in m.groups()[1:])
+    return feet, full
+
+
+def check_feet(rows, feet, full, folder, min_feet):
+    """The feet probe: an entity's lowest model pixels against the floor directly beneath them."""
+    ok = True
+    measured = good_n = off_mesh = expected_bad = occluded = 0
+    l2 = [0, 0]  # feet over layer-2 floor tiles: measured, within 1 px (reported, not gated)
+    worst = 0.0
+    for r in rows:
+        f = r["f"]
+        if not r["stereo"] or f not in feet or f not in full:
+            continue
+        lp = os.path.join(folder, "stereo", "%06u-L.bin" % f)
+        rp = os.path.join(folder, "stereo", "%06u-R.bin" % f)
+        if not (os.path.exists(lp) and os.path.exists(rp)):
+            continue
+        s, k, zc, dn, df = full[f]
+
+        def dexp(z):
+            return s * max(-dn, min(df, k * (z - zc)))
+        L, R = read_eye(lp), read_eye(rp)
+        for x, y, zroot, zfloor, xf, yf, zfeet, occl, tiles in feet[f]:
+            if abs(zfloor - FLOOR_Z) < 1e-6:
+                off_mesh += 1
+                continue
+            if occl:
+                occluded += 1  # another model in front of the boxes: they would measure that model
+                continue
+            if abs(yf - y) > 16:
+                continue  # the lowest vertex near it is not its feet
+            cx, cy = int(round(xf / 2 + 40)), int(round(yf / 2))
+            if not (GAME_X0 + 20 <= cx <= GAME_X1 - 20 and 18 <= cy <= H - 20):
+                continue
+            ef, et = dexp(zfeet), dexp(zfloor)
+            exp_ok = abs(ef - et) <= 1.0
+            mf, nf = probe_disparity(L, R, (cx - 28, cy - 10, cx + 28, cy + 1), ef)
+            mt, nt = probe_disparity(L, R, (cx - 28, cy + 1, cx + 28, cy + 12), et)
+            line = ("  f=%d feet (%d,%d): expected feet %.2f floor %.2f (the backdrop: %.2f); measured feet %s floor %s"
+                    % (f, cx, cy, ef, et, s * df, "%.2f" % mf if mf is not None else "-",
+                       "%.2f" % mt if mt is not None else "-"))
+            if tiles:  # the floor beneath is (partly) layer-2 tiles, which keep their own z: reported only
+                if mf is not None and mt is not None:
+                    l2[0] += 1
+                    l2[1] += abs(mf - mt) <= 1.0
+                print(line + "  (layer-2 tiles beneath: not gated)")
+                continue
+            expected_bad += not exp_ok
+            if mf is None or mt is None:
+                print(line + "  (not measured: %d/%d textured blocks)%s" % (nf, nt, "" if exp_ok else "  FEET OFF"))
+                continue
+            measured += 1
+            err = max(abs(mf - mt), abs(mt - et))
+            worst = max(worst, err, abs(ef - et))
+            good = exp_ok and err <= 1.0
+            good_n += good
+            print(line + ("" if good else "  FEET OFF by %.2f" % max(err, abs(ef - et))))
+    print("feet: %d measured, %d within 1 px, worst %.2f px; %d entities off the walkmesh, %d with a nearer model "
+          "over the boxes; %d with the expected feet and floor more than 1 px apart"
+          % (measured, good_n, worst, off_mesh, occluded, expected_bad))
+    print("feet over layer-2 floor tiles (their own z, not gated): %d measured, %d with feet and floor within 1 px"
+          % tuple(l2))
+    if measured < min_feet:
+        ok = False
+        print("FAIL: fewer than %d feet measured" % min_feet)
+    if good_n < measured or expected_bad:
+        ok = False
+        print("FAIL: feet off the floor beneath them by more than 1 px")
+    return ok
 
 
 def morton8(x, y):
@@ -276,6 +375,7 @@ def main(argv):
     ap.add_argument("--halo-tol", type=int, default=24)
     ap.add_argument("--halo-max", type=float, default=0.5)
     ap.add_argument("--mode", type=int, choices=(1, 2), help="check only battle (1) or field (2) dumps")
+    ap.add_argument("--min-feet", type=int, default=0, help="feet probes that must be measured (field, depth)")
     a = ap.parse_args(argv)
     rows, probes, folder, params = load(a.run)
     if a.mode:
@@ -319,6 +419,9 @@ def main(argv):
             print("FAIL: no dump differs between the eyes: no depth drawn")
         ok = check_probes(st, probes, folder, a.min_probes, params) and ok
         ok = check_halo(st, params, folder, a.halo_tol, a.halo_max) and ok
+        feet, full = load_feet(a.run)
+        if feet or a.min_feet:
+            ok = check_feet(st, feet, full, folder, a.min_feet) and ok
     if last["overflow"] or last["hazard"] or last["late"] or last.get("cmdguard", 0):
         ok = False
         print("FAIL: overflow, hazard, late and cmdguard must read 0")
