@@ -24,6 +24,10 @@ int plat_suspend_park_requested(void);
 
 /* Wake every parked thread at once (shutdown: the thread must see its quit flag and exit). */
 void plat_suspend_release_all(void);
+/* Shutdown of one subsystem: wake only its own parked thread (others stay parked; HOME then Close). */
+void plat_suspend_release(int slot);
+/* Sound-buffer cache flush: GSPGPU normally, the kernel's svcFlushProcessDataCache while the DSP sleeps. */
+void plat_snd_cache_flush(const void *addr, u32 size);
 
 /* Main loop, each time aptMainLoop returns true (all APT and DSP hooks have run): resumes parked threads once
  * NDSP is up again. With APT_SUSPEND_SIM it also runs the simulated suspend. */

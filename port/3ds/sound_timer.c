@@ -85,10 +85,13 @@ static void timer_lock_ready(void)
     }
 }
 
+static volatile int g_park_slot = -1; /* the timer thread's suspend slot, for SndTimerShutdown */
+
 static void timer_thread_main(void *arg)
 {
     /* The callbacks call the SndBuf functions (NDSP): park while the DSP sleeps (apt_suspend.c). */
     int slot = plat_suspend_register("sound timer");
+    g_park_slot = slot;
 
     (void)arg;
     while (g_timer_run) {
@@ -190,7 +193,7 @@ void SndTimerShutdown(void)
     int i;
     if (g_timer_thread) {
         g_timer_run = 0;
-        plat_suspend_release_all(); /* a parked thread must see g_timer_run */
+        plat_suspend_release(g_park_slot); /* only this thread */
         threadJoin(g_timer_thread, U64_MAX);
         threadFree(g_timer_thread);
         g_timer_thread = NULL;

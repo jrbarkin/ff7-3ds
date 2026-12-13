@@ -30,6 +30,8 @@
 #include "platform.h"
 #include "win32/sound.h"
 
+static volatile int g_park_slot = -1; /* the worker's suspend slot, for SndMusicShutdown */
+
 #define MUSIC_BUFS 8
 #define MUSIC_FRAMES 4096 /* per wave buffer: about 93 ms at 44.1 kHz */
 #define MUSIC_STACK (48 * 1024)
@@ -280,6 +282,7 @@ static void worker(void *arg)
 {
     int paused_applied = 0;
     int slot = plat_suspend_register("music worker"); /* parks while the DSP sleeps (apt_suspend.c) */
+    g_park_slot = slot;
 
     (void)arg;
     while (g_run) {
@@ -446,7 +449,7 @@ void SndMusicShutdown(void)
 {
     if (g_thread) {
         g_run = 0;
-        plat_suspend_release_all(); /* a parked worker must see g_run */
+        plat_suspend_release(g_park_slot); /* only this worker: the timer stays parked if the DSP still sleeps */
         threadJoin(g_thread, U64_MAX);
         threadFree(g_thread);
         g_thread = NULL;

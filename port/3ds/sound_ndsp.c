@@ -348,7 +348,7 @@ void SndBufUnlock(int buffer)
 {
     SndBuf *b = from_handle(buffer);
     if (b && b->data)
-        GSPGPU_FlushDataCache(b->data->mem, b->data->size);
+        plat_snd_cache_flush(b->data->mem, b->data->size); /* the kernel's flush while the DSP sleeps */
 }
 
 static void start_voice(SndBuf *b)
@@ -387,7 +387,7 @@ static void start_voice(SndBuf *b)
     memset(b->wb, 0, sizeof(b->wb));
     b->nbufs = 0;
     b->start_off = 0;
-    GSPGPU_FlushDataCache(src, size);
+    plat_snd_cache_flush(src, size); /* the kernel's flush while the DSP sleeps */
     if (b->looping && pos > 0) {
         w = &b->wb[b->nbufs++];
         w->data_vaddr = src + pos;

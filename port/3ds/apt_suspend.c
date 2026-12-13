@@ -17,11 +17,13 @@
  *     it logs how many DSP calls our threads made while the DSP slept, and marks the threads resumable.
  *   - plat_suspend_main_poll, from the main loop once aptMainLoop returns (all hooks have run), resumes them.
  *   - plat_dsp_flush: the movie player flushes on the main thread, which is not parked; during system sleep
- *     (hooks on the APT thread) its flush goes through GSPGPU_FlushDataCache instead (the same cache flush,
- *     another service) and is counted as an attempt.
+ *     (hooks on the APT thread) its flush goes through svcFlushProcessDataCache instead (the same cache flush,
+ *     done by the kernel, no service) and is counted as an attempt. plat_snd_cache_flush does the same for the
+ *     sound buffers that any thread fills (GSPGPU_FlushDataCache normally).
  *   - an APT hook logs suspend, restore, sleep, wakeup and exit with the game mode and the music state.
  *
- * Builds: APT_SUSPEND_SIM simulates a HOME press at the start of the battle music (aptDspSleep, 2 s, then
+ * Builds: APT_SUSPEND_SIM simulates a HOME press when the first music track opens (in first_battle.json the field
+ * music after the opening movie; aptDspSleep, 2 s, then
  * aptDspWakeup, called from the main loop as aptJumpToHomeMenu does; Azahar has no HOME Menu).
  * APT_SUSPEND_NOPARK is the probe: no parking and no diversion, the old behaviour, with the same counters. */
 #include <3ds.h>
@@ -33,7 +35,6 @@
 
 #define MAX_SLOTS 4
 #define PARK_WAIT_MS 500
-#define BACK_HOOK_GRACE_MS 500
 
 extern short g_EngineGameMode;
 
@@ -41,6 +42,7 @@ typedef struct Slot {
     const char *name;
     volatile int used;
     volatile int parked;
+    volatile int release; /* shutdown: this thread leaves its checkpoint even while others stay parked */
 } Slot;
 
 static Slot g_slot[MAX_SLOTS];
@@ -139,7 +141,8 @@ static void back_hook(DSP_HookType type)
     if (type != DSPHOOK_ONWAKEUP && type != DSPHOOK_ONCANCEL)
         return;
     LightLock_Lock(&g_gate);
-    g_dsp_asleep = 0;
+    if (type == DSPHOOK_ONWAKEUP)
+        g_dsp_asleep = 0; /* on ONCANCEL (HOME then Close) the HOME Menu still owns the DSP: stay diverted */
     calls = g_dsp_calls_asleep;
     attempts = g_attempts_asleep;
     LightLock_Unlock(&g_gate);
@@ -179,6 +182,7 @@ int plat_suspend_register(const char *name)
         if (!g_slot[i].used) {
             g_slot[i].name = name;
             g_slot[i].parked = 0;
+            g_slot[i].release = 0;
             g_slot[i].used = 1;
             slot = i;
             break;
@@ -206,9 +210,17 @@ void plat_suspend_checkpoint(int slot)
     if (slot < 0 || slot >= MAX_SLOTS || !plat_suspend_park_requested())
         return;
     __atomic_store_n(&g_slot[slot].parked, 1, __ATOMIC_SEQ_CST);
-    while (plat_suspend_park_requested())
+    while (plat_suspend_park_requested() && !__atomic_load_n(&g_slot[slot].release, __ATOMIC_SEQ_CST))
         LightEvent_WaitTimeout(&g_resume_ev, 100 * 1000000LL);
     __atomic_store_n(&g_slot[slot].parked, 0, __ATOMIC_SEQ_CST);
+}
+
+void plat_suspend_release(int slot)
+{
+    /* Shutdown of one subsystem: only its own thread leaves the checkpoint (within 100 ms); any other parked
+     * thread stays parked while the HOME Menu may still own the DSP (HOME then Close). */
+    if (slot >= 0 && slot < MAX_SLOTS)
+        __atomic_store_n(&g_slot[slot].release, 1, __ATOMIC_SEQ_CST);
 }
 
 void plat_suspend_release_all(void)
@@ -228,10 +240,25 @@ void plat_dsp_flush(const void *addr, u32 size)
         g_dsp_calls_asleep++;
         DSP_FlushDataCache(addr, size);
 #else
-        GSPGPU_FlushDataCache(addr, size);
+        svcFlushProcessDataCache(CUR_PROCESS_HANDLE, (u32)addr, size); /* the same cache flush, no service */
 #endif
     } else {
         DSP_FlushDataCache(addr, size);
+    }
+    LightLock_Unlock(&g_gate);
+}
+
+void plat_snd_cache_flush(const void *addr, u32 size)
+{
+    /* Sound buffers filled by any thread (the music worker, the sound timer, the game's SFX preload jobs at battle
+     * entry). Normally GSPGPU_FlushDataCache as before; while the DSP sleeps, the kernel's own cache flush, so no
+     * thread of ours makes a gsp:: or dsp:: service call while the HOME Menu has the hardware. */
+    LightLock_Lock(&g_gate);
+    if (g_dsp_asleep) {
+        g_attempts_asleep++;
+        svcFlushProcessDataCache(CUR_PROCESS_HANDLE, (u32)addr, size);
+    } else {
+        GSPGPU_FlushDataCache(addr, size);
     }
     LightLock_Unlock(&g_gate);
 }
@@ -273,12 +300,7 @@ void plat_suspend_main_poll(void)
         run_sim();
 #endif
     if (g_cycle_open && !g_dsp_asleep) {
-        int resume = g_wake_ready;
-        if (!resume && g_front_wake_ms && plat_ticks_ms() - g_front_wake_ms >= BACK_HOOK_GRACE_MS) {
-            plat_log("apt: the DSP woke but the back hook never ran; resuming the DSP threads anyway");
-            resume = 1;
-        }
-        if (resume) {
+        if (g_wake_ready) {
             char m[96];
             g_wake_ready = 0;
             g_front_wake_ms = 0;
