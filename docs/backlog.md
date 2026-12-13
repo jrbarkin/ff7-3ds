@@ -32,6 +32,9 @@ Observed issues and requests waiting for a work wave. Each entry states the symp
   - a PC 3D viewer the builder writes from the player's files (anaglyph or an interactive view), to tune field depth
     without the console. It shows the depth the data already has (walkmesh, layer-2 tile depths, the models) and our
     extrapolations for the pre-rendered backgrounds as separate, switchable layers, so the two can be compared.
+    **Built (2026-12-12):** `tools/scene_viewer.py` and the GFX_TRACE `SceneDump` capture (docs/stereo.md "PC 3D
+    viewer"), from a trace build's run for now, not yet from the builder. The background depth estimate and the
+    cut-out linking will add their layers to it.
 - **Old 3DS (measured 2026-12-12, New 3DS in its Old 3DS mode, old pacing):** fields 16-21 fps, battles 12, movies
   15. Per field frame: CPU geometry + the D3D translation 16 ms, resolve and vertex flush 6.6 ms, double pacer 9.6
   ms. The vblank pacer should bring battles to 15 (32 ms of slack); fields need the GPU path: model transforms in

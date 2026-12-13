@@ -167,6 +167,9 @@ static struct {
     int lastStereo, lastWant; /* the previous presented frame */
     unsigned dumpCount;
 } s3d;
+#ifdef GFX_TRACE
+static int s3dSceneEvery; /* registry SceneDump (scene_capture) */
+#endif
 static int floor_alloc(void); /* PORT(stereo): the floor's memory (below), only when it is configured */
 static void floor_free(void);
 
@@ -308,6 +311,7 @@ int gfxn_init(void)
     s3d.dump = plat_config_dword("StereoDump", 0); /* with stereo off too: the mono reference */
     s3d.dumpEvery = plat_config_dword("StereoDumpEvery", 64); /* after the first 16, every Nth dump saves its eyes */
     s3d.dumpEvery = s3d.dumpEvery > 0 ? s3d.dumpEvery : 64;
+    s3dSceneEvery = plat_config_dword("SceneDump", 0); /* every Nth dump with saved eyes writes its scene */
 #endif
     if (!g.gfxUp) {
         gfxInitDefault();
@@ -2295,6 +2299,164 @@ static int stereo_cmd_fits(void)
     return 0;
 }
 
+#ifdef GFX_TRACE
+/* SceneDump=N (GFX_TRACE builds, with StereoDump): every Nth dump whose eyes are saved also writes the frame's scene,
+ * sdmc:/3ds/ff7-3ds/stereo/<frame>-scene.bin, for tools/scene_viewer.py (docs/stereo.md "PC 3D viewer"). Written in
+ * the replay, while the record, the ring and the walkmesh still hold the frame. All little endian:
+ *   header (64 bytes): "FF7SCENE", u32 version 1, frame, mode (1 battle, 2 field), screen w, h (640, 480),
+ *     f32 s, k, zc, dn, df (D(z) = s * clamp(k*(z - zc), -dn, +df) top-screen px), u32 textures, draws, walkmesh
+ *     triangles, slider;
+ *   per texture: u32 w, h, then w*h RGBA8 (bytes r, g, b, a), top row first; draws name them by their order;
+ *   per draw (36 bytes): u8 kind (0 draw, 1 clear, 2 forced clear, 3 halo fill copy), layer (0 scene, 1 flat),
+ *     zTest, zWrite, zFunc, blend, srcBlend, dstBlend, alphaTest, alphaFunc, alphaRef, cull, texBlend, linear,
+ *     colorKey, 0, i16 clip[4], i32 texture (-1: none), u32 vertices, indices; then per vertex (36 bytes) f32 x, y
+ *     (game px, divided by w), zw (the depth test's z/w), par (the z/w the eye shift used), w, u, v (0..1 over the
+ *     texture's w x h, v 0 the top row), u8 r, g, b, a, source (SCENE_SRC_*), 0, 0, 0; then the u16 triangle
+ *     indices, padded to 4;
+ *   per walkmesh triangle: 9 f32, x, y, z/w of each corner (game px, the frame's scroll applied). */
+enum { SCENE_SRC_MODEL, SCENE_SRC_TILE, SCENE_SRC_BACKDROP, SCENE_SRC_WALKMESH, SCENE_SRC_EXTENSION, SCENE_SRC_FLAT,
+       SCENE_SRC_CLEAR, SCENE_SRC_FILL };
+static struct {
+    unsigned saved; /* dumps with saved eyes so far (the Nth of them writes its scene) */
+    GfxnTex *tex[256];
+} s3dScene;
+
+static void scene_texel_row(const GfxnTex *t, unsigned y, uint8_t *o)
+{
+    const uint8_t *d = (const uint8_t *)t->tex.data;
+    for (unsigned x = 0; x < (unsigned)t->w; x++, o += 4) {
+        const unsigned at = tiled_index(x, y, (unsigned)t->tw);
+        if (t->fmt == GFXN_TEX_RGBA8) {
+            const uint32_t p = ((const uint32_t *)d)[at];
+            o[0] = (uint8_t)(p >> 24), o[1] = (uint8_t)(p >> 16), o[2] = (uint8_t)(p >> 8), o[3] = (uint8_t)p;
+            continue;
+        }
+        const unsigned p = ((const uint16_t *)d)[at];
+        if (t->fmt == GFXN_TEX_RGBA4) {
+            o[0] = (uint8_t)((p >> 12) * 17), o[1] = (uint8_t)(((p >> 8) & 15) * 17);
+            o[2] = (uint8_t)(((p >> 4) & 15) * 17), o[3] = (uint8_t)((p & 15) * 17);
+        } else if (t->fmt == GFXN_TEX_RGB565) {
+            o[0] = (uint8_t)(((p >> 11) << 3) | (p >> 13)), o[1] = (uint8_t)((((p >> 5) & 63) << 2) | ((p >> 9) & 3));
+            o[2] = (uint8_t)(((p & 31) << 3) | ((p >> 2) & 7)), o[3] = 255;
+        } else {
+            o[0] = (uint8_t)(((p >> 11) << 3) | (p >> 13)), o[1] = (uint8_t)((((p >> 6) & 31) << 3) | ((p >> 8) & 7));
+            o[2] = (uint8_t)((((p >> 1) & 31) << 3) | ((p >> 3) & 7)), o[3] = (p & 1) ? 255 : 0;
+        }
+    }
+}
+
+static int scene_tex_index(GfxnTex *t, unsigned *n)
+{
+    if (!t || !t->tex.data)
+        return -1;
+    for (unsigned i = 0; i < *n; i++)
+        if (s3dScene.tex[i] == t)
+            return (int)i;
+    if (*n >= sizeof s3dScene.tex / sizeof s3dScene.tex[0])
+        return -1;
+    s3dScene.tex[*n] = t;
+    return (int)(*n)++;
+}
+
+static void scene_capture(void)
+{
+    if (s3dSceneEvery <= 0 || s3d.dump <= 0 || (s3d.dumpCount + 1u) % (unsigned)s3d.dump)
+        return;
+    const unsigned k = (s3d.dumpCount + 1u) / (unsigned)s3d.dump; /* stereo_dump's number for this frame */
+    if ((k > 16 && k % (unsigned)s3d.dumpEvery) || s3dScene.saved++ % (unsigned)s3dSceneEvery)
+        return;
+    mkdir("sdmc:/3ds/ff7-3ds/stereo", 0777);
+    char path[64];
+    snprintf(path, sizeof path, "sdmc:/3ds/ff7-3ds/stereo/%06u-scene.bin", g.frameNo);
+    FILE *f = fopen(path, "wb");
+    if (!f)
+        return;
+    setvbuf(f, NULL, _IOFBF, 32 * 1024);
+    unsigned nt = 0;
+    for (unsigned i = 0; i < s3d.n; i++)
+        scene_tex_index(s3d.rec[i].kind == REC_DRAW || s3d.rec[i].kind == REC_FILL ? s3d.rec[i].s.tex : NULL, &nt);
+    const int walk = fl.have && fl.block;
+    struct {
+        char magic[8];
+        uint32_t version, frame, mode, w, h;
+        float s, k, zc, dn, df;
+        uint32_t ntex, ndraw, nwalk, slider;
+    } hd = {{'F', 'F', '7', 'S', 'C', 'E', 'N', 'E'}, 1u, g.frameNo, (uint32_t)s3d.want, GFXN_SCREEN_W, GFXN_SCREEN_H,
+            s3d.s, s3d.k, s3d.zc, s3d.dn, s3d.df, nt, s3d.n, walk ? fl.n : 0u, (uint32_t)s3d.slider};
+    fwrite(&hd, sizeof hd, 1, f);
+    static uint8_t row[1024 * 4];
+    for (unsigned i = 0; i < nt; i++) {
+        const GfxnTex *t = s3dScene.tex[i];
+        const uint32_t wh[2] = {(uint32_t)t->w, (uint32_t)t->h};
+        fwrite(wh, sizeof wh, 1, f);
+        GSPGPU_InvalidateDataCache(t->tex.data, t->tex.size);
+        for (unsigned y = 0; y < (unsigned)t->h; y++) {
+            scene_texel_row(t, y, row);
+            fwrite(row, 4u * (unsigned)t->w, 1, f);
+        }
+    }
+    unsigned verts = 0;
+    for (unsigned i = 0; i < s3d.n; i++) {
+        const StereoRec *e = &s3d.rec[i];
+        unsigned nv = 0;
+        for (unsigned m = 0; m < e->n; m++)
+            nv = e->ib[m] >= nv ? e->ib[m] + 1u : nv;
+        const GfxnState *st = &e->s;
+        const int draw = e->kind == REC_DRAW || e->kind == REC_FILL;
+        const GfxnTex *t = draw ? st->tex : NULL;
+        int32_t ti = draw ? scene_tex_index(st->tex, &nt) : -1;
+        t = ti >= 0 ? t : NULL;
+        const uint8_t kind = e->kind == REC_DRAW ? 0 : e->kind == REC_CLEAR ? 1 : e->kind == REC_FORCED ? 2 : 3;
+        const uint8_t b[16] = {kind, e->layer, st->zTest, st->zWrite, st->zFunc, st->blend, st->srcBlend,
+                               st->dstBlend, st->alphaTest, st->alphaFunc, st->alphaRef, st->cull, st->texBlend,
+                               st->linear, st->colorKey, 0};
+        const uint32_t cnt[2] = {nv, e->n};
+        fwrite(b, sizeof b, 1, f);
+        fwrite(st->clip, sizeof st->clip, 1, f);
+        fwrite(&ti, sizeof ti, 1, f);
+        fwrite(cnt, sizeof cnt, 1, f);
+        for (unsigned m = 0; m < nv; m++) {
+            const Vtx *q = &e->vb[m];
+            const float w = q->w != 0.0f ? q->w : 1.0f;
+            const float x = q->x / w, y = q->y / w;
+            float zw = e->kind == REC_FILL ? STEREO_FILL_Z : q->z / w;
+            const float par = e->par ? e->par[m] : zw;
+            uint8_t src = SCENE_SRC_FILL;
+            if (e->kind == REC_CLEAR || e->kind == REC_FORCED)
+                src = SCENE_SRC_CLEAR;
+            else if (e->kind == REC_DRAW && e->layer)
+                src = SCENE_SRC_FLAT;
+            else if (e->kind == REC_DRAW && q->w != 1.0f)
+                src = SCENE_SRC_MODEL;
+            else if (e->kind == REC_DRAW && (q->z != FLOOR_Z || s3d.want != 2))
+                src = SCENE_SRC_TILE;
+            else if (e->kind == REC_DRAW)
+                src = walk && floor_mesh(x - fl.ox, y - fl.oy) < 1e30f ? SCENE_SRC_WALKMESH
+                      : par != FLOOR_Z                                ? SCENE_SRC_EXTENSION
+                                                                      : SCENE_SRC_BACKDROP;
+            const float fv[7] = {x, y, zw, par, q->w, t ? q->u / t->su : q->u, t ? (1.0f - q->v) / t->sv : q->v};
+            const uint8_t c[8] = {q->r, q->g, q->b, q->a, src, 0, 0, 0};
+            fwrite(fv, sizeof fv, 1, f);
+            fwrite(c, sizeof c, 1, f);
+        }
+        fwrite(e->ib, 2u, e->n, f);
+        if (e->n & 1u)
+            fwrite("\0\0", 2u, 1, f);
+        verts += nv;
+    }
+    for (unsigned i = 0; walk && i < fl.n; i++) {
+        const float *q = fl.src + fl.tri[i].src * 9u;
+        const float c[9] = {q[0] + fl.ox, q[1] + fl.oy, q[2], q[3] + fl.ox, q[4] + fl.oy, q[5],
+                            q[6] + fl.ox, q[7] + fl.oy, q[8]};
+        fwrite(c, sizeof c, 1, f);
+    }
+    const long bytes = ftell(f);
+    fclose(f);
+    plat_log("SCENE f=%u mode=%d draws=%u verts=%u textures=%u walkmesh=%u bytes=%ld", g.frameNo, s3d.want, s3d.n,
+             verts, nt, walk ? fl.n : 0u, bytes);
+}
+#endif
+
 /* Present of a stereo frame, between the two resolves: the record again into the SS, with the left eye's uniform for
  * scene entries and 0 for flat entries and clears. */
 static void stereo_replay(void)
@@ -2326,6 +2488,7 @@ static void stereo_replay(void)
         }
     } else if (s3d.dump > 0)
         stereo_probes();
+    scene_capture(); /* SceneDump: the frame's scene for tools/scene_viewer.py */
 #endif
 }
 

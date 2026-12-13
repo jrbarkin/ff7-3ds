@@ -41,6 +41,12 @@ All notable changes to this project are documented here. The format follows
 
 ### Added
 
+- A PC 3D viewer for stereo scenes (docs/stereo.md "PC 3D viewer"). A trace build with `SceneDump` saves a stereo
+  frame's scene (every draw with the depth its eye shift used, the walkmesh and the textures) next to the stereo
+  dumps, and `tools/scene_viewer.py` turns it into one HTML page with an orbit view, anaglyph, side by side and a
+  depth map, where the depth the game data has and our extrapolations are separate layers, plus PNG previews. The
+  eyes it renders from a capture match the console's own to within 0.4 levels per channel in fields and 2.3 in a
+  battle. The output holds game art and stays outside the repository.
 - Stereo 3D groundwork (Stage 5a), off by default: with the registry value `Stereo` set to 1 and the 3D slider up,
   battles draw a second, right-eye image. Both eyes are still identical (no depth yet). This stage checks that the
   second eye is drawn correctly and measures its cost before depth is added. With the slider at 0, or stereo off,

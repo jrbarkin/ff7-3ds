@@ -593,7 +593,8 @@ class AzaharRun:
         return str(dsts[-1] / name)
 
     def collect(self):
-        """Copy ff7.log, azahar_log.txt, texdump/, save/, perf/ and stereo/ into the output folder."""
+        """Copy ff7.log, azahar_log.txt, texdump/, save/, perf/ and stereo/ (the StereoDump eyes and the SceneDump
+        scenes, docs/stereo.md) into the output folder."""
         for src, dst in ((self.guest_log, "ff7.log"), (self.emu_log, "azahar_log.txt")):
             try:
                 shutil.copyfile(src, self.out / dst)

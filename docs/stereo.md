@@ -22,6 +22,7 @@ value is 8 hex digits, little endian (`01000000` = 1, `64000000` = 100).
 | `StereoDebug` | 1 = `zero`: both eyes with zero disparity (Stage 5a's check). 2 = `noscene`: only the flat layer (see "Depth") is drawn, in both eyes, so L == R everywhere unless something flat got shifted. Absent or 0: depth. |
 | `StereoSlider` | 0..100 replaces the 3D slider (for scenarios). Absent: the console's slider (`osGet3DSliderState`). |
 | `StereoDump` | N > 0, GFX_TRACE builds only: every Nth frame of a scene that asked for stereo, check and save both eyes (see "Checks" below). This works with stereo off too, as the mono reference. |
+| `SceneDump` | N > 0, GFX_TRACE builds only, with `StereoDump`: every Nth dump whose eyes are saved also writes the frame's scene for the PC 3D viewer (see "PC 3D viewer" below). |
 
 Boot logs `gfx: stereo on (registry Stereo=1): ...` with the settings, and the init line gives `VRAM free`.
 
@@ -371,6 +372,92 @@ dump of each run is the same game frame until an input lands on a different fram
 dumps where L == mono. It fails if L differs from mono while R (the live pass) still matches it. Use `StereoDump=1`
 and `first_battle.json`: in `pace=game` a battle runs catch-up steps whenever its frame rate leaves
 [14, 15], and those steps don't fall on the same frames in two runs.
+
+## PC 3D viewer
+
+`tools/scene_viewer.py` shows, on the PC, a scene as the stereo builds it: every recorded draw of one stereo frame
+with the depth its eye shift used, in an interactive 3D view, with the depth the game data has and our
+extrapolations as separate layers.
+
+**Capture.** A GFX_TRACE build with `StereoDump=N` and `SceneDump=M` writes
+`sdmc:/3ds/ff7-3ds/stereo/<frame>-scene.bin` for every Mth dump whose eyes are saved (the first 16 dumps and every
+`StereoDumpEvery`th after), next to that frame's `-L.bin` and `-R.bin`, and logs
+`SCENE f=<frame> mode=<1 battle, 2 field> draws= verts= textures= walkmesh= bytes=`. `tools/azahar_run.py` copies
+it into `RUN/stereo/` with the eyes. It is written during the replay (`scene_capture` in `gfx_c3d.cpp`), while the
+record, the ring and the walkmesh still hold the frame; a field scene is 0.3 to 5 MB, most of it textures. Release
+builds have none of it. The format, all little endian:
+
+- header, 64 bytes: `FF7SCENE`, u32 version (1), frame, mode, screen w and h (640, 480); f32 s, K, zc, Dn, Df (the
+  frame's D(z) = s * clamp(K*(z/w - zc), -Dn, +Df)); u32 textures, draws, walkmesh triangles, slider.
+- per texture: u32 w, h, then w*h RGBA8 (bytes r, g, b, a), top row first. Each texture the frame's draws use is
+  written once, decoded from the texture's tiled RGBA8, RGBA4, RGB5A1 or RGB565; draws name it by its order.
+- per draw, in record order, 36 bytes: u8 kind (0 draw, 1 clear, 2 forced clear, 3 halo fill copy), layer (0 scene,
+  1 flat), zTest, zWrite, zFunc, blend, srcBlend, dstBlend, alphaTest, alphaFunc, alphaRef, cull, texBlend, linear,
+  colorKey, 0; i16 viewport x, y, w, h; i32 texture (-1: none); u32 vertices, indices. Then per vertex, 36 bytes:
+  f32 x, y (game px, divided by w), zw (the depth test's z/w; 0.9996 for a fill copy), par (the z/w the eye shift
+  used: the floor's parallax for the base layer, otherwise zw), w, u, v (0..1 over the texture's w x h, v 0 the top
+  row); u8 r, g, b, a, source, 0, 0, 0. Then the u16 triangle indices, padded to 4 bytes.
+- per walkmesh triangle: 9 f32, x, y and z/w of each corner (game px, the frame's scroll applied).
+
+The vertex's source: 0 model (projected, w != 1: the field's characters, all of a battle's scene), 1 layer-2 tile
+(w = 1 with its own z; in a field also the movie's quad), 2 base layer at the backdrop (z/w 0.9997 and the parallax
+left there), 3 base layer on the walkmesh, 4 base layer on the floor extension below it, 5 flat (zero parallax:
+`plat_gfx_layer` brackets and the driver's two rules), 6 clear, 7 halo fill copy. A field's front tiles at
+z = 0.001 (md1stin's train) meet the screen-overlay rule and come out as 5; with Dn = 0 they would sit at the screen
+plane anyway.
+
+**Converter.** `python3 tools/scene_viewer.py RUN [--frame N] [--out DIR]` (`--list` lists a run's scenes; the
+default is the last one) writes `DIR/index.html` and four PNG previews. DIR defaults to
+`~/.local/share/ff7-3ds/viewer/<run>-<frame>/`; the tool refuses a DIR inside the repository, because the output
+holds game art (it must never be committed or uploaded). It needs only Python 3: no numpy, no Pillow. Each draw's
+triangles are clipped as the GPU clips them (w > 0, 0 <= z/w <= 1, the draw's viewport plus 16 px), so a battle
+floor's vertices behind the camera don't smear across the view. A triangle takes its vertices' source; one with an
+extrapolated corner counts as extrapolated (the extension before the backdrop).
+
+When the run also saved that frame's eyes, the tool renders both eyes from the scene in Python and compares them
+with the captured `-L.bin` and `-R.bin` (the 320x240 game area). In the three scenes below, the mean difference is
+0.4 levels per channel in the fields (99.6 to 99.7% of pixels within 24 levels) and 2.3 in the battle (97.9%; the
+rest is the supersample's 2x2 filter against our point sampling on the textured floor). So the capture is the frame
+the console drew, in both eyes.
+
+**The page.** One self-contained HTML file: raw WebGL2, no libraries, no network, the textures as data URIs.
+
+- Views: 3D orbit (x and y as on the screen, depth = D times the exaggeration; drag to orbit, right drag or shift
+  drag to pan, the wheel to zoom, a double click resets), red-cyan anaglyph, side by side L | R as the 3DS shows
+  them (each eye moved by s * D game px, as `gfx_stereo.v.pica` does, with the frame's zc, K, Dn and Df, the
+  game's own depth test and blending, and each draw's viewport as a scissor), and a depth map coloured by source
+  (darker is farther).
+- Sliders: the depth exaggeration (the orbit view) and the 3D slider s (the eyes; the frame's s to start).
+- Layers, one checkbox per source: the game's data (models, layer-2 tiles, the base layer on the walkmesh, the
+  walkmesh's wireframe), our extrapolations (the floor extension, the backdrop plane, the halo fill copies), and the
+  screen plane (flat UI, clears; clears are off to start and only the eyes draw them).
+
+The orbit view draws in record order with its own depth test: blended draws don't write depth. A background
+depth estimate and the cut-out tiles' links to their objects (docs/backlog.md) will be added as more layers.
+
+PNG previews, written next to the page, from the same triangles: `anaglyph.png` and `side_by_side.png` (the eyes at
+320x240, the 3DS's game area), `depth_map.png` (640x480, coloured by source as the page does, the walkmesh in
+yellow), `oblique.png` (a perspective from 35 degrees left and 20 above, the depth exaggerated 40 times).
+
+The three scenes of 2026-12-12 (Azahar, `StereoDump=20`, `StereoDumpEvery=4`, slider 100; viewers outside the
+repository):
+
+```
+python3 tools/azahar_run.py run ff7-3ds.3dsx RUN --scenario tools/scenarios/to_md1_1.json \
+  --registry "1 4 Stereo 01000000" --registry "1 4 StereoField 01000000" --registry "1 4 StereoDump 14000000" \
+  --registry "1 4 StereoDumpEvery 04000000" --registry "1 4 SceneDump 03000000" --qt-u32 Layout/factor_3d=100
+python3 tools/scene_viewer.py RUN --frame 2776
+```
+
+| scene | run, frame | draws | textures | walkmesh | the eyes against the capture |
+|---|---|---|---|---|---|
+| md1stin, the train at the platform (field) | `to_md1_1`, 2776 | 117 | 30 | 39 triangles | 0.4 levels, 99.7% |
+| md1_1 (field) | `to_md1_1`, 5763 | 103 | 31 | 34 triangles | 0.4 levels, 99.6% |
+| the first battle | `first_battle` (`SceneDump=4`, no `StereoField`), 3730 | 107 | 18 | none | 2.3 levels, 97.9% |
+
+`tools/ci_selftests.py` runs `scene_viewer.py --selftest`: a synthetic scene with no game data (the format's round
+trip, the source rule, the eye shift of the backdrop by s * Df, the flat layer the same in both eyes, the page's
+lack of external references).
 
 ## Not verified
 
