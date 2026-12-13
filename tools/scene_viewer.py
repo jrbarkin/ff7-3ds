@@ -275,14 +275,26 @@ def reproject(cam, p):
     return (c[0] / c[3], c[1] / c[3], c[2] / c[3], c[3])
 
 
-def vertex_z(sc, v, flat):
+def vertex_z(sc, v, flat, shown=True):
     """The z/w a vertex is placed at: the flat layer and clears on the screen plane (zc, where the eye shift is 0);
     everything else at the z/w its eye shift used (a model's or tile's own z/w; the base layer's floor depth, or the
-    backdrop's, which stays a flat card at that depth)."""
-    return sc["zc"] if flat else (v[3] if v[3] == v[3] else v[2])
+    backdrop's, which stays a flat card at that depth).
+    shown (the default, what the views use): the depth the 3DS SHOWS it at, after the same clamp the eye shift
+    applies, D = clamp(K*(z - zc), -Dn, +Df), so z_shown = zc + D/K. The backdrop's 0.9997 only means "as far as
+    possible"; unprojected raw it lands near the camera's far plane and stretches every base-layer tile that touches
+    it into a streak, while on the console it shows at +Df, just behind the floor. shown=False: the raw z/w, for the
+    geometry checks (reprojection, model w, walkmesh)."""
+    if flat:
+        return sc["zc"]
+    z = v[3] if v[3] == v[3] else v[2]
+    k = sc["k"]
+    if shown and k > 0:
+        d = max(-sc["dn"], min(sc["df"], k * (z - sc["zc"])))
+        return sc["zc"] + d / k
+    return z
 
 
-def view_space(sc, cam, tris):
+def view_space(sc, cam, tris, shown=True):
     """Per draw, per triangle, its corners in view space, (X, Y, Z, clamped): each vertex unprojected with the
     scene's own camera at vertex_z. A z/w the projection can't invert (past its far limit) is clamped to the
     farthest one it can (clamped 1)."""
@@ -295,7 +307,7 @@ def view_space(sc, cam, tris):
         for _, vs in dt:
             t = []
             for v in vs:
-                p = unproject(cam, v[0], v[1], vertex_z(sc, v, flat))
+                p = unproject(cam, v[0], v[1], vertex_z(sc, v, flat, shown))
                 if p is not None:
                     t.append(p + (0,))
                     continue
@@ -987,7 +999,7 @@ def convert(path, out, run_name, quiet=False, check_eye=True):
     ow, oh = 640, 480
     write_png(os.path.join(out, "oblique.png"), ow, oh,
               render(sc, tris, ("oblique", math.radians(35), math.radians(20), 1.0, 1.6), ow, oh, cam=cam, vt=vt))
-    chk = checks(sc, cam, tris, vt)
+    chk = checks(sc, cam, tris, view_space(sc, cam, tris, shown=False))  # the geometry checks use the raw depth
     msg = ["scene_viewer: %s -> %s" % (path, os.path.join(out, "index.html")),
            "  frame %d, %s; s %.2f K %.1f zc %.3f Dn %.1f Df %.1f; %d draws, %d textures, %d walkmesh triangles"
            % (sc["frame"], "field" if sc["mode"] == 2 else "battle", sc["s"], sc["k"], sc["zc"], sc["dn"], sc["df"],
@@ -1066,7 +1078,7 @@ def camera_selftest(check, tmp):
     tz = [unproject(cam, q[0], q[1], q[2])[2] for q in back["draws"][2]["verts"]]
     check("unproject: a w = 1 tile's z/w inverts to its depth (Z 2000)", all(abs(z - 2000.0) < 2.0 for z in tz))
     tris = triangles(back)
-    vt = view_space(back, cam, tris)
+    vt = view_space(back, cam, tris, shown=False)
     r = checks(back, cam, tris, vt, min_verts=8)
     check("checks: reprojection from the camera under 0.5 px (%.2e px)" % r["reproj_px"],
           r["reproj_px"] < 0.5 and r["reproj_n"] > 0 and r["clamped"] == 0)

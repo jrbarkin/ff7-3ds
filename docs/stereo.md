@@ -505,6 +505,14 @@ version 1 scene still read, the intrinsics, models and a tile unprojected to the
 reprojection, the walkmesh through a turned field camera, two equal boxes at depths 500 and 1500 the same size in
 view space, and the orbit at its reset reproducing the screen).
 
+**Reading the orbit view.** It places each point at the depth the 3DS shows it at (the same clamp as the eye shift,
+so the backdrop sits at +Df, not at its marker z/w 0.9997), unprojected with the scene's own camera. Battles are real
+3D geometry and come out as a true stage. In fields the characters, cut-out tiles and walkmesh floor are real too,
+but where one base-layer tile joins the near floor to the far backdrop (our extrapolation), that tile is stretched
+across the whole distance and shows as a streak. On the console the same seam is a step of at most Df inside one
+tile; the orbit view shows it at its true size, which is where field depth needs work (cut-out linking, a depth
+estimate). The side-by-side and anaglyph modes show what the eyes get on the 3DS.
+
 ## Not verified
 
 - Hardware: the doubled `gpu_ms`, the texture-cache clear before the second sampling of the supersample target
