@@ -15,6 +15,9 @@
 #include "lib/enums/graphics.h"
 #include <math.h>
 #include "lib/com_abi.h"
+#ifdef GFX_TRACE
+#include "gfx_native.h" /* PORT(gfx trace): gfxn_trace_projection */
+#endif
 
 /* PORT: lib/api/graphics.h forward-declares IUnknown; give it the decomp's own COM base layout. */
 struct IUnknown : ComUnknown {};
@@ -1561,6 +1564,32 @@ int __cdecl ComposeInputWithCachedTransforms(int matrix, void *dst)
     return flag;
 }
 
+#ifdef GFX_TRACE
+/*
+ * PORT(gfx trace): hands the driver the context's screen projection, projection x viewport (row vectors), for the
+ * PC 3D viewer's unprojection (docs/stereo.md "PC 3D viewer"). Called where the screen transform is rebuilt (a new
+ * projection or view) and once per stereo field frame (Field_StereoPublishFloor).
+ */
+extern "C" void Gfx_TraceScreenProjection(void)
+{
+    int viewportBuf[16];
+    float pv[16];
+    GfxEngineContext *ctx = GetEngineContext();
+    int projection;
+
+    if (ctx == 0 || ctx->opaqueSet == 0) {
+        return;
+    }
+    projection = GetCachedDeviceTransform(GFX_MATRIX_SLOT_PROJECTION, (GfxPolygonSetRecord *)ctx->opaqueSet->matrices);
+    if (projection == 0) {
+        return;
+    }
+    BuildViewportMatrix((struct GfxViewportMatrix *)(viewportBuf), ctx);
+    MultiplyMatrix4x4Full((void *)projection, viewportBuf, pv);
+    gfxn_trace_projection(pv);
+}
+
+#endif
 /*
  * Builds combined world-view-projection screen transform matrix.
  */
@@ -1586,6 +1615,9 @@ int __cdecl BuildScreenTransformMatrix(void *dst)
             BuildViewportMatrix((struct GfxViewportMatrix *)(viewportBuf), ctx);
             MultiplyMatrix4x4Full(viewProj, viewportBuf, dst);
             flag = 1;
+#ifdef GFX_TRACE
+            Gfx_TraceScreenProjection();
+#endif
         }
     }
     return flag;

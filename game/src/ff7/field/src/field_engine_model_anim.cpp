@@ -39,6 +39,7 @@
 #ifdef GFX_TRACE
 #include "gfx_native.h"
 extern "C" void __cdecl Field_TraceBackground(int phase); /* PORT(gfx trace): ad_list.cpp */
+extern "C" void Gfx_TraceScreenProjection(void); /* PORT(gfx trace): dx_mat.cpp */
 #endif
 extern "C" {
 
@@ -1484,6 +1485,9 @@ static void Field_StereoPublishFloor(void)
             }
         }
         gfxn_trace_feet(feet, nf);
+        /* the PC 3D viewer's camera: the walkmesh in field space with this frame's matrix, and the projection */
+        gfxn_trace_walkmesh(built, (const short *)verts, count);
+        Gfx_TraceScreenProjection();
     }
 #endif
 }

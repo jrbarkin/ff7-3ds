@@ -377,7 +377,8 @@ and `first_battle.json`: in `pace=game` a battle runs catch-up steps whenever it
 
 `tools/scene_viewer.py` shows, on the PC, a scene as the stereo builds it: every recorded draw of one stereo frame
 with the depth its eye shift used, in an interactive 3D view, with the depth the game data has and our
-extrapolations as separate layers.
+extrapolations as separate layers. The 3D view is the scene the game's camera saw: each vertex unprojected into
+the camera's view space with the frame's own projection, so it keeps its true proportions when orbited.
 
 **Capture.** A GFX_TRACE build with `StereoDump=N` and `SceneDump=M` writes
 `sdmc:/3ds/ff7-3ds/stereo/<frame>-scene.bin` for every Mth dump whose eyes are saved (the first 16 dumps and every
@@ -387,8 +388,15 @@ it into `RUN/stereo/` with the eyes. It is written during the replay (`scene_cap
 record, the ring and the walkmesh still hold the frame; a field scene is 0.3 to 5 MB, most of it textures. Release
 builds have none of it. The format, all little endian:
 
-- header, 64 bytes: `FF7SCENE`, u32 version (1), frame, mode, screen w and h (640, 480); f32 s, K, zc, Dn, Df (the
-  frame's D(z) = s * clamp(K*(z/w - zc), -Dn, +Df)); u32 textures, draws, walkmesh triangles, slider.
+- header, 64 bytes: `FF7SCENE`, u32 version (2; the tool still reads 1), frame, mode, screen w and h (640, 480); f32
+  s, K, zc, Dn, Df (the frame's D(z) = s * clamp(K*(z/w - zc), -Dn, +Df)); u32 textures, draws, walkmesh triangles,
+  slider.
+- version 2, the camera, 136 bytes: f32 PV[16], the context's screen projection (its projection matrix times the
+  viewport, row vectors as the game's: clip = (X, Y, Z, 1) * PV; zeros if the game gave none), f32 built[16], the
+  field camera's field-to-screen matrix the walkmesh was projected with (zeros in a battle), u32 field-space
+  walkmesh triangles, 0. The game hands them over in GFX_TRACE builds: `Gfx_TraceScreenProjection` (`dx_mat.cpp`,
+  where the screen transform is rebuilt and once per stereo field frame) and `gfxn_trace_walkmesh`
+  (`Field_StereoPublishFloor`).
 - per texture: u32 w, h, then w*h RGBA8 (bytes r, g, b, a), top row first. Each texture the frame's draws use is
   written once, decoded from the texture's tiled RGBA8, RGBA4, RGB5A1 or RGB565; draws name it by its order.
 - per draw, in record order, 36 bytes: u8 kind (0 draw, 1 clear, 2 forced clear, 3 halo fill copy), layer (0 scene,
@@ -398,6 +406,8 @@ builds have none of it. The format, all little endian:
   used: the floor's parallax for the base layer, otherwise zw), w, u, v (0..1 over the texture's w x h, v 0 the top
   row); u8 r, g, b, a, source, 0, 0, 0. Then the u16 triangle indices, padded to 4 bytes.
 - per walkmesh triangle: 9 f32, x, y and z/w of each corner (game px, the frame's scroll applied).
+- version 2, per field-space walkmesh triangle: 9 f32, x, y and z of each corner (the game's walkmesh, every
+  triangle, before the driver leaves out those behind the camera).
 
 The vertex's source: 0 model (projected, w != 1: the field's characters, all of a battle's scene), 1 layer-2 tile
 (w = 1 with its own z; in a field also the movie's quad), 2 base layer at the backdrop (z/w 0.9997 and the parallax
@@ -422,42 +432,78 @@ the console drew, in both eyes.
 
 **The page.** One self-contained HTML file: raw WebGL2, no libraries, no network, the textures as data URIs.
 
-- Views: 3D orbit (x and y as on the screen, depth = D times the exaggeration; drag to orbit, right drag or shift
-  drag to pan, the wheel to zoom, a double click resets), red-cyan anaglyph, side by side L | R as the 3DS shows
+- Views: 3D orbit (the view-space scene, see "Unprojection" below; drag to orbit about the pivot, right drag or
+  shift drag to pan, the wheel to zoom, a double click resets to the game's own camera and picture), red-cyan
+  anaglyph, side by side L | R as the 3DS shows
   them (each eye moved by s * D game px, as `gfx_stereo.v.pica` does, with the frame's zc, K, Dn and Df, the
   game's own depth test and blending, and each draw's viewport as a scissor), and a depth map coloured by source
   (darker is farther).
-- Sliders: the depth exaggeration (the orbit view) and the 3D slider s (the eyes; the frame's s to start).
+- Sliders: the depth exaggeration (the orbit view, about the pivot depth; 1x, true proportions, to start) and the 3D
+  slider s (the eyes; the frame's s to start).
 - Layers, one checkbox per source: the game's data (models, layer-2 tiles, the base layer on the walkmesh, the
   walkmesh's wireframe), our extrapolations (the floor extension, the backdrop plane, the halo fill copies), and the
   screen plane (flat UI, clears; clears are off to start and only the eyes draw them).
+
+**Unprojection.** The orbit view and `oblique.png` place each vertex where the game's camera saw it: the point of
+view space (X right, Y up, Z away from the eye, the game's units) that PV takes to the vertex's screen x, y and a
+z/w, so X = (x - cx) * Z / fx and Y = (cy - y) * Z / fy with fx, fy, cx, cy read from PV (the game's view space
+has Y down, the PSX's; the tool turns it Y up). The z/w is the one the
+vertex's eye shift used: a model's own (its clip w is its view depth), a layer-2 tile's (the field camera's
+projection made it, `Field_ComputeTileDepthZ`; a battle's tiles the battle projection), the base layer's floor
+depth from the walkmesh or its extension, and the backdrop's plane, which stays a flat card at that depth. The flat
+layer and the clears sit on the screen plane, z/w = zc. A z/w the projection can't invert is clamped to the
+farthest it can (counted). The orbit turns about the point on the camera's axis at the pivot depth (the median view
+depth of the models, the tiles and the walkmesh's base layer); at the reset it is the game's camera.
+A version 1 scene has no PV: the tool fits the z mapping z/w = A + B / w to its models and assumes a focal length of
+the screen's width, and says that its proportions are approximate.
+
+The converter prints its checks: the view-space scene reprojected with PV against the screen positions (max error,
+px); the models' clip w against their unprojected view depth; in a field, the field-space walkmesh through built
+against the captured corners (px) and, through the camera (built times PV's inverse, which must be affine), against
+the unprojected corners (view units); and the models' proportions (overlapping model draws joined into objects in
+view space, scene-wide ones left out: depth, screen height, view-space height and width).
 
 The orbit view draws in record order with its own depth test: blended draws don't write depth. A background
 depth estimate and the cut-out tiles' links to their objects (docs/backlog.md) will be added as more layers.
 
 PNG previews, written next to the page, from the same triangles: `anaglyph.png` and `side_by_side.png` (the eyes at
 320x240, the 3DS's game area), `depth_map.png` (640x480, coloured by source as the page does, the walkmesh in
-yellow), `oblique.png` (a perspective from 35 degrees left and 20 above, the depth exaggerated 40 times).
+yellow), `oblique.png` (the view-space scene from 35 degrees left and 20 above the game's camera, turned about the pivot from
+1.6 times its distance, true proportions; until 2026-12-12 it was the screen with D as the depth, exaggerated 40
+times, which ignored perspective and sheared the scene).
 
-The three scenes of 2026-12-12 (Azahar, `StereoDump=20`, `StereoDumpEvery=4`, slider 100; viewers outside the
-repository):
+The scenes of 2026-12-12, version 2 captures (Azahar, `StereoDump=20`, `StereoDumpEvery=4`, slider 100; viewers
+outside the repository):
 
 ```
 python3 tools/azahar_run.py run ff7-3ds.3dsx RUN --scenario tools/scenarios/to_md1_1.json \
   --registry "1 4 Stereo 01000000" --registry "1 4 StereoField 01000000" --registry "1 4 StereoDump 14000000" \
   --registry "1 4 StereoDumpEvery 04000000" --registry "1 4 SceneDump 03000000" --qt-u32 Layout/factor_3d=100
-python3 tools/scene_viewer.py RUN --frame 2776
+python3 tools/scene_viewer.py RUN --frame 2779
 ```
 
 | scene | run, frame | draws | textures | walkmesh | the eyes against the capture |
 |---|---|---|---|---|---|
-| md1stin, the train at the platform (field) | `to_md1_1`, 2776 | 117 | 30 | 39 triangles | 0.4 levels, 99.7% |
-| md1_1 (field) | `to_md1_1`, 5763 | 103 | 31 | 34 triangles | 0.4 levels, 99.6% |
-| the first battle | `first_battle` (`SceneDump=4`, no `StereoField`), 3730 | 107 | 18 | none | 2.3 levels, 97.9% |
+| md1stin, the train arriving (field) | `to_md1_1`, 2539 | 81 | 24 | 39 triangles | 0.3 levels, 99.8% |
+| md1stin, the train at the platform (field) | `to_md1_1`, 2779 | 117 | 30 | 39 triangles | 0.4 levels, 99.7% |
+| md1_1 (field) | `to_md1_1`, 5827 | 103 | 31 | 34 triangles | 0.4 levels, 99.6% |
+| the first battle | `first_battle` (`SceneDump=4`, no `StereoField`), 3728 | 93 | 17 | none | 2.3 levels, 97.9% |
+
+Their checks: the reprojection from the camera is exact to the print (max error under 0.0001 px, 7116 to 12183
+vertices, none clamped); the models' clip w matches their unprojected view depth to 1.6e-5 relative (max); the
+field-space walkmesh through built lands on the captured corners (0.000 px), field to view is affine to 2e-5, and
+the unprojected corners match the walkmesh through the camera to 0.008 units in md1stin and 0.037 in md1_1
+(under 1e-5 of the depth). The cameras: md1stin fx = fy = 772, centre (320, 224); md1_1 1406, (128, 202); the
+battle 1024, (320, 314). Proportions: in md1stin (2539) the two party members at view depth 783 and 1741 are 118
+and 52 px tall on the screen and 118 units tall in view space, both; in md1_1 the four people between depth 4108
+and 4664 are 195 to 224 units tall.
 
 `tools/ci_selftests.py` runs `scene_viewer.py --selftest`: a synthetic scene with no game data (the format's round
 trip, the source rule, the eye shift of the backdrop by s * Df, the flat layer the same in both eyes, the page's
-lack of external references).
+lack of external references), and a synthetic version 2 scene with a known camera (the camera's round trip, a
+version 1 scene still read, the intrinsics, models and a tile unprojected to their view-space points, the
+reprojection, the walkmesh through a turned field camera, two equal boxes at depths 500 and 1500 the same size in
+view space, and the orbit at its reset reproducing the screen).
 
 ## Not verified
 

@@ -6,12 +6,13 @@ A GFX_TRACE build run with `SceneDump=N` (and `StereoDump`) writes `sdmc:/3ds/ff
 tools/azahar_run.py copies it into RUN/stereo/. This reads one and writes:
 
   DIR/index.html       one self-contained page (raw WebGL2, no libraries, no network; textures as data URIs):
-                       orbit and zoom with the mouse, a depth-exaggeration slider, a checkbox per source layer
+                       orbit and zoom with the mouse (the scene in the camera's own view space, unprojected with
+                       the scene's projection: true proportions), a depth-exaggeration slider, a checkbox per layer
                        (the game's own depth against our extrapolations), and four views: 3D orbit, red-cyan
                        anaglyph, side by side L/R as the 3DS shows it, and a depth map coloured by source
   DIR/anaglyph.png, side_by_side.png, depth_map.png, oblique.png
                        the same views rendered in Python (pure Python, no numpy): the eyes at the 3DS's 320x240
-                       game area, the depth map, and an oblique perspective with the depth exaggerated
+                       game area, the depth map, and an oblique perspective of the view-space scene
 
     python3 tools/scene_viewer.py RUN [--frame N] [--out DIR] [--list]
     python3 tools/scene_viewer.py --selftest
@@ -33,6 +34,7 @@ import zlib
 
 MAGIC = b"FF7SCENE"
 HEADER = struct.Struct("<8s5I5f4I")  # magic, version, frame, mode, w, h, s, k, zc, dn, df, textures, draws, walk, slider
+CAM = struct.Struct("<16f16f2I")  # version 2, after the header: pv, built, field-space walkmesh triangles, 0
 DRAW = struct.Struct("<16B4hiII")
 VERT = struct.Struct("<7f8B")
 # Sources (SCENE_SRC_* in gfx_c3d.cpp): name, colour in the depth map, group.
@@ -54,11 +56,17 @@ WALK_COLOUR = (255, 255, 0)
 def parse(path):
     b = open(path, "rb").read()
     h = HEADER.unpack_from(b, 0)
-    if h[0] != MAGIC or h[1] != 1:
-        raise ValueError("%s: not a version 1 scene (magic %r, version %d)" % (path, h[0], h[1]))
-    sc = dict(frame=h[2], mode=h[3], w=h[4], h=h[5], s=h[6], k=h[7], zc=h[8], dn=h[9], df=h[10], slider=h[14],
-              textures=[], draws=[], walk=[])
-    o = HEADER.size
+    if h[0] != MAGIC or h[1] not in (1, 2):
+        raise ValueError("%s: not a version 1 or 2 scene (magic %r, version %d)" % (path, h[0], h[1]))
+    sc = dict(version=h[1], frame=h[2], mode=h[3], w=h[4], h=h[5], s=h[6], k=h[7], zc=h[8], dn=h[9], df=h[10],
+              slider=h[14], textures=[], draws=[], walk=[], pv=None, built=None, field_walk=[])
+    o, nfield = HEADER.size, 0
+    if h[1] >= 2:
+        c = CAM.unpack_from(b, o)
+        o += CAM.size
+        sc["pv"] = list(c[:16]) if any(c[:16]) else None
+        sc["built"] = list(c[16:32]) if any(c[16:32]) else None
+        nfield = c[32]
     for _ in range(h[11]):
         tw, th = struct.unpack_from("<II", b, o)
         o += 8
@@ -79,6 +87,9 @@ def parse(path):
     for _ in range(h[13]):
         sc["walk"].append(struct.unpack_from("<9f", b, o))
         o += 36
+    for _ in range(nfield):
+        sc["field_walk"].append(struct.unpack_from("<9f", b, o))
+        o += 36
     if o != len(b):
         raise ValueError("%s: %d bytes left over" % (path, len(b) - o))
     return sc
@@ -86,8 +97,12 @@ def parse(path):
 
 def write_scene(path, sc):
     """The format's writer (the selftest's synthetic scenes; the console writes the same bytes)."""
-    out = [HEADER.pack(MAGIC, 1, sc["frame"], sc["mode"], sc["w"], sc["h"], sc["s"], sc["k"], sc["zc"], sc["dn"],
+    version = sc.get("version", 2)
+    out = [HEADER.pack(MAGIC, version, sc["frame"], sc["mode"], sc["w"], sc["h"], sc["s"], sc["k"], sc["zc"], sc["dn"],
                        sc["df"], len(sc["textures"]), len(sc["draws"]), len(sc["walk"]), sc["slider"])]
+    if version >= 2:
+        out.append(CAM.pack(*(list(sc.get("pv") or [0.0] * 16) + list(sc.get("built") or [0.0] * 16) +
+                              [len(sc.get("field_walk", [])), 0])))
     for tw, th, px in sc["textures"]:
         out.append(struct.pack("<II", tw, th) + bytes(px))
     keys = ("kind", "layer", "zTest", "zWrite", "zFunc", "blend", "srcBlend", "dstBlend", "alphaTest", "alphaFunc",
@@ -98,6 +113,8 @@ def write_scene(path, sc):
         out += [VERT.pack(*v) for v in d["verts"]]
         out.append(struct.pack("<%dH" % len(d["idx"]), *d["idx"]) + (b"\0\0" if len(d["idx"]) & 1 else b""))
     out += [struct.pack("<9f", *t) for t in sc["walk"]]
+    if version >= 2:
+        out += [struct.pack("<9f", *t) for t in sc.get("field_walk", [])]
     with open(path, "wb") as f:
         f.write(b"".join(out))
 
@@ -185,6 +202,230 @@ def triangles(sc):
             src = tri_source([v[11] for v in q])
             tris += [(src, t) for t in clip_tri(sc, q, d["layer"], planes)]
         out.append(tris)
+    return out
+
+
+# --- the camera: unprojection into view space ---------------------------------------------------------------------
+# Matrices are row-vector 4x4 lists (clip = (x, y, z, 1) * M; entry 4i + j is row i, column j), as the game's.
+def mat_inv(m):
+    a = [[float(m[4 * i + j]) for j in range(4)] + [1.0 if i == j else 0.0 for j in range(4)] for i in range(4)]
+    for c in range(4):
+        p = max(range(c, 4), key=lambda r: abs(a[r][c]))
+        if abs(a[p][c]) < 1e-30:
+            return None
+        a[c], a[p] = a[p], a[c]
+        f = a[c][c]
+        a[c] = [x / f for x in a[c]]
+        for r in range(4):
+            if r != c and a[r][c]:
+                g = a[r][c]
+                a[r] = [x - g * y for x, y in zip(a[r], a[c])]
+    return [a[i][4 + j] for i in range(4) for j in range(4)]
+
+
+def vec_mat(v, m):
+    return [v[0] * m[j] + v[1] * m[4 + j] + v[2] * m[8 + j] + v[3] * m[12 + j] for j in range(4)]
+
+
+def mat_mul(a, b):
+    return [sum(a[4 * i + k] * b[4 * k + j] for k in range(4)) for i in range(4) for j in range(4)]
+
+
+def camera(sc):
+    """The scene's camera: its screen projection PV (projection x viewport; view space X right, Y up, Z away from the
+    eye, the game's units), PV's inverse, and the intrinsics fx, fy, cx, cy (game px; sx = fx X / Z + cx,
+    sy = cy - fy Y / Z). A version 2 scene carries PV. For a version 1 scene it is estimated (approx): the z mapping
+    z/w = A + B / w fitted to the models' vertices, the screen's centre, and a nominal focal length of the screen's
+    width, so its proportions are only roughly right."""
+    pv, approx = sc.get("pv"), False
+    if not pv:
+        approx = True
+        pts = [(1.0 / v[4], v[2]) for d in sc["draws"] for v in d["verts"] if v[11] == SRC_MODEL and v[4] > 0]
+        A, B = 1.0, -1.0
+        if len(pts) >= 2:
+            mx, my = sum(q[0] for q in pts) / len(pts), sum(q[1] for q in pts) / len(pts)
+            sxx = sum((q[0] - mx) ** 2 for q in pts)
+            if sxx > 0:
+                B = sum((q[0] - mx) * (q[1] - my) for q in pts) / sxx
+                A = my - B * mx
+        f = float(sc["w"])
+        pv = [f, 0, 0, 0, 0, -f, 0, 0, sc["w"] / 2.0, sc["h"] / 2.0, A, 1, 0, 0, B, 0]
+    s = pv[11] if pv[11] else 1.0
+    pv = list(pv)
+    if pv[5] / s > 0:  # the game's view space has Y down (the PSX's): turn it Y up, (X, -Y, Z), PV's row 1 negated
+        pv[4:8] = [-x for x in pv[4:8]]
+    return dict(pv=pv, inv=mat_inv(pv), approx=approx, fx=pv[0] / s, fy=-pv[5] / s, cx=pv[8] / s,
+                cy=pv[9] / s)
+
+
+def unproject(cam, sx, sy, z):
+    """The view-space point the camera saw at screen (sx, sy) with depth z/w, or None (behind the eye or past the
+    projection's far limit)."""
+    if cam["inv"] is None:
+        return None
+    h = vec_mat((sx, sy, z, 1.0), cam["inv"])
+    if not h[3]:
+        return None
+    p = (h[0] / h[3], h[1] / h[3], h[2] / h[3])
+    return p if vec_mat(p + (1.0,), cam["pv"])[3] > 0 and p[2] > 0 else None
+
+
+def reproject(cam, p):
+    c = vec_mat((p[0], p[1], p[2], 1.0), cam["pv"])
+    return (c[0] / c[3], c[1] / c[3], c[2] / c[3], c[3])
+
+
+def vertex_z(sc, v, flat):
+    """The z/w a vertex is placed at: the flat layer and clears on the screen plane (zc, where the eye shift is 0);
+    everything else at the z/w its eye shift used (a model's or tile's own z/w; the base layer's floor depth, or the
+    backdrop's, which stays a flat card at that depth)."""
+    return sc["zc"] if flat else (v[3] if v[3] == v[3] else v[2])
+
+
+def view_space(sc, cam, tris):
+    """Per draw, per triangle, its corners in view space, (X, Y, Z, clamped): each vertex unprojected with the
+    scene's own camera at vertex_z. A z/w the projection can't invert (past its far limit) is clamped to the
+    farthest one it can (clamped 1)."""
+    zfar = next((z for z in (0.9999, 0.999, 0.99, 0.9, 0.5)
+                 if unproject(cam, sc["w"] / 2.0, sc["h"] / 2.0, z)), None)
+    out = []
+    for d, dt in zip(sc["draws"], tris):
+        flat = d["layer"] or d["kind"] in (1, 2)
+        vd = []
+        for _, vs in dt:
+            t = []
+            for v in vs:
+                p = unproject(cam, v[0], v[1], vertex_z(sc, v, flat))
+                if p is not None:
+                    t.append(p + (0,))
+                    continue
+                p = unproject(cam, v[0], v[1], zfar) if zfar is not None else None
+                t.append((p or (0.0, 0.0, 1.0)) + (1,))
+            vd.append(t)
+        out.append(vd)
+    return out
+
+
+def pivot_depth(sc, tris, vt):
+    """The orbit's pivot depth: the median view depth of the game's own geometry (models, layer-2 tiles, the base
+    layer on the walkmesh), else of everything."""
+    zs = [p[2] for dt, vd in zip(tris, vt) for (src, _), ps in zip(dt, vd) for p in ps
+          if src in (SRC_MODEL, SRC_TILE, SRC_WALK) and not p[3]]
+    zs = zs or [p[2] for vd in vt for ps in vd for p in ps if not p[3]] or [1.0]
+    zs.sort()
+    return zs[len(zs) // 2]
+
+
+def orbit_fn(sc, cam, zp, yaw, pitch, exag, w, h, dist=1.0):
+    """A perspective camera orbiting the point (0, 0, zp) on the game camera's axis: at yaw = pitch = 0, exag = 1
+    and dist = 1 it is the game's camera (the same picture). Returns p -> (sx, sy, depth) in w x h px, or None
+    in front of its near limit."""
+    cy_, sy_, cp, sp = math.cos(yaw), math.sin(yaw), math.cos(pitch), math.sin(pitch)
+    kx, ky, D = w / float(sc["w"]), h / float(sc["h"]), zp * dist
+
+    def f(p):
+        dx, dy, dz = p[0], p[1], (p[2] - zp) * exag
+        dx, dz = cy_ * dx - sy_ * dz, sy_ * dx + cy_ * dz
+        dy, dz = cp * dy + sp * dz, -sp * dy + cp * dz
+        qz = dz + D
+        if qz < 0.02 * D:
+            return None
+        return ((cam["fx"] * dx / qz + cam["cx"]) * kx, (cam["cy"] - cam["fy"] * dy / qz) * ky, qz)
+    return f
+
+
+def checks(sc, cam, tris, vt, min_verts=30, max_objects=8):
+    """The unprojection's checks: reprojecting the view-space scene from the scene's camera against the screen
+    positions; the models' clip w against their view depth; the walkmesh (version 2 fields) against its field-space
+    geometry through the camera; the models' proportions (clusters of overlapping model draws in view space)."""
+    r = dict(approx=cam["approx"], fx=cam["fx"], fy=cam["fy"], cx=cam["cx"], cy=cam["cy"])
+    err, n, cl = 0.0, 0, 0
+    for dt, vd in zip(tris, vt):
+        for (_, vs), ps in zip(dt, vd):
+            for v, p in zip(vs, ps):
+                if p[3]:
+                    cl += 1
+                    continue
+                c = reproject(cam, p)
+                err, n = max(err, abs(c[0] - v[0]), abs(c[1] - v[1])), n + 1
+    r.update(reproj_px=err, reproj_n=n, clamped=cl)
+    rel, n, boxes = [], 0, []
+    for d in sc["draws"]:
+        pts = []
+        for v in d["verts"]:
+            if v[11] != SRC_MODEL or not (v[4] > 0) or not (0.0 <= v[2] <= 1.0) or d["kind"]:
+                continue
+            p = unproject(cam, v[0], v[1], v[2])
+            if p is None:
+                continue
+            rel.append(abs(reproject(cam, p)[3] - v[4]) / v[4])
+            pts.append((p, v[1]))
+        if len(pts) >= 3:
+            boxes.append([[min(q[0][i] for q in pts) for i in range(3)], [max(q[0][i] for q in pts) for i in range(3)],
+                          min(q[1] for q in pts), max(q[1] for q in pts), len(pts)])
+    rel.sort()
+    r.update(model_n=len(rel), model_w_rel_max=rel[-1] if rel else None,
+             model_w_rel_median=rel[len(rel) // 2] if rel else None)
+    # proportions: union the model draws whose view-space boxes overlap, leaving out the big ones (a battle's floor
+    # and walls: wider or deeper than a sixth of the scene)
+    if boxes:
+        span = max(max(b[1][i] for b in boxes) - min(b[0][i] for b in boxes) for i in (0, 2))
+        boxes = [b for b in boxes if max(b[1][i] - b[0][i] for i in (0, 2)) < span / 6.0] if len(boxes) > 1 else boxes
+        groups = []
+        for b in boxes:
+            hit = [g for g in groups if all(b[0][i] <= g[1][i] and g[0][i] <= b[1][i] for i in range(3))]
+            g = [[min([b[0][i]] + [h[0][i] for h in hit]) for i in range(3)],
+                 [max([b[1][i]] + [h[1][i] for h in hit]) for i in range(3)],
+                 min([b[2]] + [h[2] for h in hit]), max([b[3]] + [h[3] for h in hit]), b[4] + sum(h[4] for h in hit)]
+            groups = [x for x in groups if x not in hit] + [g]
+        r["objects"] = sorted([dict(z=0.5 * (g[0][2] + g[1][2]), screen_h=g[3] - g[2], view_h=g[1][1] - g[0][1],
+                                    view_w=g[1][0] - g[0][0], verts=g[4]) for g in sorted(
+            groups, key=lambda g: -g[4])[:max_objects] if g[4] >= min_verts], key=lambda o: o["z"])
+    built, fw = sc.get("built"), sc.get("field_walk") or []
+    if built and fw and sc["walk"] and not cam["approx"]:
+        mv = mat_mul(built, cam["inv"])  # field -> view: affine when built = (camera x view) x PV
+        r["walk_affine"] = max(abs(mv[3]), abs(mv[7]), abs(mv[11]), abs(mv[15] - 1.0))
+        truth, scr = [], []
+        for t in fw:
+            for c in range(3):
+                f = (t[3 * c], t[3 * c + 1], t[3 * c + 2], 1.0)
+                q, s_ = vec_mat(f, mv), vec_mat(f, built)
+                if s_[3] > 0:
+                    truth.append((q[0] / q[3], q[1] / q[3], q[2] / q[3]))
+                    scr.append((s_[0] / s_[3], s_[1] / s_[3]))
+        px, dv, dr, n = 0.0, 0.0, 0.0, 0
+        for t in sc["walk"]:
+            for c in range(3):
+                x, y, zw = t[3 * c:3 * c + 3]
+                k = min(range(len(scr)), key=lambda i: (scr[i][0] - x) ** 2 + (scr[i][1] - y) ** 2)
+                p = unproject(cam, x, y, zw)
+                if p is None:
+                    continue
+                e = math.sqrt(sum((p[i] - truth[k][i]) ** 2 for i in range(3)))
+                px = max(px, math.hypot(scr[k][0] - x, scr[k][1] - y))
+                dv, dr, n = max(dv, e), max(dr, e / truth[k][2]), n + 1
+        r.update(walk_n=n, walk_px=px, walk_view=dv, walk_rel=dr)
+    return r
+
+
+def check_lines(r):
+    out = ["  camera: fx %.1f fy %.1f cx %.1f cy %.1f game px%s" % (
+        r["fx"], r["fy"], r["cx"], r["cy"], " (version 1 scene: estimated, proportions approximate)"
+        if r["approx"] else " (the scene's projection)"),
+        "  reprojection from the camera: max error %.4f px over %d vertices (%d clamped to the far limit)" % (
+        r["reproj_px"], r["reproj_n"], r["clamped"])]
+    if r["model_n"]:
+        out.append("  models: clip w against the unprojected view depth: max %.2e, median %.2e relative (%d vertices)"
+                   % (r["model_w_rel_max"], r["model_w_rel_median"], r["model_n"]))
+    if "walk_n" in r:
+        out.append("  walkmesh: field->view affine to %.1e; captured corners against the field walkmesh projected: "
+                   "max %.3f px; unprojected against the field walkmesh through the camera: max %.3f units "
+                   "(%.2e of the depth) over %d corners" % (r["walk_affine"], r["walk_px"], r["walk_view"],
+                                                            r["walk_rel"], r["walk_n"]))
+    for o in r.get("objects", []):
+        out.append("  model object at Z %.0f: %.0f px tall on screen, view space %.0f tall x %.0f wide (h/w %.2f), "
+                   "%d vertices" % (o["z"], o["screen_h"], o["view_h"], o["view_w"], o["view_h"] / max(1e-9, o["view_w"]),
+                                    o["verts"]))
     return out
 
 
@@ -354,18 +595,28 @@ def shade(sc, src, dc):
     return (c[0] / 255.0 * f, c[1] / 255.0 * f, c[2] / 255.0 * f)
 
 
-def render(sc, tris, view, w, h, hidden=()):
+def render(sc, tris, view, w, h, hidden=(), cam=None, vt=None):
     """view: ("eye", -1 | 0 | +1) the 3DS's eye (screen space, the game's depth test), ("depth",) the depth map,
-    ("oblique", yaw, pitch, exag) a perspective camera with the depth exaggerated."""
+    ("oblique", yaw, pitch, exag, dist) the view-space scene (vt, view_space with cam) from a camera orbiting the
+    pivot (orbit_fn), the depth exaggerated exag times (1: true proportions)."""
     R = Raster(w, h)
     texs = tex_table(sc)
     scale = w / float(sc["w"])
     kind = view[0]
     if kind == "oblique":
-        _, yaw, pitch, exag = view
-        cy_, sy_, cp, sp = math.cos(yaw), math.sin(yaw), math.cos(pitch), math.sin(pitch)
-        dist, focal = 900.0, 900.0 * (w / float(sc["w"]))
-        zmid = -0.5 * (sc["df"] - sc["dn"]) * exag
+        cam = cam or camera(sc)
+        vt = vt or view_space(sc, cam, tris)
+        orb = orbit_fn(sc, cam, pivot_depth(sc, tris, vt), view[1], view[2], view[3], w, h, view[4])
+
+    def oblique(v, p):
+        """A vertex's oblique projection: attributes linear in view space (a model's u, v; a w = 1 tile's u*Z,
+        v*Z, as its u, v are linear on the screen) weighted by 1/depth."""
+        q = orb(p)
+        if q is None:
+            return None
+        x, y, zw, par, ww, u, vv, r, g, b, a, dc = v
+        iw = (1.0 if ww != 1.0 else p[2]) / q[2]
+        return (q[0], q[1], -1.0 / q[2], iw, u * iw, vv * iw, r / 255.0, g / 255.0, b / 255.0, a / 255.0, dc)
 
     def project(v):
         x, y, zw, par, ww, u, vv, r, g, b, a, dc = v
@@ -373,17 +624,9 @@ def render(sc, tris, view, w, h, hidden=()):
         tail = (iw, u * iw, vv * iw, r / 255.0, g / 255.0, b / 255.0, a / 255.0, dc)
         if kind == "eye":
             return ((x + view[1] * sc["s"] * dc) * scale, y * scale, zw) + tail
-        if kind == "depth":
-            return (x * scale, y * scale, zw) + tail
-        X, Y, Z = x - sc["w"] / 2.0, sc["h"] / 2.0 - y, -dc * exag - zmid
-        X, Z = X * cy_ + Z * sy_, -X * sy_ + Z * cy_
-        Y, Z = Y * cp - Z * sp, Y * sp + Z * cp
-        depth = dist - Z
-        if depth < 1.0:
-            depth = 1.0
-        return (w / 2.0 + focal * X / depth, h / 2.0 - focal * Y / depth, depth / 10000.0) + tail
+        return (x * scale, y * scale, zw) + tail
 
-    for d, dt in zip(sc["draws"], tris):
+    for di, (d, dt) in enumerate(zip(sc["draws"], tris)):
         if kind != "eye" and (d["kind"] in (1, 2) or (kind == "depth" and d["blend"])):
             continue
         tex = texs[d["tex"]] if 0 <= d["tex"] < len(texs) else None
@@ -395,21 +638,32 @@ def render(sc, tris, view, w, h, hidden=()):
             vx0, vy0, vx1, vy1 = viewport(sc, d)  # the eyes and the depth map: the viewport is a screen scissor
             sci = (max(0, int(math.ceil(vx0 * scale - 0.5))), max(0, int(math.ceil(vy0 * scale - 0.5))),
                    min(w, int(math.ceil(vx1 * scale - 0.5))), min(h, int(math.ceil(vy1 * scale - 0.5))))
-        for src, vs in dt:
+        for ti, (src, vs) in enumerate(dt):
             if src in hidden:
                 continue
             col = None
             if kind == "depth":
                 col = (lambda s_: (lambda vals: shade(sc, s_, vals[8])))(src)
+            if kind == "oblique":
+                pts = [oblique(v, p) for v, p in zip(vs, vt[di][ti])]
+                if None not in pts:
+                    R.tri(pts, d, tex, zfunc, zwrite, col)
+                continue
             R.tri([project(v) for v in vs], d, tex, zfunc, zwrite, col, sc_=sci)
     if kind != "eye" and "walk" not in hidden:
         for t in sc["walk"]:
             pts = []
             for c in range(3):
                 x, y, zw = t[3 * c:3 * c + 3]
-                pts.append(project((x, y, zw, zw, 1.0, 0, 0, 255, 255, 0, 255, dc_of(sc, zw, 0)))[:2])
+                if kind == "oblique":
+                    p = unproject(cam, x, y, zw)
+                    q = orb(p) if p else None
+                    pts.append(q[:2] if q else None)
+                else:
+                    pts.append(project((x, y, zw, zw, 1.0, 0, 0, 255, 255, 0, 255, dc_of(sc, zw, 0)))[:2])
             for c in range(3):
-                line(R, pts[c], pts[(c + 1) % 3], WALK_COLOUR)
+                if pts[c] and pts[(c + 1) % 3]:
+                    line(R, pts[c], pts[(c + 1) % 3], WALK_COLOUR)
     return R.bytes()
 
 
@@ -439,17 +693,19 @@ def read_eye(path, w=320, h=240):
 
 
 # --- the page ----------------------------------------------------------------------------------------------------
-def page(sc, tris, title):
+def page(sc, tris, title, cam=None, vt=None):
+    cam = cam or camera(sc)
+    vt = vt or view_space(sc, cam, tris)
     fl, bt, meta = [], bytearray(), []
     n = 0
     for di, (d, dt) in enumerate(zip(sc["draws"], tris)):
         first = n
-        for src, vs in dt:
-            for v in vs:
+        for (src, vs), ps in zip(dt, vt[di]):
+            for v, pt in zip(vs, ps):
                 x, y, zw, par, ww, u, vv, r, g, b, a, dc = v
                 iw = 1.0 / ww if ww else 1.0
                 par = par if par == par else zw
-                fl += [x, y, zw, par, iw, u * iw, vv * iw]
+                fl += [x, y, zw, par, iw, u * iw, vv * iw, pt[0], pt[1], pt[2]]
                 bt += bytes((r, g, b, a, src, d["layer"], d["kind"], 0))
                 n += 1
         if n == first:
@@ -461,14 +717,19 @@ def page(sc, tris, title):
                      d["linear"], list(viewport(sc, d))])
     walk = []
     for t in sc["walk"]:
+        ps = [unproject(cam, *t[3 * c:3 * c + 3]) for c in range(3)]
+        if None in ps:
+            continue
         for c, e in ((0, 1), (1, 2), (2, 0)):
-            walk += list(t[3 * c:3 * c + 3]) + list(t[3 * e:3 * e + 3])
+            walk += list(t[3 * c:3 * c + 3]) + list(ps[c]) + list(t[3 * e:3 * e + 3]) + list(ps[e])
+    zs = [p[2] for vd in vt for ps in vd for p in ps if not p[3]] or [1.0]
     texs = ["data:image/png;base64," + base64.b64encode(png_bytes(tw, th, px, 4)).decode() for tw, th, px in
             sc["textures"]]
     data = {
         "title": title, "frame": sc["frame"], "mode": sc["mode"], "w": sc["w"], "h": sc["h"], "s": sc["s"],
         "k": sc["k"], "zc": sc["zc"], "dn": sc["dn"], "df": sc["df"], "slider": sc["slider"],
-        "draws": meta, "textures": texs,
+        "draws": meta, "textures": texs, "zp": pivot_depth(sc, tris, vt), "zmax": max(zs),
+        "cam": {"fx": cam["fx"], "fy": cam["fy"], "cx": cam["cx"], "cy": cam["cy"], "approx": cam["approx"]},
         "sources": [[nm, list(c), g] for nm, c, g in SOURCES], "walkColour": list(WALK_COLOUR),
         "f32": base64.b64encode(struct.pack("<%df" % len(fl), *fl)).decode(),
         "u8": base64.b64encode(bytes(bt)).decode(),
@@ -496,14 +757,16 @@ small{color:#999}
 <label><input type="radio" name="mode" value="sbs"> side by side L | R (as the 3DS)</label>
 <label><input type="radio" name="mode" value="depth"> depth map, coloured by source</label>
 <h3>Depth</h3>
-<label>exaggeration <input type="range" id="exag" min="1" max="100" value="20"> <span id="exagv"></span></label>
+<label>depth exaggeration (orbit) <input type="range" id="exag" min="25" max="800" value="100"> <span id="exagv"></span></label>
 <label>3D slider s (eyes) <input type="range" id="s" min="0" max="300" value="100"> <span id="sv"></span></label>
 <h3>Game data (inherent depth)</h3><div id="game"></div>
 <h3>Our extrapolations</h3><div id="ours"></div>
 <h3>Screen plane</h3><div id="flat"></div>
 <p><small>Drag: orbit. Right drag or shift drag: pan. Wheel: zoom. Double click: reset.
-Depth axis: D = clamp(K*(z/w - zc), -Dn, +Df) top-screen px (the base layer: the parallax the floor gave it),
-times the exaggeration in the orbit view. The eyes move by s*D game px each, as gfx_stereo.v.pica does.</small></p>
+The orbit view is the scene in the game camera's view space: each vertex unprojected with the scene's own
+projection at the z/w its eye shift used (the flat layer on the screen plane, z/w = zc), so a double click shows the
+game's own picture and the exaggeration (1x: true proportions) stretches depth about the pivot. The eyes move by
+s*D game px each, D = clamp(K*(z/w - zc), -Dn, +Df), as gfx_stereo.v.pica does.</small></p>
 </div>
 <canvas id="c" width="960" height="720"></canvas>
 <script>
@@ -515,17 +778,22 @@ const cv = document.getElementById("c");
 const gl = cv.getContext("webgl2", {antialias: true});
 document.getElementById("info").textContent = "frame " + S.frame + (S.mode == 2 ? ", field" : ", battle") +
   "; s " + S.s.toFixed(2) + ", K " + S.k.toFixed(1) + ", zc " + S.zc.toFixed(3) + ", Dn " + S.dn + ", Df " + S.df +
-  "; " + S.draws.length + " draws, " + S.textures.length + " textures, " + (WK.length / 18) + " walkmesh triangles";
+  "; " + S.draws.length + " draws, " + S.textures.length + " textures, " + (WK.length / 36) + " walkmesh triangles" +
+  "; camera fx " + S.cam.fx.toFixed(1) + (S.cam.approx ? " (version 1 scene: estimated)" : "");
+const ORB = `uniform mat3 uR; uniform vec4 uI, uO; uniform vec2 uNF; uniform float uExag;
+vec4 orbit(vec3 p){ vec3 d = p - uO.xyz; d.z *= uExag; vec3 q = uR * d; q.z += uO.w;
+  return vec4(uI.x * q.x + uI.z * q.z, uI.y * q.y + uI.w * q.z, ((uNF.y + uNF.x) * q.z - 2.0 * uNF.x * uNF.y) / (uNF.y - uNF.x), q.z); }`;
 const VS = `#version 300 es
-in vec4 aP; in vec3 aT; in vec4 aC; in vec4 aS;
-uniform int uMode, uMask; uniform float uEye, uS, uExag; uniform vec4 uK; uniform mat4 uM;
+in vec4 aP; in vec3 aT; in vec4 aC; in vec4 aS; in vec3 aV;
+uniform int uMode, uMask; uniform float uEye, uS; uniform vec4 uK;
+${ORB}
 out vec3 vT; out vec4 vC; flat out int vSrc; out float vD;
 void main(){
   int src = int(aS.x + 0.5);
   float d = aS.y > 0.5 ? 0.0 : clamp(uK.x * (aP.w - uK.y), -uK.z, uK.w);
   vT = aT; vC = aC; vSrc = src; vD = d;
   if (((uMask >> src) & 1) == 0) { gl_Position = vec4(3.0, 3.0, 3.0, 1.0); return; }
-  if (uMode == 0) { gl_Position = uM * vec4(aP.x - 320.0, 240.0 - aP.y, -d * uExag, 1.0); }
+  if (uMode == 0) { gl_Position = orbit(aV); vT = abs(aT.x - 1.0) > 1e-6 ? aT / aT.x : aT * aV.z; }
   else { float x = aP.x + uEye * uS * d; gl_Position = vec4(x / 320.0 - 1.0, 1.0 - aP.y / 240.0, aP.z * 2.0 - 1.0, 1.0); }
 }`;
 const FS = `#version 300 es
@@ -541,9 +809,10 @@ void main(){
   o = c;
 }`;
 const LVS = `#version 300 es
-in vec3 aP; uniform int uMode; uniform float uEye, uS, uExag; uniform vec4 uK; uniform mat4 uM;
+in vec3 aP; in vec3 aV; uniform int uMode; uniform float uEye, uS; uniform vec4 uK;
+${ORB}
 void main(){ float d = clamp(uK.x * (aP.z - uK.y), -uK.z, uK.w);
-  if (uMode == 0) gl_Position = uM * vec4(aP.x - 320.0, 240.0 - aP.y, -d * uExag, 1.0);
+  if (uMode == 0) gl_Position = orbit(aV);
   else gl_Position = vec4((aP.x + uEye * uS * d) / 320.0 - 1.0, 1.0 - aP.y / 240.0, 0.0, 1.0); }`;
 const LFS = `#version 300 es
 precision mediump float; uniform vec3 uCol; out vec4 o; void main(){ o = vec4(uCol, 1.0); }`;
@@ -562,13 +831,13 @@ function prog(v, f){
 const P = prog(VS, FS), L = prog(LVS, LFS);
 const vao = gl.createVertexArray(); gl.bindVertexArray(vao);
 const fb = gl.createBuffer(); gl.bindBuffer(gl.ARRAY_BUFFER, fb); gl.bufferData(gl.ARRAY_BUFFER, F, gl.STATIC_DRAW);
-for (const [n, sz, off] of [["aP", 4, 0], ["aT", 3, 16]]) { const l = gl.getAttribLocation(P.p, n); gl.enableVertexAttribArray(l); gl.vertexAttribPointer(l, sz, gl.FLOAT, false, 28, off); }
+for (const [n, sz, off] of [["aP", 4, 0], ["aT", 3, 16], ["aV", 3, 28]]) { const l = gl.getAttribLocation(P.p, n); gl.enableVertexAttribArray(l); gl.vertexAttribPointer(l, sz, gl.FLOAT, false, 40, off); }
 const ub = gl.createBuffer(); gl.bindBuffer(gl.ARRAY_BUFFER, ub); gl.bufferData(gl.ARRAY_BUFFER, U, gl.STATIC_DRAW);
 { let l = gl.getAttribLocation(P.p, "aC"); gl.enableVertexAttribArray(l); gl.vertexAttribPointer(l, 4, gl.UNSIGNED_BYTE, true, 8, 0);
   l = gl.getAttribLocation(P.p, "aS"); gl.enableVertexAttribArray(l); gl.vertexAttribPointer(l, 4, gl.UNSIGNED_BYTE, false, 8, 4); }
 const lvao = gl.createVertexArray(); gl.bindVertexArray(lvao);
 const lb = gl.createBuffer(); gl.bindBuffer(gl.ARRAY_BUFFER, lb); gl.bufferData(gl.ARRAY_BUFFER, WK, gl.STATIC_DRAW);
-{ const l = gl.getAttribLocation(L.p, "aP"); gl.enableVertexAttribArray(l); gl.vertexAttribPointer(l, 3, gl.FLOAT, false, 12, 0); }
+for (const [n, off] of [["aP", 0], ["aV", 12]]) { const l = gl.getAttribLocation(L.p, n); gl.enableVertexAttribArray(l); gl.vertexAttribPointer(l, 3, gl.FLOAT, false, 24, off); }
 const tex = S.textures.map(() => null);
 S.textures.forEach((src, i) => { const im = new Image(); im.onload = () => {
   const t = gl.createTexture(); gl.bindTexture(gl.TEXTURE_2D, t);
@@ -592,27 +861,24 @@ for (const g in groups) for (const [b] of groups[g]) {
 const BF = [0, gl.ZERO, gl.ONE, gl.SRC_COLOR, gl.ONE_MINUS_SRC_COLOR, gl.SRC_ALPHA, gl.ONE_MINUS_SRC_ALPHA, gl.DST_ALPHA,
   gl.ONE_MINUS_DST_ALPHA, gl.DST_COLOR, gl.ONE_MINUS_DST_COLOR, gl.SRC_ALPHA_SATURATE];
 const ZF = [gl.ALWAYS, gl.NEVER, gl.LESS, gl.EQUAL, gl.LEQUAL, gl.GREATER, gl.NOTEQUAL, gl.GEQUAL, gl.ALWAYS];
-function mul(a, b){ const o = new Float32Array(16); for (let i = 0; i < 4; i++) for (let j = 0; j < 4; j++) { let s = 0; for (let k = 0; k < 4; k++) s += a[k * 4 + j] * b[i * 4 + k]; o[i * 4 + j] = s; } return o; }
+// the orbit camera: it turns about the point (px, py, zp) of the game camera's view space, zp the pivot depth, from
+// dist * zp away; at the reset (yaw = pitch = 0, dist = 1) it is the game's camera, the game's own picture
 let cam = {yaw: 0, pitch: 0, dist: 1, px: 0, py: 0};
 function reset(){ cam = {yaw: 0, pitch: 0, dist: 1, px: 0, py: 0}; }
-function mvp(){
-  const asp = cv.width / cv.height, f = 1 / Math.tan(22.5 * Math.PI / 180), n = 10, fa = 20000;
-  const pr = new Float32Array([f / asp, 0, 0, 0, 0, f, 0, 0, 0, 0, (fa + n) / (n - fa), -1, 0, 0, 2 * fa * n / (n - fa), 0]);
-  const exag = +document.getElementById("exag").value, zmid = -0.5 * (S.df - S.dn) * exag;
-  const d = 240 * f * cam.dist;
-  const cy = Math.cos(cam.yaw), sy = Math.sin(cam.yaw), cp = Math.cos(cam.pitch), sp = Math.sin(cam.pitch);
-  const ry = new Float32Array([cy, 0, -sy, 0, 0, 1, 0, 0, sy, 0, cy, 0, 0, 0, 0, 1]);
-  const rx = new Float32Array([1, 0, 0, 0, 0, cp, sp, 0, 0, -sp, cp, 0, 0, 0, 0, 1]);
-  const t0 = new Float32Array([1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1, 0, -cam.px, -cam.py, -zmid, 1]);
-  const t1 = new Float32Array([1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1, 0, 0, 0, -d, 1]);
-  return mul(pr, mul(t1, mul(rx, mul(ry, t0))));
+function orbitU(p){
+  const exag = +document.getElementById("exag").value / 100, D = S.zp * cam.dist;
+  const c = Math.cos(cam.yaw), s = Math.sin(cam.yaw), cp = Math.cos(cam.pitch), sp = Math.sin(cam.pitch);
+  gl.uniformMatrix3fv(p.u.uR, false, new Float32Array([c, sp * s, cp * s, 0, cp, -sp, -s, sp * c, cp * c]));
+  gl.uniform4f(p.u.uI, S.cam.fx / (S.w / 2), S.cam.fy / (S.h / 2), (S.cam.cx - S.w / 2) / (S.w / 2), (S.h / 2 - S.cam.cy) / (S.h / 2));
+  gl.uniform4f(p.u.uO, cam.px, cam.py, S.zp, D); gl.uniform2f(p.u.uNF, 0.01 * D, 2 * (S.zmax * Math.max(1, exag) + D));
+  gl.uniform1f(p.u.uExag, exag);
 }
 function pass(mode, eye){
-  const exag = +document.getElementById("exag").value, s = +document.getElementById("s").value / 100;
-  const M = mvp(), es = mode == 0 ? 0 : s * (mode == 3 ? 0 : 1);
+  const s = +document.getElementById("s").value / 100;
+  const es = mode == 0 ? 0 : s * (mode == 3 ? 0 : 1);
   gl.useProgram(P.p); gl.bindVertexArray(vao);
   gl.uniform1i(P.u.uMode, mode); gl.uniform1i(P.u.uMask, mask); gl.uniform1f(P.u.uEye, eye); gl.uniform1f(P.u.uS, es);
-  gl.uniform1f(P.u.uExag, exag); gl.uniform4f(P.u.uK, S.k, S.zc, S.dn, S.df); gl.uniformMatrix4fv(P.u.uM, false, M);
+  orbitU(P); gl.uniform4f(P.u.uK, S.k, S.zc, S.dn, S.df);
   gl.uniform3fv(P.u.uPal, S.sources.flatMap(x => x[1].map(v => v / 255)));
   gl.enable(gl.DEPTH_TEST); gl.disable(gl.CULL_FACE);
   const vp = gl.getParameter(gl.VIEWPORT);
@@ -641,14 +907,14 @@ function pass(mode, eye){
   gl.disable(gl.BLEND); gl.disable(gl.SCISSOR_TEST); gl.depthMask(true);
   if (mask >> 8 & 1 && WK.length) {
     gl.useProgram(L.p); gl.bindVertexArray(lvao); gl.disable(gl.DEPTH_TEST);
-    gl.uniform1i(L.u.uMode, mode); gl.uniform1f(L.u.uEye, eye); gl.uniform1f(L.u.uS, es); gl.uniform1f(L.u.uExag, exag);
-    gl.uniform4f(L.u.uK, S.k, S.zc, S.dn, S.df); gl.uniformMatrix4fv(L.u.uM, false, M);
-    gl.uniform3fv(L.u.uCol, S.walkColour.map(v => v / 255)); gl.drawArrays(gl.LINES, 0, WK.length / 3);
+    gl.uniform1i(L.u.uMode, mode); gl.uniform1f(L.u.uEye, eye); gl.uniform1f(L.u.uS, es); orbitU(L);
+    gl.uniform4f(L.u.uK, S.k, S.zc, S.dn, S.df);
+    gl.uniform3fv(L.u.uCol, S.walkColour.map(v => v / 255)); gl.drawArrays(gl.LINES, 0, WK.length / 6);
   }
 }
 function draw(){
   const m = document.querySelector("input[name=mode]:checked").value;
-  document.getElementById("exagv").textContent = document.getElementById("exag").value;
+  document.getElementById("exagv").textContent = (document.getElementById("exag").value / 100).toFixed(2) + "x";
   document.getElementById("sv").textContent = (document.getElementById("s").value / 100).toFixed(2);
   const W = m == "sbs" ? 1280 : 960, H = m == "sbs" ? 480 : 720;
   if (cv.width != W || cv.height != H) { cv.width = W; cv.height = H; }
@@ -668,7 +934,7 @@ cv.addEventListener("mousedown", e => { drag = {x: e.clientX, y: e.clientY, pan:
 window.addEventListener("mouseup", () => { drag = null; });
 window.addEventListener("mousemove", e => { if (!drag) return; const dx = e.clientX - drag.x, dy = e.clientY - drag.y;
   drag.x = e.clientX; drag.y = e.clientY;
-  if (drag.pan) { cam.px -= dx * cam.dist; cam.py += dy * cam.dist; }
+  if (drag.pan) { const k = S.zp * cam.dist / S.cam.fy * S.h / cv.height; cam.px -= dx * k; cam.py += dy * k; }
   else { cam.yaw += dx * 0.005; cam.pitch = Math.max(-1.5, Math.min(1.5, cam.pitch + dy * 0.005)); }
   draw(); });
 cv.addEventListener("wheel", e => { e.preventDefault(); cam.dist *= Math.exp(e.deltaY * 0.001); draw(); }, {passive: false});
@@ -700,9 +966,11 @@ def convert(path, out, run_name, quiet=False, check_eye=True):
                          % out)
     os.makedirs(out, exist_ok=True)
     tris = triangles(sc)
+    cam = camera(sc)
+    vt = view_space(sc, cam, tris)
     title = "%s frame %d" % (run_name, sc["frame"])
     with open(os.path.join(out, "index.html"), "w") as f:
-        f.write(page(sc, tris, title))
+        f.write(page(sc, tris, title, cam, vt))
     counts = [0] * len(SOURCES)
     for dt in tris:
         for src, _ in dt:
@@ -718,12 +986,14 @@ def convert(path, out, run_name, quiet=False, check_eye=True):
     write_png(os.path.join(out, "depth_map.png"), sc["w"], sc["h"], render(sc, tris, ("depth",), sc["w"], sc["h"]))
     ow, oh = 640, 480
     write_png(os.path.join(out, "oblique.png"), ow, oh,
-              render(sc, tris, ("oblique", math.radians(35), math.radians(20), 40.0), ow, oh))
+              render(sc, tris, ("oblique", math.radians(35), math.radians(20), 1.0, 1.6), ow, oh, cam=cam, vt=vt))
+    chk = checks(sc, cam, tris, vt)
     msg = ["scene_viewer: %s -> %s" % (path, os.path.join(out, "index.html")),
            "  frame %d, %s; s %.2f K %.1f zc %.3f Dn %.1f Df %.1f; %d draws, %d textures, %d walkmesh triangles"
            % (sc["frame"], "field" if sc["mode"] == 2 else "battle", sc["s"], sc["k"], sc["zc"], sc["dn"], sc["df"],
               len(sc["draws"]), len(sc["textures"]), len(sc["walk"])),
            "  triangles by source: " + ", ".join("%s %d" % (SOURCES[i][0], c) for i, c in enumerate(counts) if c)]
+    msg += check_lines(chk)
     for side, img in (("L", L), ("R", R)):
         eye = os.path.join(os.path.dirname(path), "%06d-%s.bin" % (sc["frame"], side))
         if not (check_eye and os.path.isfile(eye)):
@@ -736,7 +1006,83 @@ def convert(path, out, run_name, quiet=False, check_eye=True):
                                                  100.0 * close / (w * h)))
     if not quiet:
         print("\n".join(msg))
+    convert.last_checks = chk
     return sc, counts
+
+
+def camera_selftest(check, tmp):
+    """The unprojection on a synthetic version 2 scene with a known camera (a Direct3D perspective, fx = fy = 400,
+    cx 330, cy 236, near 10, far 10000): two identical boxes (60 wide, 180 tall) at Z 500 and 1500, a tile at Z 2000,
+    and a walkmesh square seen through a rotated, moved field camera."""
+    fx, fy, cx, cy, n, f = 400.0, 400.0, 330.0, 236.0, 10.0, 10000.0
+    A, B = f / (f - n), -n * f / (f - n)
+    pv = [fx, 0, 0, 0, 0, -fy, 0, 0, cx, cy, A, 1, 0, 0, B, 0]
+    cam0 = dict(pv=pv, inv=mat_inv(pv))
+
+    def v(p, src, w1=False, u=0.0, vv=0.0):
+        c = vec_mat((p[0], p[1], p[2], 1.0), pv)
+        return (c[0] / c[3], c[1] / c[3], c[2] / c[3], c[2] / c[3], 1.0 if w1 else c[3], u, vv, 255, 255, 255, 255,
+                src, 0, 0, 0)
+    draws, boxes = [], []
+    for x0, z in ((-100.0, 500.0), (150.0, 1500.0)):
+        pts = [(x0 + dx, dy, z + dz) for dz in (0.0, 40.0) for dy in (-90.0, 90.0) for dx in (0.0, 60.0)]
+        boxes.append(pts)
+        draws.append(dict(kind=0, layer=0, zTest=1, zWrite=1, zFunc=4, verts=[v(q, SRC_MODEL) for q in pts],
+                          idx=[0, 1, 2, 2, 1, 3, 4, 5, 6, 6, 5, 7, 0, 1, 4, 4, 1, 5]))
+    tile = [(x, y, 2000.0) for y in (-300.0, 300.0) for x in (-400.0, 400.0)]
+    draws.append(dict(kind=0, layer=0, zTest=1, zWrite=1, zFunc=4, verts=[v(q, SRC_TILE, True) for q in tile],
+                      idx=[0, 1, 2, 2, 1, 3]))
+    ang = math.radians(30)  # the field camera: field (x, y, z) -> view, a turn about x and a move
+    mv = [1, 0, 0, 0, 0, math.cos(ang), math.sin(ang), 0, 0, -math.sin(ang), math.cos(ang), 0, 20, 150, 1200, 1]
+    built = mat_mul(mv, pv)
+    field = [(-200.0, 0.0, -200.0, 200.0, 0.0, -200.0, -200.0, 0.0, 200.0),
+             (200.0, 0.0, -200.0, 200.0, 0.0, 200.0, -200.0, 0.0, 200.0)]
+    walk = []
+    for t in field:
+        c = []
+        for k in range(3):
+            q = vec_mat((t[3 * k], t[3 * k + 1], t[3 * k + 2], 1.0), built)
+            c += [q[0] / q[3], q[1] / q[3], q[2] / q[3]]
+        walk.append(tuple(c))
+    sc = dict(version=2, frame=7, mode=2, w=640, h=480, s=1.0, k=60.0, zc=0.99, dn=0.0, df=4.0, slider=100,
+              textures=[], walk=walk, draws=draws, pv=pv, built=built, field_walk=field)
+    path = os.path.join(tmp, "000007-scene.bin")
+    write_scene(path, sc)
+    back = parse(path)
+    check("camera: version 2 round trip (pv, built, the field-space walkmesh)", back["version"] == 2 and all(
+        abs(a - b) <= 1e-4 * (1 + abs(b)) for a, b in zip(back["pv"] + back["built"], pv + built)) and
+        len(back["field_walk"]) == 2 and abs(back["field_walk"][1][3] - 200.0) < 1e-6)
+    v1 = dict(sc, version=1)
+    write_scene(os.path.join(tmp, "v1.bin"), v1)
+    old = parse(os.path.join(tmp, "v1.bin"))
+    check("camera: a version 1 scene still reads (no camera: estimated)", old["version"] == 1 and old["pv"] is None
+          and camera(old)["approx"])
+    cam = camera(back)
+    check("camera: the intrinsics read from pv", abs(cam["fx"] - fx) < 1e-3 and abs(cam["fy"] - fy) < 1e-3 and
+          abs(cam["cx"] - cx) < 1e-3 and abs(cam["cy"] - cy) < 1e-3 and not cam["approx"])
+    got = [unproject(cam, q[0], q[1], q[2]) for q in back["draws"][0]["verts"]]
+    check("unproject: a model's vertices come back to their view-space points (within 1e-3 of the depth)", all(
+        g and max(abs(a - b) for a, b in zip(g, t)) < 1e-3 * t[2] for g, t in zip(got, boxes[0])))
+    tz = [unproject(cam, q[0], q[1], q[2])[2] for q in back["draws"][2]["verts"]]
+    check("unproject: a w = 1 tile's z/w inverts to its depth (Z 2000)", all(abs(z - 2000.0) < 2.0 for z in tz))
+    tris = triangles(back)
+    vt = view_space(back, cam, tris)
+    r = checks(back, cam, tris, vt, min_verts=8)
+    check("checks: reprojection from the camera under 0.5 px (%.2e px)" % r["reproj_px"],
+          r["reproj_px"] < 0.5 and r["reproj_n"] > 0 and r["clamped"] == 0)
+    check("checks: the models' clip w is their view depth (%.1e)" % r["model_w_rel_max"], r["model_w_rel_max"] < 1e-4)
+    check("checks: the walkmesh against its field geometry through the camera (%.2e px, %.2e of the depth)" % (
+        r["walk_px"], r["walk_rel"]), r["walk_n"] == 6 and r["walk_px"] < 0.01 and r["walk_rel"] < 1e-4 and
+        r["walk_affine"] < 1e-5)
+    ob = r.get("objects", [])
+    check("checks: the two boxes keep their proportions at Z 500 and 1500 (180 x 60, screen heights 3:1)",
+          len(ob) == 2 and all(abs(o["view_h"] - 180.0) < 0.5 and abs(o["view_w"] - 60.0) < 0.5 for o in ob) and
+          abs(ob[0]["screen_h"] / ob[1]["screen_h"] - 3.0) < 0.2)
+    zp = pivot_depth(back, tris, vt)
+    orb = orbit_fn(back, cam, zp, 0.0, 0.0, 1.0, 640, 480)
+    q = [orb(p) for p in got]
+    check("orbit: at yaw = pitch = 0 the orbit camera is the game's (the screen positions again)", all(
+        abs(a[0] - b[0]) < 1e-3 and abs(a[1] - b[1]) < 1e-3 for a, b in zip(q, back["draws"][0]["verts"])))
 
 
 def selftest():
@@ -816,6 +1162,7 @@ def selftest():
     near, far = D[(300 * 640 + 20) * 3 + 1], D[(5 * 640 + 20) * 3 + 2]
     check("depth map: coloured by source (the floor extension cyan, the backdrop blue)", near > 100 and far > 50 and
           D[(300 * 640 + 20) * 3] < near)
+    camera_selftest(check, tmp)
     shutil.rmtree(tmp, ignore_errors=True)
     print("scene_viewer --selftest: %s" % ("all passed" if not fails else "%d failed" % len(fails)))
     return 1 if fails else 0

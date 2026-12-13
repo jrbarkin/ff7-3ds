@@ -2313,13 +2313,37 @@ static int stereo_cmd_fits(void)
  *     (game px, divided by w), zw (the depth test's z/w), par (the z/w the eye shift used), w, u, v (0..1 over the
  *     texture's w x h, v 0 the top row), u8 r, g, b, a, source (SCENE_SRC_*), 0, 0, 0; then the u16 triangle
  *     indices, padded to 4;
- *   per walkmesh triangle: 9 f32, x, y, z/w of each corner (game px, the frame's scroll applied). */
+ *   per walkmesh triangle: 9 f32, x, y, z/w of each corner (game px, the frame's scroll applied).
+ * Version 2 adds the camera, for the viewer's unprojection: after the header, f32 pv[16] (the context's screen
+ *   projection, projection x viewport, row vectors: clip = (x, y, z, 1) * pv; zeros when the game gave none), f32
+ *   built[16] (the field camera's field-to-screen matrix the walkmesh was projected with; zeros in a battle), u32
+ *   field-space walkmesh triangles, 0; at the end, per field-space triangle 9 f32, x, y, z of each corner (the game's
+ *   walkmesh, every triangle, before the driver's cut). */
 enum { SCENE_SRC_MODEL, SCENE_SRC_TILE, SCENE_SRC_BACKDROP, SCENE_SRC_WALKMESH, SCENE_SRC_EXTENSION, SCENE_SRC_FLAT,
        SCENE_SRC_CLEAR, SCENE_SRC_FILL };
 static struct {
     unsigned saved; /* dumps with saved eyes so far (the Nth of them writes its scene) */
     GfxnTex *tex[256];
+    float pv[16], built[16];   /* gfxn_trace_projection, gfxn_trace_walkmesh */
+    unsigned walkFrame, nwalk; /* the frame the walkmesh came in, its triangles */
+    float walk[1024 * 9];
 } s3dScene;
+
+extern "C" void gfxn_trace_projection(const float *pv)
+{
+    memcpy(s3dScene.pv, pv, sizeof s3dScene.pv);
+}
+
+extern "C" void gfxn_trace_walkmesh(const float *built, const short *v, unsigned n)
+{
+    n = n < 1024u ? n : 1024u;
+    memcpy(s3dScene.built, built, sizeof s3dScene.built);
+    for (unsigned i = 0; i < n * 3u; i++) /* the game's 8-byte vertex: x, y, z, pad */
+        for (unsigned c = 0; c < 3; c++)
+            s3dScene.walk[i * 3u + c] = (float)v[i * 4u + c];
+    s3dScene.nwalk = n;
+    s3dScene.walkFrame = g.frameNo;
+}
 
 static void scene_texel_row(const GfxnTex *t, unsigned y, uint8_t *o)
 {
@@ -2381,9 +2405,15 @@ static void scene_capture(void)
         uint32_t version, frame, mode, w, h;
         float s, k, zc, dn, df;
         uint32_t ntex, ndraw, nwalk, slider;
-    } hd = {{'F', 'F', '7', 'S', 'C', 'E', 'N', 'E'}, 1u, g.frameNo, (uint32_t)s3d.want, GFXN_SCREEN_W, GFXN_SCREEN_H,
+    } hd = {{'F', 'F', '7', 'S', 'C', 'E', 'N', 'E'}, 2u, g.frameNo, (uint32_t)s3d.want, GFXN_SCREEN_W, GFXN_SCREEN_H,
             s3d.s, s3d.k, s3d.zc, s3d.dn, s3d.df, nt, s3d.n, walk ? fl.n : 0u, (uint32_t)s3d.slider};
     fwrite(&hd, sizeof hd, 1, f);
+    const unsigned nfield = walk && s3dScene.walkFrame == g.frameNo ? s3dScene.nwalk : 0u;
+    static const float none[16] = {0};
+    const uint32_t nf[2] = {nfield, 0u};
+    fwrite(s3dScene.pv, sizeof s3dScene.pv, 1, f);
+    fwrite(nfield ? s3dScene.built : none, sizeof none, 1, f);
+    fwrite(nf, sizeof nf, 1, f);
     static uint8_t row[1024 * 4];
     for (unsigned i = 0; i < nt; i++) {
         const GfxnTex *t = s3dScene.tex[i];
@@ -2450,6 +2480,7 @@ static void scene_capture(void)
                             q[6] + fl.ox, q[7] + fl.oy, q[8]};
         fwrite(c, sizeof c, 1, f);
     }
+    fwrite(s3dScene.walk, 36u, nfield, f);
     const long bytes = ftell(f);
     fclose(f);
     plat_log("SCENE f=%u mode=%d draws=%u verts=%u textures=%u walkmesh=%u bytes=%ld", g.frameNo, s3d.want, s3d.n,

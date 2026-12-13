@@ -99,6 +99,11 @@ void gfxn_trace_bg_set(int what, const int v[8]);
  * once per stereo field frame. StereoDump's field probes log each one's lowest model pixels and the floor at the same
  * rows beside them (STEREOFEET, tools/stereo_check.py's feet probe). */
 void gfxn_trace_feet(const float *p, int n);
+/* The PC 3D viewer's camera (SceneDump, gfx_c3d.cpp scene_capture): the context's screen projection, projection x
+ * viewport (row vectors, clip = (x, y, z, 1) * pv), and the field's walkmesh in field space (n triangles of the game's
+ * 8-byte vertices, x, y, z shorts) with the matrix that projects it to the screen (built). */
+void gfxn_trace_projection(const float *pv);
+void gfxn_trace_walkmesh(const float *built, const short *v, unsigned n);
 #endif
 
 #ifdef STEREO_MEASURE
