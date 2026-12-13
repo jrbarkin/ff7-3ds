@@ -43,6 +43,8 @@ All notable changes to this project are documented here. The format follows
   A stereo frame whose second eye might not fit in the GPU command buffer is drawn in mono instead of crashing
   (the command buffer guard, with its own counter), and `tools/scenarios/quit_battle.json` quits in the middle of a
   battle.
+- Stereo 3D is on by default in battles: raise the 3D slider (registry `Stereo` 0 turns it off). Fields stay off
+  unless `StereoField` is 1.
 - Stereo 3D depth in battles (Stage 5b), still off by default: with `Stereo` set to 1, the battle scene now has
   depth, from 4 px in front of the screen to 8 px behind it at full slider. The 3D slider scales the depth, and the
   new `StereoStrength` setting (low, normal, high) scales it again. The battle UI, the banner, fades, flashes,

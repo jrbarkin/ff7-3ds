@@ -4,7 +4,7 @@ Stereo 3D is being built in stages. **Stage 5b**, which is what this build has, 
 scene moves by a disparity that follows the depth buffer's z, and the UI stays at the screen plane, the same in both
 eyes. **Stage 5c** gives fields the same depth when `StereoField` is 1 (off by default; see "Fields" below).
 Stage 5a drew both eyes with zero disparity to prove the second eye; that is still there as a debug setting.
-Stereo is off by default. The code is in `port/3ds/gfx_c3d.cpp` and `port/shaders/gfx_stereo.v.pica`, marked
+Battle stereo is on by default since 2026-12-12 (the owner's call after a console test): the 3D slider is the switch, and with it at 0 (or on a 2DS) nothing changes and nothing extra runs. Fields stay off unless `StereoField` is 1. The code is in `port/3ds/gfx_c3d.cpp` and `port/shaders/gfx_stereo.v.pica`, marked
 `PORT(stereo)`.
 
 ## Settings
@@ -15,7 +15,7 @@ value is 8 hex digits, little endian (`01000000` = 1, `64000000` = 100).
 
 | value | meaning |
 |---|---|
-| `Stereo` | 1 sets stereo up at boot. Absent or 0 (the default): off, and the port is exactly as it was. |
+| `Stereo` | Absent or 1 (the default): stereo is set up at boot and the 3D slider drives it. 0: off, and the port is exactly as it was before stereo. |
 | `StereoStrength` | 1 = low, 2 = normal (the default), 3 = high: 0.5, 1 and 1.5 times the depth. The 3D slider scales it. |
 | `StereoField` | 1 also gives fields depth (Stage 5c). Absent or 0 (the default): fields stay mono. See "Fields" below. |
 | `StereoDebug` | 1 = `zero`: both eyes with zero disparity (Stage 5a's check). 2 = `noscene`: only the flat layer (see "Depth") is drawn, in both eyes, so L == R everywhere unless something flat got shifted. Absent or 0: depth. |

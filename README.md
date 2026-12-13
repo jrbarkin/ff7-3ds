@@ -24,9 +24,8 @@
 </p>
 
 > **Alpha.** Verified in the Azahar emulator from the title screen through the opening movie, the first field and
-> the first battle, and back. On a real New 3DS it has run from boot through the opening movie, Cloud's naming and
-> the first battle; `0.1.0-alpha.3` fixes the crashes those runs found. Expect crashes and missing features past
-> that point.
+> the first battle, and back. On a real New 3DS it has been played from boot through the first reactor, including
+> its boss battle, at the game's own speed. Expect crashes and missing features past that point.
 > See [Features and status](#features-and-status).
 
 ## Contents
@@ -64,7 +63,7 @@ game's code, with its behaviour and its bugs. The architecture is in [docs/archi
   scenario runs on the 3DS build (in the Azahar emulator) and on the Steam PC game, and frames, game state and
   draw-call traces are compared. See [docs/port-plan.md](docs/port-plan.md).
 - **New 3DS first.** It targets the New 3DS family (New 3DS, New 3DS XL, New 2DS XL); the original 3DS family is
-  secondary and untested. Stereoscopic 3D is planned, not built.
+  secondary and untested. Stereoscopic 3D works in battles (the 3D slider switches it); fields are experimental.
 
 ## Screenshots
 
@@ -94,13 +93,15 @@ The same dialogue box in the same field, on the Steam PC game (left) and on this
 
 ## Features and status
 
-Everything below was **observed in the Azahar emulator**. On a real New 3DS (CIA installed with FBI) the game has run
-from boot through the first battle: the opening movie plays at its full 15 fps, and fields run at about 28 fps.
+Everything below was **observed in the Azahar emulator** unless it says otherwise. On a real New 3DS (CIA installed
+with FBI) the game has been played from boot through the first reactor and its boss battle. Measured there with the
+on-device performance log: fields at 30 fps, battles at 15 and menus at 60 (the speeds the game itself asks for),
+and movies at their full 15 fps.
 
 | Area | State |
 | --- | --- |
 | Start-up: credits, title screen, NEW GAME | Works |
-| Opening movie (all of it, Theora and Vorbis) | Works in Azahar. Movie frames upload slowly (about 44 ms per frame in the emulator), so the frame rate on a console is unknown |
+| Opening movie (all of it, Theora and Vorbis) | Works, at its full 15 fps on a New 3DS (each frame's texture upload takes about 2 ms there) |
 | First field (`md1stin`): walking, scrolling, dialogue | Works. Text spacing was matched to the PC game's; compared by tool against PC captures |
 | Battle swirl, first battle, results, return to the field | Works (checked by `tools/transition_check.py`) |
 | Bottom-screen companion UI (party, items, enemies, touch buttons) | Works. It goes dark and quiet during movies |
@@ -108,10 +109,10 @@ from boot through the first battle: the opening movie plays at its full 15 fps, 
 | Menus, saving and loading | Partly. Name entry needs an on-screen keyboard |
 | The rest of the story, the world map, the minigames | Not played through. Expect crashes, wrong graphics and missing features |
 | On-device performance log (`perf/session-*.csv`) | Works |
-| Installable `.cia` (HOME Menu) | Builds; `ctrtool` reads it back correctly, and it installs and boots to the first field in Azahar ([docs/releasing.md](docs/releasing.md)). Not installed on a console yet |
-| Real New 3DS or Old 3DS hardware | **Not tested.** Treat speed, memory and audio on a console as unknown |
-| Stereoscopic 3D | Planned, not built ([docs/backlog.md](docs/backlog.md)) |
-| Old 3DS (and Old 2DS) | On paper only; movies cannot hold their frame rate there by the estimates in [docs/movies.md](docs/movies.md) |
+| Installable `.cia` (HOME Menu) | Installed with FBI and played on a New 3DS ([docs/releasing.md](docs/releasing.md)) |
+| Real New 3DS | Played from boot through the first reactor: game speed, movies, sound, HOME and quitting checked on the console |
+| Stereoscopic 3D | Battles: on with the 3D slider (the slider at 0 is plain 2D at no cost). Fields: experimental, off by default ([docs/stereo.md](docs/stereo.md)) |
+| Old 3DS (and Old 2DS) | Untested. A test build that runs a New 3DS in its Old 3DS mode exists; by estimate battles and movies keep their speed and fields fall below 30 fps ([docs/testing-azahar.md](docs/testing-azahar.md#old-3ds)) |
 
 Known issues and the performance plan are in [docs/backlog.md](docs/backlog.md); the direction is in
 [ROADMAP.md](ROADMAP.md).
@@ -259,7 +260,7 @@ DKP_NETWORK=host tools/dkp 3dslink -a <3ds ip> ff7-3ds.3dsx
 - **The opening and cutscenes are skipped or black:** the movies were not converted (`--no-movies`) or
   `data/movies_3ds/` was not copied.
 - **Old 3DS (and Old 2DS):** supported only on paper and untested. The CPU is 268 MHz without the New 3DS's
-  extra cache and memory, there are no ZL/ZR buttons, and movies cannot hold their frame rate yet. Expect
+  extra cache and memory, there are no ZL/ZR buttons, and fields are expected to run below their 30 fps. Expect
   slowness and possible out-of-memory failures. Reports are welcome (use the bug report form and attach the perf
   log).
 - **Anything else:** the game is early and unfinished; see [Features and status](#features-and-status) and
@@ -350,9 +351,9 @@ Probably not well. The Old 3DS family is untested and supported only on paper: i
 New 3DS only.
 
 **Why is it called alpha?**
-Because it has only been verified through the first battle (in the emulator, and on a New 3DS), and the port has
-had no human code review (see below). The rest of the game, the world map and the minigames are untested, and speed
-on a real console has only been measured up to the first battle. Version `0.1.0-alpha.1` is the first public preview.
+Because it has only been verified through the first battle in the emulator and the first reactor on a New 3DS, and
+the port has had no human code review (see below). The rest of the game, the world map and the minigames are
+untested, and speed on a real console has only been measured in the first reactor. Version `0.1.0-alpha.1` is the first public preview.
 
 **What do the release downloads contain?**
 The program (`ff7-3ds.3dsx` and `ff7-3ds.cia`), the builder for Linux and Windows

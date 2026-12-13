@@ -295,7 +295,7 @@ int gfxn_init(void)
     if (g.ready)
         return 1;
     /* PORT(stereo): the registry overlay is on the SD, mounted before main (libctru __appInit). */
-    s3d.cfg = GFX_SUPERSAMPLE && plat_config_dword("Stereo", 0) == 1;
+    s3d.cfg = GFX_SUPERSAMPLE && plat_config_dword("Stereo", 1) == 1; /* on by default since 2026-12-12 (owner): the 3D slider is the switch; "Stereo 0" turns it off */
 #ifdef GFX_TRACE
     s3d.dump = plat_config_dword("StereoDump", 0); /* with stereo off too: the mono reference */
 #endif
