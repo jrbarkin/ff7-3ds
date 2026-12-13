@@ -273,7 +273,7 @@ Azahar's window shows the left eye (`mono_render_option=0`). Azahar's `factor_3d
 - In every mode, overflow, hazard, late and the command buffer guard must read 0. `MONO_RUN` is the same scenario with stereo off and the same `StereoDump`. The k-th
 dump of each run is the same game frame until an input lands on a different frame, so the check counts the leading
 dumps where L == mono. It fails if L differs from mono while R (the live pass) still matches it. Use `StereoDump=1`
-and `first_battle_vblank.json`: in `pace=game` a battle runs catch-up steps whenever its frame rate leaves
+and `first_battle.json`: in `pace=game` a battle runs catch-up steps whenever its frame rate leaves
 [14, 15], and those steps don't fall on the same frames in two runs.
 
 ## Not verified
@@ -308,7 +308,7 @@ and `first_battle_vblank.json`: in `pace=game` a battle runs catch-up steps when
   clears 0`), although Stage 5.0 counted 81 battle frames that start with a draw. Those frames may come from code
   that runs before the battle module asks for stereo, or from outside `Battle_ModuleFrame`.
 - **L == mono across runs covers only the first few frames.** Even in `pace=vblank` with every vblank kept, two
-  runs of `first_battle_vblank` draw the same battle frames for only 6 to 14 frames. After that, R (the live pass,
+  runs of `first_battle` draw the same battle frames for only 6 to 14 frames. After that, R (the live pass,
   drawn by the mono code) stops matching the mono run too, so the game itself has diverged; stereo is not the cause.
   Within a run, R is drawn exactly as a mono frame is, and the counters show that no stereo-only step (forced clear,
   mono fallback) ran. So L == R stands in for L == mono. A per-frame game-state key in the `STEREO` line would let
@@ -318,7 +318,7 @@ and `first_battle_vblank.json`: in `pace=game` a battle runs catch-up steps when
 
 | check | result |
 |---|---|
-| L == R, `first_battle` (StereoDump=4) and `first_battle_vblank` (StereoDump=1) | 117 and 485 dumps, `diffpx` 0 in all; overflow, hazard and late at 0; at most 108 record entries per frame |
+| L == R, `first_battle` (StereoDump=4) and `first_battle` (StereoDump=1) | 117 and 485 dumps, `diffpx` 0 in all; overflow, hazard and late at 0; at most 108 record entries per frame |
 | slider at 0 | no stereo frames and no record entries; in the matched frames L is the same as with stereo off (14 of 14); 14.96 fps in `pace=vblank` battles |
 | cost, `pace=vblank` battle (PERF_DETAIL) | `stereo_ms` 0.88; render 3.04 ms against 2.24 with stereo off; still 14.96 fps; command buffer at most 70-79 KB per frame |
 | exit | `quit_title` passes `exit_check`; `quit_menu` logs `shell: Quit opens the HOME Menu` (Azahar has no HOME Menu to close) |
@@ -335,7 +335,7 @@ left eye. `tools/stereo_check.py` failed that build (L != R in all 112 dumps) an
 
 ## Stage 5b results (Azahar, 2026-12-12)
 
-All runs use `first_battle_vblank` with a GFX_TRACE build (`EXTRA_DEFS="-DPERF_DETAIL -DGFX_TRACE"`), except the
+All runs use `first_battle` with a GFX_TRACE build (`EXTRA_DEFS="-DPERF_DETAIL -DGFX_TRACE"`), except the
 cost and exit runs, which use a PERF_DETAIL build. Every scenario run passed (report `ok`).
 
 | check | result |
@@ -355,7 +355,7 @@ The first depth build kept its screen-overlay rule to quads, so the banner strip
 the screen. `tools/stereo_check.py` failed that run on the banner's probe (expected -4.00, measured 5.32). The rule
 now applies to draws of any size, and the banner is flat.
 
-Stereo off can't be compared pixel for pixel with Stage 5a across builds: runs of `first_battle_vblank` reach the
+Stereo off can't be compared pixel for pixel with Stage 5a across builds: runs of `first_battle` reach the
 battle on different frames (3595 to 3633), and two builds' dumps have no image in common. With `Stereo` absent the
 stereo code doesn't run: no stereo shader is loaded, every frame binds `gfx.v.pica`, and no layer test or uniform
 change happens.
@@ -377,7 +377,7 @@ whose frames are stereo too. Every scenario run passed (report `ok`).
 | slider at 0 | 235 dumps, no stereo frames and no record entries |
 | counters | overflow, hazard, late, forced clears and the command buffer guard at 0 in every run; at most 190 record entries per frame |
 | cost, `pace=vblank` (PERF_DETAIL), field stereo on | fields 29.92 fps, battles 14.96 (`pacing_check` passes); field render 4.23 ms per frame; at most 149,704 bytes of commands per frame (3.5x headroom in 512 KiB) |
-| battle, unchanged | `first_battle_vblank` without `StereoField`: 21 stereo dumps, UI band the same in all, 17 probes within 1 px (worst 0.19 px, as in 5b), halo 0.113% |
+| battle, unchanged | `first_battle` without `StereoField`: 21 stereo dumps, UI band the same in all, 17 probes within 1 px (worst 0.19 px, as in 5b), halo 0.113% |
 | exit, field stereo on (PERF_DETAIL, slider 100) | `quit_battle`: 2,905 stereo field frames, then the quit lands in a stereo battle; `shutdown: complete`, `exit_check` passes. `quit_title` passes `exit_check`. `quit_menu` reaches the menu through a stereo field and logs `shell: Quit opens the HOME Menu`; as in 5a, Azahar has no HOME Menu to close, so it never logs `shutdown: complete` and `exit_check` can't pass there |
 
 **Halo fill** (the fix in "Fields"; runs `s5h-*`, the same settings). The halo measure is now RGB both ways (see
@@ -392,6 +392,6 @@ whose frames are stereo too. Every scenario run passed (report `ok`).
 | zero (`StereoDebug=1`) | 224 dumps, L == R in all. The first 88 dumps' left-eye hashes match those of the run without the fill and of the slider-0 run (two runs without the fill also agree for 89, then the game's timing drifts) |
 | noscene (`StereoDebug=2`), `text_dialogue`, `StereoDump=4` | 673 field dumps, L == R in all (message windows drawn the same in both eyes) |
 | slider at 0 | 235 dumps, no stereo frames, no record entries |
-| battle, unchanged | `first_battle_vblank` without `StereoField`: 21 dumps, UI band the same in all, 17 probes within 1 px (worst 0.19 px, as in 5b), halo 0.181% RGB both ways (the run without the fill: 0.264%; the dumps fall on other frames) |
+| battle, unchanged | `first_battle` without `StereoField`: 21 dumps, UI band the same in all, 17 probes within 1 px (worst 0.19 px, as in 5b), halo 0.181% RGB both ways (the run without the fill: 0.264%; the dumps fall on other frames) |
 | counters, cost | overflow, hazard, late, forced clears and the command buffer guard at 0 in every run. About 3 fill copies per field frame (8,234 copies, 316,244 triangles over 2,835 frames). `pace=vblank`: fields 29.92 fps, battles 14.96, `pacing_check` passes; field render 4.38 ms per frame (4.23 without); at most 203 record entries (189) and 164,360 bytes of commands (149,704) per frame |
 | exit (PERF_DETAIL, slider 100) | `quit_battle`: 2,861 stereo field frames with 8,439 fill copies, then the quit; `exit_check` passes. `quit_title`: `exit_check` passes |

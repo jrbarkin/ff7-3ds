@@ -59,10 +59,11 @@ All notable changes to this project are documented here. The format follows
   showed as thin green lines. `tools/stereo_check.py` gains a halo measure, in colour and in both directions, and
   checks battle and field dumps apart. See [stereo 3D](docs/stereo.md#fields-stage-5c).
 
-- A second frame pacer to try, `pace=vblank`, off by default. Fields, battles and menus run at the speed the game
+- A second frame pacer, `pace=vblank`, now the default (after a hardware A/B on a New 3DS: battles 14.07 -> 14.96 fps,
+  every frame shown for the same time). Fields, battles and menus run at the speed the game
   asks for (30, 15 and 60 fps, in whole screen refreshes) instead of slower: the game's own frame limiters used to
   wait out their target and then the port waited for the next screen refresh on top. Press ZL+ZR+SELECT while
-  playing to switch between the two (`pace=game` is the old behaviour), or start in `pace=vblank` with the registry
+  playing to switch between the two (`pace=game` is the old behaviour), or start in `pace=game` with the registry
   line in [performance logging](docs/performance-logging.md#frame-pacing-stage-1-pacegamevblank). Each switch is
   logged and marked in the performance log, so one session compares both. `tools/pacing_check.py` checks a run.
 

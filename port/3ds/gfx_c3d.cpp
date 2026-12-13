@@ -714,8 +714,8 @@ static void pace_between_frames(void)
     if (!configRead) { /* the first present: the game has read its registry by now */
         configRead = 1;
         pace.want = plat_config_pace();
-        if (pace.want)
-            plat_log("gfx: pace=vblank (registry value Pace)");
+        plat_log("gfx: pace=%s at start (%s)", pace.want ? "vblank" : "game",
+                 pace.want ? "the default" : "registry value Pace=0");
     }
     uint32_t held = hidKeysHeld() & PACE_CHORD;
     if (held == PACE_CHORD && pace.prevHeld != PACE_CHORD) {

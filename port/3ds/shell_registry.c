@@ -306,12 +306,13 @@ long shell_reg_close(HKEY key)
 }
 
 /* PORT(pace): the frame pacer's starting mode (gfx_c3d.cpp, docs/performance-logging.md "Frame pacing"). Not a game
- * value and not in the defaults, so registry.txt holds it only when the player adds the line "1 4 Pace 01000000"
- * (Graphics key, REG_DWORD 1 = pace=vblank). Absent or 0: pace=game. */
+ * value and not in the defaults. Absent or 1: pace=vblank, the default since the 2026-12-12 hardware A/B (battles
+ * 14.07 -> 14.96 fps, every frame on 4 vblanks against 72%). The line "1 4 Pace 00000000" in registry.txt (Graphics
+ * key, REG_DWORD 0) starts in pace=game, the old double pacer. */
 int plat_config_pace(void)
 {
     RegValue *v;
-    int pace = 0;
+    int pace = 1;
     ensure_loaded();
     LightLock_Lock(&g_lock);
     v = find_value(1, "Pace");
