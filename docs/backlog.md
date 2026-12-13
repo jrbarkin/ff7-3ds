@@ -24,6 +24,17 @@ Observed issues and requests waiting for a work wave. Each entry states the symp
   calibrated emulator runs: battles about 15 fps, fields 20-28 of 30, movies 15 after the upload fix. Needs a
   session with that build; the GPU-side vertex transform is the next lever for fields if it falls short.
 - **60 fps:** skipped by the owner (interpolation is a large project).
+- **Field stereo, next release:** (owner, 2026-12-12) after the walkmesh floor depth (in progress):
+  - link cut-out tiles to the rest of their object (the "floating square of the train"): region growing from each
+    layer-2 tile into the base layer by colour and edges, or a monocular depth estimate (e.g. Depth Anything) run by
+    the PC builder on the player's own files, calibrated to the walkmesh and layer-2 depths, drawn as a warped
+    backdrop mesh. Nothing derived from the game is distributed;
+  - a PC 3D viewer the builder writes from the player's files (anaglyph or an interactive view), to tune field depth
+    without the console.
+- **Old 3DS (measured 2026-12-12, New 3DS in its Old 3DS mode, old pacing):** fields 16-21 fps, battles 12, movies
+  15. Per field frame: CPU geometry + the D3D translation 16 ms, resolve and vertex flush 6.6 ms, double pacer 9.6
+  ms. The vblank pacer should bring battles to 15 (32 ms of slack); fields need the GPU path: model transforms in
+  the vertex shader, a direct driver path past the D3D objects, and finding why resolve plus flush costs 7-12 ms.
 - **Open:** a HOME Menu panic after pressing HOME on test10 (the HOME Menu's own svcBreak, not our process; one
   occurrence, repro pending).
 
