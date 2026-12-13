@@ -10,7 +10,8 @@
 </p>
 
 <p align="center">
-  <img src="docs/media/3ds-battle.png" alt="The first battle running on the 3DS: battle on the top screen, the companion panel on the bottom screen" width="432">
+  <img src="docs/media/clip-battle.gif" alt="The first battle, an attack, recorded in the Azahar emulator at the game's own speed" width="400"><br>
+  <sub>Recorded in the Azahar emulator, top screen, at the game's own speed (battle: 15 fps).</sub>
 </p>
 
 <p align="center">
@@ -67,21 +68,24 @@ game's code, with its behaviour and its bugs. The architecture is in [docs/archi
 
 ## Screenshots
 
-Captured from this port running in the Azahar emulator, with the game data prepared from the author's own Steam
+Recorded in the Azahar emulator, from this port running with the game data prepared from the author's own Steam
+copy. The clips show the top screen at full speed (the game's own rates: fields 30 fps, battles and movies 15 fps;
+the movie clip is 2 s so it fits the repository's 300 KB file cap); real-hardware footage may follow. The stills are
+captures from the same run. Regenerate with [`tools/readme_gifs.py`](tools/readme_gifs.py) and
 [`tools/readme_media.py`](tools/readme_media.py).
 
 <table>
   <tr>
     <td align="center"><img src="docs/media/3ds-title.png" alt="The title screen" width="400"><br><sub>Title screen</sub></td>
-    <td align="center"><img src="docs/media/3ds-movie.png" alt="The opening movie over Midgar" width="400"><br><sub>The opening movie (Midgar)</sub></td>
+    <td align="center"><img src="docs/media/clip-movie.gif" alt="The opening movie over Midgar, recorded in Azahar" width="400"><br><sub>The opening movie (Midgar), 15 fps</sub></td>
   </tr>
   <tr>
-    <td align="center"><img src="docs/media/3ds-field.png" alt="The first field, a Midgar reactor corridor" width="400"><br><sub>The first field (md1stin)</sub></td>
-    <td align="center"><img src="docs/media/3ds-battle.png" alt="The first battle with the command menu open" width="400"><br><sub>The first battle, command menu open</sub></td>
+    <td align="center"><img src="docs/media/clip-field.gif" alt="Walking down the first field, a Midgar reactor corridor, recorded in Azahar" width="400"><br><sub>Walking in the first field (md1stin), 30 fps</sub></td>
+    <td align="center"><img src="docs/media/clip-battle.gif" alt="The first battle, an attack, recorded in Azahar" width="400"><br><sub>The first battle, an attack, 15 fps</sub></td>
   </tr>
   <tr>
     <td align="center"><img src="docs/media/3ds-field-ui.png" alt="Back on the field, the bottom screen shows the party and items" width="400"><br><sub>Back on the field: the companion UI shows the party and items</sub></td>
-    <td align="center"><img src="docs/media/3ds-swirl.png" alt="The swirl transition into battle" width="400"><br><sub>The swirl transition into battle</sub></td>
+    <td align="center"><img src="docs/media/3ds-swirl.png" alt="The swirl transition into battle" width="400"><br><sub>The swirl transition into battle (still: as a GIF it is over the 300 KB cap)</sub></td>
   </tr>
 </table>
 

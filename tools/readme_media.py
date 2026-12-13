@@ -18,6 +18,8 @@ and the 3DS build on the same dialogue frame (the PC frame is a capture of the o
 `--pc`; see docs/testing-pc.md). The output is deterministic: the same run folder gives the same bytes. Each file
 is quantised to a palette and optimised until it is under 300 KB (the limit tools/publication_scan.py enforces).
 
+The animated clips (docs/media/clip-*.gif) are made by tools/readme_gifs.py, not here.
+
 Only emulator captures of the port are committed; no game asset file is ever copied into the repository.
 """
 import argparse
