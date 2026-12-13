@@ -1409,12 +1409,25 @@ static void Field_StereoPublishFloor(void)
     /* the driver's buffer holds the triangles (9 floats each) in its first half and every corner's projection in
      * its second, so a walkmesh of up to cap / 2 triangles can be shift-tested */
     if (count > (unsigned)cap / 2) {
+        static int s_warned;
+        if (!s_warned) {
+            s_warned = 1;
+            plat_log("stereo: walkmesh of %u triangles cut to %u for the floor depth", count, (unsigned)cap / 2);
+        }
         count = (unsigned)cap / 2;
     }
     s_corner = tri + (unsigned)cap / 2 * 9;
     changed = s_n < 0 || s_mesh != g_pFieldWalkmesh || s_sum != sum;
     if (!changed && memcmp(built, s_base, sizeof built) != 0) {
         changed = !Field_FloorScreenShift(s_base, built, verts, count * 3, s_corner, shift);
+        /* PORT(stereo): the driver buckets the triangles on a fixed grid around the base projection; past about
+         * 64 game px of accumulated scroll the edge that scrolls in would fall off that grid and lose its floor
+         * depth, so project again (review of 85b7e28). */
+        if (!changed && (fabsf(shift[0]) > 64.0f || fabsf(shift[1]) > 64.0f)) {
+            changed = 1;
+            shift[0] = 0.0f;
+            shift[1] = 0.0f;
+        }
     }
     if (changed) {
         memcpy(s_base, built, sizeof built);

@@ -224,12 +224,23 @@ backdrop. So no floor point sits behind the walkmesh above it in its column; `ST
 the vertices that would, in every dumped frame. Limits:
 - it is the walkmesh's plane continued, not the art's own surface: a prop painted on the base layer below the
   walkmesh (a railing, a crate) takes the floor's depth there, nearer than the backdrop but flat;
+- it assumes what lies below a walkway in its column is floor coming toward the camera. A pit, a drop or water
+  below a walkway is pulled to the walkway's depth or nearer, where the backdrop (+Df) was right. `STEREOINV` only
+  shows the rule was applied (no point behind the walkmesh above it), not that the result looks right: a field
+  with a drop needs a visual check (on the console, or in the PC 3D viewer once it exists);
 - beside the walkmesh (nothing above in the column) the floor still steps to +Df, inside the tile that holds the
   edge, and a column that just misses the walkmesh's end can step by up to the floor's D next to one that hits it;
 - walls, props and anything above the walkmesh stay at the backdrop;
 - only the base layer moves. Floor painted on layer-2 tiles keeps the tile's own z, which is a sorting depth, not
   the surface: in `md1_1`, the floor under the crowd is partly mid-depth tiles that measure 1 to 2 px nearer than
   the walkmesh. The train's square is the same case.
+
+The feet probe (see "Checks") lands the feet within about 0.2 px, but the floor beside them reads 0.1 to 0.7 px
+farther than expected (mean about +0.3 px over 10 cases in `to_md1_1`), cause not found; the 1 px gate has that much
+less margin. Scrolling: when the camera only moves on the screen, the driver keeps its triangles and offsets the
+lookups; past 64 game px of accumulated scroll the walkmesh is projected again, because the bucket grid around the
+first projection would lose the edge that scrolls in. A walkmesh larger than the driver's buffer (2,048 triangles)
+is cut, with one log line.
 
 The feet check (`STEREOFEET`, see "Checks") compares each visible character's lowest drawn pixels with the floor at
 the same rows just beside them, each against its own expected D: the feet as the model's vertices in its 10 lowest game
