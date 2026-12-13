@@ -95,6 +95,10 @@ void gfxn_stats(unsigned *drawCalls, unsigned *vertexBytesDropped);
 enum { GFXN_BGT_LOGIC, GFXN_BGT_DRAWN, GFXN_BGT_EXPECT, GFXN_BGT_VP, GFXN_BGT_N };
 void gfxn_trace_bg_mark(int on);
 void gfxn_trace_bg_set(int what, const int v[8]);
+/* PORT(stereo): the visible field entities' positions projected to the screen (x, y, z/w per entity, game pixels),
+ * once per stereo field frame. StereoDump's field probes log each one's lowest model pixels and the floor at the same
+ * rows beside them (STEREOFEET, tools/stereo_check.py's feet probe). */
+void gfxn_trace_feet(const float *p, int n);
 #endif
 
 #ifdef STEREO_MEASURE

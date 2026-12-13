@@ -66,6 +66,14 @@ All notable changes to this project are documented here. The format follows
   shows the prop's own pixels: the backdrop paints pure green under the train in the first reactor field, which
   showed as thin green lines. `tools/stereo_check.py` gains a halo measure, in colour and in both directions, and
   checks battle and field dumps apart. See [stereo 3D](docs/stereo.md#fields-stage-5c).
+- Field stereo: the floor now has depth. Each field's walkmesh (its walkable floor, stored as 3D triangles) gives
+  the painted floor its parallax, so characters stand on it instead of floating in front of it. Sorting doesn't
+  change, and mono frames are untouched. The painted floor below the walkable part continues the walkmesh's plane
+  down each screen column, so it never sits behind the floor beyond it; floor painted on sorted tiles, walls and
+  props keep their old depth. A scroll reuses the projected floor, and its memory is taken only when field stereo
+  is on. Off with `StereoFloor=0`. `tools/stereo_check.py --min-feet` measures each character's lowest drawn
+  pixels against the floor at the same rows beside them, and it fails a floor inversion. See
+  [stereo 3D](docs/stereo.md#fields-stage-5c).
 
 - A second frame pacer, `pace=vblank`, now the default (after a hardware A/B on a New 3DS: battles 14.07 -> 14.96 fps,
   every frame shown for the same time). Fields, battles and menus run at the speed the game

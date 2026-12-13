@@ -94,6 +94,17 @@ void plat_gfx_layer(int flat);
  * tile uncovers shows the tile's own pixels (gfx_c3d.cpp stereo_fill_copy). A bracket lasts until 0 or the
  * frame's present. Integers only (tools/proto_abi_check.py). */
 void plat_gfx_stereo_fill(int on);
+/* PORT(stereo): the field floor's parallax (gfx_c3d.cpp, docs/stereo.md "Floor depth"). wanted is 1 in a stereo
+ * field frame (StereoField=1, StereoFloor not 0). tris gives the driver's buffer (cap triangles of 9 floats; null and
+ * 0 when the floor's parallax is not configured, so nothing is allocated). Field_RenderModels writes the walkmesh
+ * projected to the screen there (x, y, z/w per corner, game pixels) and hands over n triangles; changed 0 when they
+ * are the ones it sent last (the driver keeps them), shift (2 floats, may be null) the screen offset of this frame
+ * from where they were projected (a scroll). The base layer's vertices take the walkmesh's z/w at their screen
+ * position as their parallax depth, extended below it per screen column; their depth-test z does not change.
+ * Pointers and integers only (tools/proto_abi_check.py). */
+int plat_gfx_stereo_floor_wanted(void);
+float *plat_gfx_stereo_floor_tris(int *cap);
+void plat_gfx_stereo_floor(int n, int changed, const float *shift);
 
 /* ---- graphics (game/src/lib/src/graphics, port/3ds/gfx_*) --------------- */
 

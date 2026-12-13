@@ -7,10 +7,14 @@
 ; eye.y and eye.z replace z/w with eye.y * z/w + eye.z, for the shift and the depth test: (1, 0) keeps it, and a halo
 ; fill copy (gfx_c3d.cpp stereo_fill_copy) gets (0, 0.9996), so it moves with the field's base layer and sits just
 ; in front of it.
+; floor (a bool) takes the shift's z/w from v3.x instead: the field floor's parallax depth from the walkmesh
+; (gfx_c3d.cpp floor_par, docs/stereo.md "Fields"). Only the base layer's draws in a stereo field frame set it and load
+; v3; the depth test keeps the vertex's own z, and every other draw runs the instructions above unchanged.
 ; projection is declared first, as in gfx.v.pica, so it gets the same registers (gfx_c3d.cpp checks).
 .fvec projection[4]
 .fvec stereo
 .fvec eye
+.bool floor
 .constf cscale(0.00392156862, 0.00392156862, 0.00392156862, 0.00392156862)
 .out outpos position
 .out outtc texcoord0
@@ -21,6 +25,9 @@
     mad r2.x, v0.w, eye.z, r2.x
     rcp r0.x, v0.w
     mul r0.x, r2.x, r0.x
+    ifu floor
+        mov r0.x, v3.x
+    .end
     mul r0.x, stereo.x, r0.x
     add r0.x, stereo.y, r0.x
     max r0.x, stereo.z, r0.x

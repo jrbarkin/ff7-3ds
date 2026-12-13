@@ -27,6 +27,19 @@ say which StereoDebug mode the run used (debug=..., absent in Stage 5a logs, whi
   halo pixels must stay at or below --halo-max (default 0.5) percent of the game area. (Luma alone missed the
   field's pure green strips: green's luma, about 150, matches mid-grey.)
 
+- depth, feet (--min-feet N): a field dump's STEREOFEET line gives, per visible entity, its feet box (the x span of
+  the model's vertices in the 10 game rows above its lowest one, and their mean z/w) and two floor boxes at the same
+  rows, 2 to 10 top-screen px left and right of the feet, beside the legs, each with the floor's parallax z/w at its
+  centre (gfx_c3d.cpp floor_val: the walkmesh, extended below it; 0.9997 off it), and flags for a nearer model over
+  the feet, a model over a floor box, and a layer-2 tile under a floor box. Each box is matched as one small patch
+  (SAD along the row, parabola refined). For each entity with its feet measured and at least one base-layer floor
+  box measured, the feet's measured D must be within 1 px of their expected D (that z/w), and each floor box's
+  measured D within 1 px of its own expected D, of the feet's measured D, and its expected D of the feet's. Floor
+  boxes over layer-2 tiles (those keep their own z) are reported apart, not gated. At least N entities must be
+  measured (default 0: no feet gate).
+- depth, inversions: a field dump's STEREOINV line counts the base-layer floor vertices off the walkmesh with
+  walkmesh above them in their screen column whose D exceeds the walkmesh's there by more than 1/16 px. Any fails.
+
 In every mode the counters at the last line must read overflow=0 hazard=0 late=0, and cmdguard=0.
 
 --mono MONO_RUN is the same scenario with stereo off and the same StereoDump. A scene's frames are the same in both
@@ -38,6 +51,7 @@ game. Only meaningful with zero disparity.
 Exit 0 when the gate passes, 1 otherwise.
 """
 import argparse
+import math
 import os
 import re
 import sys
@@ -51,6 +65,10 @@ PROBE_LINE = re.compile(r"STEREOP f=(\d+) .*? n=(\d+)((?: -?\d+,-?\d+,-?\d+,-?\d
 PROBE_PARAMS = re.compile(r"STEREOP f=(\d+) s=([\d.]+) .*?dn=([\d.]+) df=([\d.]+)")
 GAME_X0, GAME_X1 = 40, 360  # the game area's columns on the top screen
 MODE_LINE = re.compile(r"STEREOM f=(\d+) mode=(\d+)")
+FEET_LINE = re.compile(r"STEREOFEET f=(\d+) n=(\d+)(?: skip=\d+)?((?: [-\d.]+(?:,[-\d.]+){12})*)")
+INV_LINE = re.compile(r"STEREOINV f=(\d+) verts=(\d+) below=(\d+) inv=(\d+) old=(\d+) worst=([-\d.]+)")
+FULL_PARAMS = re.compile(r"STEREOP f=(\d+) s=([\d.]+) k=([\d.]+) zc=([\d.]+) dn=([\d.]+) df=([\d.]+)")
+FLOOR_Z = 0.9997  # the base layer's z: STEREOFEET's floor value off the walkmesh
 W, H = 400, 240  # the top screen in pixels; the game area is x 40..359
 BLOCK, SEARCH = 8, 24
 
@@ -85,6 +103,162 @@ def load(path):
     for r in rows:
         r["mode"] = modes.get(r["f"], 1)  # 1 battle, 2 field; logs before Stage 5c are all battle
     return rows, probes, os.path.dirname(os.path.abspath(path)), params
+
+
+def load_feet(path):
+    """STEREOFEET entries {f: [(x0, x1, y0, y1, zfeet, lx0, lx1, zl, rx0, rx1, zr, occl, tiles)]}, STEREOINV
+    {f: (verts, below, inv, old, worst)} and {f: (s, k, zc, dn, df)}."""
+    if os.path.isdir(path):
+        path = os.path.join(path, "ff7.log")
+    feet, inv, full = {}, {}, {}
+    with open(path, errors="replace") as f:
+        for line in f:
+            m = FEET_LINE.search(line)
+            if m:
+                feet[int(m.group(1))] = [tuple(float(v) for v in item.split(",")) for item in m.group(3).split()]
+                continue
+            m = INV_LINE.search(line)
+            if m:
+                inv[int(m.group(1))] = tuple(int(v) for v in m.groups()[1:5]) + (float(m.group(6)),)
+                continue
+            m = FULL_PARAMS.search(line)
+            if m:
+                full[int(m.group(1))] = tuple(float(v) for v in m.groups()[1:])
+    return feet, inv, full
+
+
+def patch_disparity(L, R, box, d_exp, search=4):
+    """D (right x minus left x) of a small top-screen box (x0, y0, x1, y1, ends exclusive): the left eye's copy of the
+    box (moved left by D/2) matched along the row in the right eye, SAD over the whole box, refined by a parabola.
+    None when the patch is flat or the match is not unique."""
+    x0, y0, x1, y1 = box
+    sh = int(math.ceil(d_exp / 2.0 - 1e-9))
+    lx0, lx1 = x0 - sh, x1 - sh
+    if lx0 < 0 or lx1 > W or y0 < 0 or y1 > H or lx1 - lx0 < 2 or y1 - y0 < 2:
+        return None
+    vals = [L[y][x] for y in range(y0, y1) for x in range(lx0, lx1)]
+    mean = sum(vals) / float(len(vals))
+    if sum((v - mean) ** 2 for v in vals) / len(vals) < 16.0:
+        return None
+    base = int(round(d_exp))
+    sad = {}
+    for d in range(base - search, base + search + 1):
+        if lx0 + d < 0 or lx1 + d > W:
+            continue
+        sad[d] = sum(abs(L[y][x] - R[y][x + d]) for y in range(y0, y1) for x in range(lx0, lx1))
+    if not sad:
+        return None
+    best = min(sad, key=sad.get)
+    others = [v for d, v in sad.items() if abs(d - best) >= 2]
+    if others and min(others) <= sad[best] * 1.05 + 2:
+        return None
+    if best - 1 in sad and best + 1 in sad:
+        a, c = sad[best - 1], sad[best + 1]
+        den = a - 2 * sad[best] + c
+        if den > 0:
+            return best + 0.5 * (a - c) / den
+    return float(best)
+
+
+def top_box(gx0, gx1, gy0, gy1, inset=0):
+    """Game-pixel bounds to a top-screen box (ends exclusive), less inset px left and right when it stays 4 wide."""
+    x0, x1 = int(math.floor(gx0 / 2.0 + 40)), int(math.ceil(gx1 / 2.0 + 40))
+    if x1 - x0 - 2 * inset >= 4:
+        x0, x1 = x0 + inset, x1 - inset
+    return x0, int(math.floor(gy0 / 2.0)), x1, int(math.ceil(gy1 / 2.0))
+
+
+def check_feet(rows, feet, full, folder, min_feet):
+    """The feet probe: an entity's lowest model pixels against the floor at the same rows just beside them."""
+    ok = True
+    measured = good_n = off_mesh = occluded = blocked = 0
+    l2 = [0, 0]  # feet beside layer-2 floor tiles: measured, within 1 px (reported, not gated)
+    worst = 0.0
+    for r in rows:
+        f = r["f"]
+        if not r["stereo"] or f not in feet or f not in full:
+            continue
+        lp = os.path.join(folder, "stereo", "%06u-L.bin" % f)
+        rp = os.path.join(folder, "stereo", "%06u-R.bin" % f)
+        if not (os.path.exists(lp) and os.path.exists(rp)):
+            continue
+        s, k, zc, dn, df = full[f]
+
+        def dexp(z):
+            return s * max(-dn, min(df, k * (z - zc)))
+        L, R = read_eye(lp), read_eye(rp)
+        for x0, x1, y0, y1, zf, lx0, lx1, zl, rx0, rx1, zr, occl, tiles in feet[f]:
+            occl, tiles = int(occl), int(tiles)
+            if abs(zl - FLOOR_Z) < 1e-6 and abs(zr - FLOOR_Z) < 1e-6:
+                off_mesh += 1
+                continue
+            if occl & 1:
+                occluded += 1  # a nearer model covers the feet box: it would measure that model
+                continue
+            fb = top_box(x0, x1, y0, y1, inset=1)
+            if not (GAME_X0 + 12 <= fb[0] and fb[2] <= GAME_X1 - 12 and 8 <= fb[1] and fb[3] <= H - 4):
+                continue
+            ef = dexp(zf)
+            mf = patch_disparity(L, R, fb, ef)
+            line = "  f=%d feet x %d..%d rows %d..%d: expected %.2f measured %s" % (
+                f, fb[0], fb[2] - 1, fb[1], fb[3] - 1, ef, "%.2f" % mf if mf is not None else "-")
+            sides = []
+            for bit, (a, b, z) in enumerate(((lx0, lx1, zl), (rx0, rx1, zr))):
+                name = ("left", "right")[bit]
+                if occl & (2 << bit):
+                    blocked += 1
+                    line += "; %s floor covered by a model" % name
+                    continue
+                if abs(z - FLOOR_Z) < 1e-6:
+                    line += "; %s floor off the walkmesh" % name
+                    continue
+                bx = top_box(a, b, y0, y1)
+                et = dexp(z)
+                mt = patch_disparity(L, R, bx, et)
+                layer2 = bool(tiles & (1 << bit))
+                line += "; %s floor (x %d..%d) expected %.2f measured %s%s" % (
+                    name, bx[0], bx[2] - 1, et, "%.2f" % mt if mt is not None else "-", " (layer-2 tile)" if layer2 else "")
+                if mt is not None:
+                    sides.append((et, mt, layer2))
+            base = [sd for sd in sides if not sd[2]]
+            tiled = [sd for sd in sides if sd[2]]
+            if tiled and mf is not None:
+                l2[0] += 1
+                l2[1] += all(abs(mf - mt) <= 1.0 for _, mt, _ in tiled)
+            if mf is None or not base:
+                print(line + "  (not measured on a base-layer floor)")
+                continue
+            measured += 1
+            err = max([abs(mf - ef)] + [max(abs(mt - et), abs(mf - mt), abs(ef - et)) for et, mt, _ in base])
+            worst = max(worst, err)
+            good_n += err <= 1.0
+            print(line + ("" if err <= 1.0 else "  FEET OFF by %.2f" % err))
+    print("feet: %d measured, %d within 1 px, worst %.2f px; %d entities with the floor beside them off the walkmesh, "
+          "%d with a nearer model over the feet, %d floor boxes covered by a model"
+          % (measured, good_n, worst, off_mesh, occluded, blocked))
+    print("feet beside layer-2 floor tiles (their own z, not gated): %d measured, %d with feet and floor within 1 px"
+          % tuple(l2))
+    if measured < min_feet:
+        ok = False
+        print("FAIL: fewer than %d feet measured" % min_feet)
+    if good_n < measured:
+        ok = False
+        print("FAIL: feet off the floor beside them by more than 1 px")
+    return ok
+
+
+def check_inversions(inv):
+    """STEREOINV: base-layer floor off the walkmesh must not sit behind the walkmesh above it in its column."""
+    if not inv:
+        return True
+    tot = [sum(v[i] for v in inv.values()) for i in range(4)]
+    worst = max(v[4] for v in inv.values())
+    print("floor inversions: %d dumps, %d base-layer floor vertices, %d below the walkmesh off it; %d inverted "
+          "(worst %.3f px), %d at the old rule (+Df)" % (len(inv), tot[0], tot[1], tot[2], worst, tot[3]))
+    if tot[2]:
+        print("FAIL: INVERSION: floor nearer the camera sits behind the walkmesh above it")
+        return False
+    return True
 
 
 def morton8(x, y):
@@ -276,6 +450,7 @@ def main(argv):
     ap.add_argument("--halo-tol", type=int, default=24)
     ap.add_argument("--halo-max", type=float, default=0.5)
     ap.add_argument("--mode", type=int, choices=(1, 2), help="check only battle (1) or field (2) dumps")
+    ap.add_argument("--min-feet", type=int, default=0, help="feet probes that must be measured (field, depth)")
     a = ap.parse_args(argv)
     rows, probes, folder, params = load(a.run)
     if a.mode:
@@ -319,6 +494,10 @@ def main(argv):
             print("FAIL: no dump differs between the eyes: no depth drawn")
         ok = check_probes(st, probes, folder, a.min_probes, params) and ok
         ok = check_halo(st, params, folder, a.halo_tol, a.halo_max) and ok
+        feet, inv, full = load_feet(a.run)
+        if feet or a.min_feet:
+            ok = check_feet(st, feet, full, folder, a.min_feet) and ok
+        ok = check_inversions(inv) and ok
     if last["overflow"] or last["hazard"] or last["late"] or last.get("cmdguard", 0):
         ok = False
         print("FAIL: overflow, hazard, late and cmdguard must read 0")

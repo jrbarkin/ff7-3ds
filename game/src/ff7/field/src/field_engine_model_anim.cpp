@@ -13,6 +13,7 @@
 #endif
 #include "platform.h" /* PORT(perf): PERF_SCOPE, empty unless -DPERF_DETAIL */
 #include "field_support.h"
+#include <math.h> /* PORT(stereo): fabsf, Field_FloorScreenShift */
 #include <string.h>
 #include "lib/types/mem.h"
 #include "lib/codegen.h"
@@ -1304,6 +1305,190 @@ void __cdecl Field_BltLayer2TileSpritesDoubled(int rangeEnd)
 }
 
 /*
+ * PORT(stereo): the field floor's parallax (docs/stereo.md "Floor depth", gfx_c3d.cpp plat_gfx_stereo_floor). In a
+ * stereo field frame, projects the walkmesh's triangles to the screen the way Field_ComputeTileDepthZ (ad_data.cpp)
+ * projects a tile's depth: the camera's PSX matrix as the model matrix, then the context's view, projection and
+ * viewport (BuildModelToScreenMatrix), the path the models' z takes too, into the driver's buffer (allocated only when
+ * the floor's parallax is configured). It projects again only when the walkmesh changed or the matrix changed by more
+ * than a move on the screen: a scroll that only adds a screen offset (Field_FloorScreenShift) is handed over as that
+ * offset, and the driver keeps its triangles. A triangle with a corner behind the camera or outside z/w 0..1 is left
+ * out. GFX_TRACE builds also hand the driver each visible entity's position on the same path (gfxn_trace_feet).
+ */
+/* 1 when built is base followed by a move on the screen (x += ox * w, y += oy * w; z and w unchanged), with the move
+ * in shift. The matrices are row-vector (clip = point * M): entry 4i + j is row i, column j. The test checks the
+ * structure, then three walkmesh corners projected both ways (within 0.01 px and 1e-6 in z/w). */
+static int Field_FloorScreenShift(const float *base, const float *built, const FieldWalkmeshVertex *verts,
+                                  unsigned nv, const float *tri, float *shift)
+{
+    float ox = 0.0f, oy = 0.0f, wmax = 0.0f;
+    float pt[3], clip[4];
+    int i;
+    unsigned k;
+    for (i = 0; i < 4; i++) {
+        const float w = base[i * 4 + 3];
+        if (built[i * 4 + 3] != w || fabsf(built[i * 4 + 2] - base[i * 4 + 2]) > 1e-6f * (1.0f + fabsf(base[i * 4 + 2]))) {
+            return 0;
+        }
+        if (fabsf(w) > wmax) {
+            wmax = fabsf(w);
+            ox = (built[i * 4] - base[i * 4]) / w;
+            oy = (built[i * 4 + 1] - base[i * 4 + 1]) / w;
+        }
+    }
+    if (!(wmax > 0.0f)) {
+        return 0;
+    }
+    for (i = 0; i < 4; i++) {
+        const float w = base[i * 4 + 3];
+        if (fabsf(built[i * 4] - (base[i * 4] + ox * w)) > 1e-4f * (1.0f + fabsf(built[i * 4]))
+            || fabsf(built[i * 4 + 1] - (base[i * 4 + 1] + oy * w)) > 1e-4f * (1.0f + fabsf(built[i * 4 + 1]))) {
+            return 0;
+        }
+    }
+    for (k = 0; k < 3 && nv > 0; k++) {
+        const unsigned v = k * (nv - 1) / 2; /* the first, middle and last corner; tri holds them at index v */
+        pt[0] = (float)verts[v].x;
+        pt[1] = (float)verts[v].y;
+        pt[2] = (float)verts[v].z;
+        TransformPointByMatrix4x4((float *)built, pt, clip);
+        if (!(clip[3] > 0.0f) || fabsf(clip[0] / clip[3] - (tri[v * 3] + ox)) > 0.01f
+            || fabsf(clip[1] / clip[3] - (tri[v * 3 + 1] + oy)) > 0.01f || fabsf(clip[2] / clip[3] - tri[v * 3 + 2]) > 1e-6f) {
+            return 0;
+        }
+    }
+    shift[0] = ox;
+    shift[1] = oy;
+    return 1;
+}
+
+static void Field_StereoPublishFloor(void)
+{
+    static float s_base[16];  /* the matrix the driver's triangles were projected with */
+    static float *s_corner;   /* every corner's projection (x, y, z/w), for the shift test; part of the driver buffer */
+    static const void *s_mesh;
+    static unsigned s_sum;
+    static int s_n = -1;
+    float view[16];
+    float model[16];
+    float built[16];
+    float clip[4];
+    float pt[3];
+    float shift[2] = {0.0f, 0.0f};
+    float *tri;
+    const FieldWalkmeshVertex *verts;
+    unsigned count;
+    unsigned sum;
+    unsigned i;
+    int cap;
+    int n;
+    int c;
+    int changed;
+
+    if (!plat_gfx_stereo_floor_wanted() || g_pFieldWalkmesh == 0) {
+        return;
+    }
+    tri = plat_gfx_stereo_floor_tris(&cap);
+    if (tri == 0 || cap < 2) {
+        return;
+    }
+    GtePsxMatrixToFloat4x4ColVec(g_FieldCameraTransform, view);
+    view[12] = (float)((PsxMatrix *)g_FieldCameraTransform)->t[0];
+    view[13] = (float)((PsxMatrix *)g_FieldCameraTransform)->t[1];
+    view[14] = (float)((PsxMatrix *)g_FieldCameraTransform)->t[2];
+    view[15] = 1.0f;
+    TransposeMatrix4x4((struct GfxTransposedMatrix *)view, (struct GfxTransposedMatrix *)model);
+    if (BuildModelToScreenMatrix((int)model, built) == 0) {
+        return;
+    }
+    count = *(unsigned short *)g_pFieldWalkmesh;
+    verts = (const FieldWalkmeshVertex *)((const char *)g_pFieldWalkmesh + 4);
+    sum = count;
+    for (i = 0; i < count * 3; i++) {
+        sum = sum * 31u + (unsigned short)verts[i].x + (unsigned short)verts[i].y * 7u + (unsigned short)verts[i].z * 13u;
+    }
+    /* the driver's buffer holds the triangles (9 floats each) in its first half and every corner's projection in
+     * its second, so a walkmesh of up to cap / 2 triangles can be shift-tested */
+    if (count > (unsigned)cap / 2) {
+        static int s_warned;
+        if (!s_warned) {
+            s_warned = 1;
+            plat_log("stereo: walkmesh of %u triangles cut to %u for the floor depth", count, (unsigned)cap / 2);
+        }
+        count = (unsigned)cap / 2;
+    }
+    s_corner = tri + (unsigned)cap / 2 * 9;
+    changed = s_n < 0 || s_mesh != g_pFieldWalkmesh || s_sum != sum;
+    if (!changed && memcmp(built, s_base, sizeof built) != 0) {
+        changed = !Field_FloorScreenShift(s_base, built, verts, count * 3, s_corner, shift);
+        /* PORT(stereo): the driver buckets the triangles on a fixed grid around the base projection; past about
+         * 64 game px of accumulated scroll the edge that scrolls in would fall off that grid and lose its floor
+         * depth, so project again (review of 85b7e28). */
+        if (!changed && (fabsf(shift[0]) > 64.0f || fabsf(shift[1]) > 64.0f)) {
+            changed = 1;
+            shift[0] = 0.0f;
+            shift[1] = 0.0f;
+        }
+    }
+    if (changed) {
+        memcpy(s_base, built, sizeof built);
+        s_mesh = g_pFieldWalkmesh;
+        s_sum = sum;
+        n = 0;
+        for (i = 0; i < count * 3; i++) {
+            pt[0] = (float)verts[i].x;
+            pt[1] = (float)verts[i].y;
+            pt[2] = (float)verts[i].z;
+            TransformPointByMatrix4x4(built, pt, clip);
+            if (clip[3] > 0.0f) {
+                s_corner[i * 3] = clip[0] / clip[3];
+                s_corner[i * 3 + 1] = clip[1] / clip[3];
+                s_corner[i * 3 + 2] = clip[2] / clip[3];
+            } else {
+                s_corner[i * 3] = 0.0f;
+                s_corner[i * 3 + 1] = 0.0f;
+                s_corner[i * 3 + 2] = -1.0f; /* behind the camera: the triangle is left out */
+            }
+        }
+        for (i = 0; i < count; i++) {
+            const float *q = &s_corner[i * 9];
+            for (c = 0; c < 3; c++) {
+                if (!(q[c * 3 + 2] >= 0.0f && q[c * 3 + 2] <= 1.0f)) {
+                    break;
+                }
+            }
+            if (c == 3) {
+                memcpy(&tri[n * 9], q, 9 * sizeof(float));
+                n++;
+            }
+        }
+        s_n = n;
+    }
+    plat_gfx_stereo_floor(s_n, changed, shift);
+#ifdef GFX_TRACE
+    {
+        float feet[18 * 3];
+        int nf = 0;
+        for (i = 0; i < (unsigned)g_FieldHumanAnimState.modelListCountCopy && nf < 18; i++) {
+            if (g_pFieldModelSlots[i].active == 0) {
+                continue;
+            }
+            pt[0] = (float)(g_FieldEntityState[i].posX >> 12);
+            pt[1] = (float)(g_FieldEntityState[i].posY >> 12);
+            pt[2] = (float)(g_FieldEntityState[i].posZ >> 12);
+            TransformPointByMatrix4x4(built, pt, clip);
+            if (clip[3] > 0.0f) {
+                feet[nf * 3] = clip[0] / clip[3];
+                feet[nf * 3 + 1] = clip[1] / clip[3];
+                feet[nf * 3 + 2] = clip[2] / clip[3];
+                nf++;
+            }
+        }
+        gfxn_trace_feet(feet, nf);
+    }
+#endif
+}
+
+/*
  * Renders a field scene when model storage exists and always returns one. An alternate global flag
  * runs a helper and returns before scene begin; otherwise begins the scene, optionally blits a
  * movie frame, and unless suppressed draws background/page ranges, ordinary models, optional
@@ -1348,6 +1533,7 @@ int __cdecl Field_RenderModels(GfxEngineContext *context)
                 Field_TraceBackground(1); /* PORT(gfx trace): see ad_list.cpp */
 #endif
                 Field_DrawBackgroundLayers(g_FieldBgLayer2ScrollX, g_FieldBgLayer2ScrollY);
+                Field_StereoPublishFloor(); /* PORT(stereo): the floor's parallax (docs/stereo.md "Fields") */
                 plat_gfx_stereo_fill(1); /* PORT(stereo): halo fill copies of the opaque pages (docs/stereo.md) */
                 Field_DrawTexturePageRange(context, 0, 15);
                 Field_DrawTexturePageRange(context, 26, 33);
