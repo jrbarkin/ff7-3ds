@@ -54,7 +54,7 @@ Everything the PC game took from Windows is answered by `port/3ds/`:
 | shell | `shell_platform.c`, `shell_threads.c`, `shell_registry.c`, `platform.h` | start-up, the frame loop, logging to `ff7.log`, a registry stand-in for the game's settings, threads and timers; `platform.h` is the contract between areas |
 | file | `file_paths.c`, `file_dir.c`, `file_fdcache.c` | maps the PC's path spellings onto the SD card's `data/` tree with a case-insensitive lookup, plus directory listing and a file-handle cache |
 | input | `input_3ds.c`, `input_native.h` | native 3DS input: buttons, Circle Pad and touch through a remappable action map straight into the game's held and pressed words (no PC keyboard, joystick or mouse layer), `controls.cfg`; see [input.md](input.md) |
-| sound | `sound_ndsp.c`, `sound_music.c`, `sound_midi.c`, `sound_timer.c` | sound effects on NDSP, music streamed from Ogg, and a silent MIDI output device that keeps the game's sequencer running on time |
+| sound | `sound_ndsp.c`, `sound_music.c`, `sound_midi.c`, `sound_timer.c`, `apt_suspend.c` | sound effects on NDSP, music streamed from Ogg, a silent MIDI output device that keeps the game's sequencer running on time, and the audio threads' suspend handling (below) |
 | movie | `movie_player.c` | Theora video and Vorbis audio from `.ogv` files |
 | gfx | `gfx_com.cpp`, `gfx_c3d.cpp`, `shaders/gfx.v.pica` | native objects behind the decomp's Direct3D 5 and DirectDraw call sites, and the Citro3D driver that draws them |
 | UI | `ui_state.cpp`, `ui_draw.c` | the bottom screen: party, place, tabs, enemies and touch buttons |
@@ -68,6 +68,42 @@ Win32 emulation layer.
 devkitPro's libraries do the console work: libctru for services, threads and the file system, Citro3D and
 Citro2D for GPU draw lists, NDSP for the DSP's audio mixer. Theora (libtheora, libogg) and Tremor decode movies
 and music.
+
+### Suspend: HOME, sleep and the DSP
+
+When the HOME Menu opens (also for system applets and system sleep), libctru first calls the APT hooks
+(`APTHOOK_ONSUSPEND`), then `aptDspSleep`. That runs the DSP hooks with `DSPHOOK_ONSLEEP`: NDSP's hook stops NDSP
+and saves its state. Then the dsp service unloads the game's DSP component so the HOME Menu can load its own. On
+the way back, `aptDspWakeup` reloads the component and runs the hooks with `DSPHOOK_ONWAKEUP`, and NDSP restarts.
+HOME runs all of this on the main thread inside `aptMainLoop`; system sleep runs it on libctru's APT thread.
+libctru calls the newest DSP hook first.
+
+The game's own threads used to keep running through this. On a New 3DS, pressing HOME twice while the battle or
+field music was starting made the HOME Menu itself panic (svcBreak in `menu`). The music worker was decoding and
+calling `DSP_FlushDataCache`, a dsp service call, while the HOME Menu set up the DSP. `port/3ds/apt_suspend.c`
+now keeps our threads off the DSP while it sleeps:
+
+- A DSP hook installed after `ndspInit` runs before NDSP's hook. On sleep it parks every registered thread at its
+  checkpoint, which lies outside any DSP or NDSP call: the music worker (`sound_music.c`) and the sound timer thread
+  that runs the game's streaming callbacks (`sound_timer.c`). It waits at most 500 ms and logs any thread that
+  missed the limit. Then it takes the flush lock once, so no flush is still in flight.
+- A DSP hook installed before `ndspInit` runs after NDSP's hook. On wakeup NDSP is up again. This hook logs
+  `apt: dsp wakeup: NDSP is up again; N DSP service calls from our threads while the DSP slept`.
+- The main loop resumes the parked threads each time `aptMainLoop` returns (by then every hook has run):
+  `apt: resumed our DSP threads`, then `apt: 1 s after resume: ... +N decoded frames, +N underruns`.
+- The movie player decodes on the main thread, which is not parked. During system sleep (hooks on the APT thread),
+  its flush goes through `GSPGPU_FlushDataCache` instead: the same cache flush, through the gsp service.
+- An APT hook logs suspend, restore, sleep, wakeup and exit with the game mode and the music state.
+
+The sound effect paths make no dsp service calls (their flushes go through the gsp service), and NDSP's channel
+calls only take a lock.
+
+`make EXTRA_DEFS="-DAPT_SUSPEND_SIM"` simulates HOME in Azahar, which has no HOME Menu. When the battle music
+opens, the music worker asks the main loop for the suspend and waits until it begins. The suspend then falls in
+the worker's first decoding burst, where both hardware crashes happened. The main loop calls libctru's
+`aptDspSleep`, holds 2 s, and calls `aptDspWakeup`, the same DSP path `aptJumpToHomeMenu` takes. Adding
+`-DAPT_SUSPEND_NOPARK` gives the probe build: no parking and no diversion, which is the old behaviour, with the same
+counters. See [testing-azahar.md](testing-azahar.md) for the runs.
 
 ### PICA200
 

@@ -8,6 +8,10 @@ All notable changes to this project are documented here. The format follows
 
 ### Fixed
 
+- Pressing HOME while the music was starting (entering a battle, or a new field track) could crash the HOME Menu
+  itself. This happened twice on a New 3DS. The music decoder kept making DSP service calls while the HOME Menu took
+  over the DSP. The music and sound timer threads now pause before the DSP sleeps (HOME, applets, system sleep) and
+  resume once it is back. `ff7.log` records each suspend and how many DSP calls the game made during it (now 0).
 - Movies no longer drop frames in Azahar. Each movie frame's texture upload took 43.8 emulated ms; it now takes
   2.1 ms, because the frame's RGB565 pixels go straight into the texture's tiled layout instead of through a
   32-bit copy. The opening movie skipped 141 of its frames before and skips none now. This also leaves room for

@@ -4,6 +4,7 @@
 #include <3ds.h>
 #include <string.h>
 
+#include "apt_suspend.h"
 #include "platform.h"
 #include "win32/sound.h"
 
@@ -86,6 +87,9 @@ static void timer_lock_ready(void)
 
 static void timer_thread_main(void *arg)
 {
+    /* The callbacks call the SndBuf functions (NDSP): park while the DSP sleeps (apt_suspend.c). */
+    int slot = plat_suspend_register("sound timer");
+
     (void)arg;
     while (g_timer_run) {
         SndTimer due[SND_MAX_TIMERS];
@@ -94,6 +98,9 @@ static void timer_thread_main(void *arg)
         uint32_t now;
 
         svcSleepThread(1000000LL);
+        plat_suspend_checkpoint(slot);
+        if (!g_timer_run)
+            break;
         now = plat_ticks_ms();
         LightLock_Lock(&g_timer_lock);
         for (i = 0; i < SND_MAX_TIMERS; i++) {
@@ -110,6 +117,7 @@ static void timer_thread_main(void *arg)
         for (i = 0; i < ndue; i++)
             due[i].proc(due[i].id, 0, due[i].user, 0, 0);
     }
+    plat_suspend_unregister(slot);
 }
 
 static void timer_thread_start(void)
@@ -182,6 +190,7 @@ void SndTimerShutdown(void)
     int i;
     if (g_timer_thread) {
         g_timer_run = 0;
+        plat_suspend_release_all(); /* a parked thread must see g_timer_run */
         threadJoin(g_timer_thread, U64_MAX);
         threadFree(g_timer_thread);
         g_timer_thread = NULL;

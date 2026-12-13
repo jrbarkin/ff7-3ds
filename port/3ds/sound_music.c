@@ -26,6 +26,7 @@
 #include <tremor/ivorbiscodec.h>
 #include <tremor/ivorbisfile.h>
 
+#include "apt_suspend.h"
 #include "platform.h"
 #include "win32/sound.h"
 
@@ -62,6 +63,7 @@ static int16_t *g_pcm;
 static int g_next;
 static int g_eof;
 static unsigned long g_decoded, g_loops;
+static unsigned long g_starved; /* times the worker found no wave buffer queued mid-track (an audible gap) */
 static uint32_t g_last_log_ms;
 static char g_name[NAME_MAX_LEN];
 
@@ -174,6 +176,7 @@ static void open_track(const char *name)
     snprintf(g_name, sizeof(g_name), "%s", name);
     g_open = 1;
     g_cur_looping = g_looping;
+    g_starved = 0;
     g_last_log_ms = plat_ticks_ms();
     ndspChnReset(SND_MUSIC_CHANNEL);
     ndspChnSetInterp(SND_MUSIC_CHANNEL, NDSP_INTERP_LINEAR);
@@ -183,6 +186,23 @@ static void open_track(const char *name)
     plat_log("music: playing %s (%d Hz, %d ch, %lld frames, loop %s %lld..%lld)", path, g_rate, g_channels,
              (long long)g_total, g_looping ? "yes" : "no (one-shot)", (long long)g_loop_start,
              (long long)g_loop_end);
+#ifdef APT_SUSPEND_SIM
+    {
+        /* Simulate HOME during the first track's first decoding burst (in first_battle.json the field music
+         * 'OB' after the opening movie; the first battle keeps it): ask the main loop for the suspend and wait
+         * until it has begun, so the burst's flushes fall inside it (apt_suspend.c). */
+        static int fired;
+        uint32_t t0 = plat_ticks_ms();
+        if (!fired) {
+            fired = 1;
+            plat_suspend_sim_request();
+            while (!plat_suspend_sim_started() && plat_ticks_ms() - t0 < 5000)
+                svcSleepThread(1000000LL);
+            plat_log("music: APT_SUSPEND_SIM: suspend %s after %lu ms; decoding the first buffers now",
+                     plat_suspend_sim_started() ? "began" : "did not begin", (unsigned long)(plat_ticks_ms() - t0));
+        }
+    }
+#endif
 }
 
 /* Decode up to `frames` into out; returns frames produced (fewer at the end of a one-shot). */
@@ -229,14 +249,18 @@ static int decode_frames(int16_t *out, int frames)
 
 static void pump(void)
 {
-    int n;
+    int n, live = 0;
 
+    for (n = 0; n < MUSIC_BUFS; n++)
+        live += g_wb[n].status == NDSP_WBUF_QUEUED || g_wb[n].status == NDSP_WBUF_PLAYING;
+    if (!live && g_decoded > 0 && !g_eof)
+        g_starved++;
     for (n = 0; n < MUSIC_BUFS; n++) {
         ndspWaveBuf *w = &g_wb[g_next];
         int16_t *dst = g_pcm + (size_t)g_next * MUSIC_FRAMES * 2;
         int got;
 
-        if (g_eof)
+        if (g_eof || plat_suspend_park_requested())
             break;
         if (w->status == NDSP_WBUF_QUEUED || w->status == NDSP_WBUF_PLAYING)
             break;
@@ -246,7 +270,7 @@ static void pump(void)
         memset(w, 0, sizeof(*w));
         w->data_vaddr = dst;
         w->nsamples = (u32)got;
-        DSP_FlushDataCache(dst, (u32)got * (u32)g_channels * 2u);
+        plat_dsp_flush(dst, (u32)got * (u32)g_channels * 2u);
         ndspChnWaveBufAdd(SND_MUSIC_CHANNEL, w);
         g_next = (g_next + 1) % MUSIC_BUFS;
     }
@@ -255,11 +279,16 @@ static void pump(void)
 static void worker(void *arg)
 {
     int paused_applied = 0;
+    int slot = plat_suspend_register("music worker"); /* parks while the DSP sleeps (apt_suspend.c) */
 
     (void)arg;
     while (g_run) {
         int cmd, paused, dirty;
         char name[NAME_MAX_LEN];
+
+        plat_suspend_checkpoint(slot);
+        if (!g_run)
+            break;
 
         lock();
         cmd = g_cmd;
@@ -299,6 +328,22 @@ static void worker(void *arg)
         svcSleepThread(g_open && !paused ? 8 * 1000000LL : 20 * 1000000LL);
     }
     close_track();
+    plat_suspend_unregister(slot);
+}
+
+void SndMusicDescribe(char *buf, unsigned size, unsigned long *decoded, unsigned long *starved)
+{
+    if (decoded)
+        *decoded = g_decoded;
+    if (starved)
+        *starved = g_starved;
+    if (!g_thread)
+        snprintf(buf, size, "off");
+    else if (!g_open)
+        snprintf(buf, size, "idle");
+    else
+        snprintf(buf, size, "'%s' decoded %lu, %lu underruns%s", g_name, g_decoded, g_starved,
+                 g_paused ? ", paused" : "");
 }
 
 /* ---- game-facing API -------------------------------------------------------------------- */
@@ -401,6 +446,7 @@ void SndMusicShutdown(void)
 {
     if (g_thread) {
         g_run = 0;
+        plat_suspend_release_all(); /* a parked worker must see g_run */
         threadJoin(g_thread, U64_MAX);
         threadFree(g_thread);
         g_thread = NULL;

@@ -23,6 +23,7 @@
 #include <theora/theoradec.h>
 #include <tremor/ivorbiscodec.h>
 
+#include "apt_suspend.h"
 #include "movie_player.h"
 #include "platform.h"
 #include "win32/sound.h"
@@ -622,7 +623,7 @@ static int audio_queue_one(MoviePlayer *mp)
     w->looping = false;
     mp->wb_start[mp->wb_next] = mp->queued_end;
     mp->queued_end += n;
-    DSP_FlushDataCache(dst, (u32)n * 4);
+    plat_dsp_flush(dst, (u32)n * 4);
     ndspChnWaveBufAdd(MOVIE_NDSP_CHANNEL, w);
     mp->wb_next = (mp->wb_next + 1) % AUDIO_BUFS;
     return 1;

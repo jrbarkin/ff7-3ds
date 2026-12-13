@@ -270,6 +270,19 @@ longer owns. Azahar never hangs there, so:
   `shell: Quit opens the HOME Menu`. Quit opens the HOME Menu like the HOME button (the PC's "return to Windows?"
   box is not used). Azahar has no HOME Menu, so the game stays suspended there and the run ends without
   `shutdown: complete`; HOME then Close is checked on hardware.
+  In Azahar, `aptJumpToHomeMenu` stops in the screen hand-over before the DSP sleeps. So the run logs
+  `apt: suspend (game mode 5, ...)` from the APT hook but no `apt: dsp sleep begins`, and the music keeps playing.
+- HOME during the music's first decoding burst (`port/3ds/apt_suspend.c`, see
+  [architecture.md](architecture.md#suspend-home-sleep-and-the-dsp)). `make EXTRA_DEFS="-DAPT_SUSPEND_SIM"` runs
+  the HOME Menu's DSP path (`aptDspSleep`, 2 s, `aptDspWakeup`) from the main loop. It fires when the first music
+  track opens; in `first_battle.json` that is the field music `OB` after the opening movie, which the first battle
+  keeps. The wakeup line gives the count. On 2026-12-12 (`first_battle.json`, both runs ok), the probe build
+  (`-DAPT_SUSPEND_SIM -DAPT_SUSPEND_NOPARK`, the old behaviour) logged
+  `8 DSP service calls from our threads while the DSP slept`: the whole first burst of 8 wave buffers. The fix
+  logged `our DSP threads parked in 9 ms` and `0 DSP service calls ... (0 flush attempts)`. After the resume, the
+  music decoded 73,728 frames in 1 s with 0 underruns, and the movie stats lines matched earlier runs. Azahar cannot
+  show the HOME Menu crash itself. Whether these calls caused it can only be confirmed on hardware: press HOME
+  while a battle or field track starts and check `ff7.log` for `apt: dsp wakeup: ... 0 DSP service calls`.
 - Every harness run fails on any `ASSERT FAILED` line in `ff7.log` (`report.json`: `game_asserts`); the port only
   logs those on bugs. This includes `input: ASSERT FAILED 180 frames presented without reading the 3DS buttons`:
   a loop that presents frames without `plat_input_poll` never sees a button and blocks HOME.

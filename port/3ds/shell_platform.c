@@ -6,6 +6,7 @@
 #include <string.h>
 #include <sys/stat.h>
 
+#include "apt_suspend.h"
 #include "platform.h"
 #include "win32/shell.h"
 
@@ -174,6 +175,7 @@ void plat_open_home_menu(int engineContext)
     plat_log("shell: Quit opens the HOME Menu");
     aptJumpToHomeMenu(); /* returns when the player comes back; if they choose Close, aptMainLoop ends the main loop */
     plat_log("shell: back from the HOME Menu");
+    plat_suspend_main_poll(); /* resume the audio threads parked while the DSP slept */
 }
 
 void plat_set_shutting_down(void)
@@ -246,7 +248,10 @@ void shell_boot(void)
 
 int shell_apt_running(void)
 {
-    return aptMainLoop() ? 1 : 0;
+    if (!aptMainLoop())
+        return 0;
+    plat_suspend_main_poll(); /* all APT and DSP hooks have run: resume parked audio threads (apt_suspend.c) */
+    return 1;
 }
 
 void shell_yield_frame(void)

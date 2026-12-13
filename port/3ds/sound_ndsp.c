@@ -13,6 +13,7 @@
 #include <stdlib.h>
 #include <string.h>
 
+#include "apt_suspend.h"
 #include "platform.h"
 #include "win32/sound.h"
 
@@ -78,12 +79,14 @@ int SndNdspEnsure(void)
     if (!g_ndsp_tried) {
         Result rc;
         g_ndsp_tried = 1;
+        plat_suspend_install_before_ndsp(); /* its DSP hook runs after NDSP's (apt_suspend.c) */
         rc = ndspInit();
         if (R_FAILED(rc)) {
             plat_log("sound: ndspInit failed (0x%08lX); is sdmc:/3ds/dspfirm.cdc installed? Sound is disabled",
                      (unsigned long)rc);
         } else {
             g_ndsp_ok = 1;
+            plat_suspend_install_after_ndsp(); /* its DSP hook runs before NDSP's */
             ndspSetOutputMode(NDSP_OUTPUT_STEREO);
             ndspSetMasterVol(1.0f);
         }
