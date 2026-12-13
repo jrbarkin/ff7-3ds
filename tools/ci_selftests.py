@@ -9,6 +9,7 @@ Checkers that need a whole emulator run folder (scroll_check, transition_check, 
 synthetic mode; they are only byte-compiled in CI.
 """
 import json
+import math
 import os
 import shutil
 import struct
@@ -513,13 +514,18 @@ def main():
         # both disparities within 1 px; a probe that expects the wrong D, and a UI band that differs, must fail.
         import random
 
-        def stereo_run(name, probe_d, diffui, ghost=0, stripes=0, feet=None):
+        def floor_d(y):  # the feet cases' floor: D grows 0.2 px per row toward the camera, whole px per row
+            return int(math.floor(-3 + 0.2 * (y - 150) + 0.5))
+
+        def stereo_run(name, probe_d, diffui, ghost=0, stripes=0, feet=None, inv=None):
             rng = random.Random(7)
             bg = [[rng.randrange(256) for _ in range(400)] for _ in range(240)]
             objs = [((60, 40, 140, 120), 6), ((200, 30, 300, 110), -4)]
-            if feet:  # (model D, floor D): a floor strip, then a model standing on it with its lowest row at y 171
-                objs += [((150, 172, 260, 200), feet[1]), ((185, 140, 225, 172), feet[0])]
             tex = [[[rng.randrange(256) for _ in range(120)] for _ in range(100)] for _ in objs]
+            if feet is not None:  # a sloping floor, then a model 8 px wide standing on it, lowest row y 171, D feet
+                frng = random.Random(11)
+                objs += [((120, 130, 290, 210), floor_d), ((201, 140, 209, 172), feet)]
+                tex += [[[frng.randrange(256) for _ in range(170)] for _ in range(80)] for _ in range(2)]
             folder = os.path.join(tmp, name)
             os.makedirs(os.path.join(folder, "stereo"))
             eyes = []
@@ -528,8 +534,9 @@ def main():
                 for (box, d), t in zip(objs, tex):
                     x0, y0, x1, y1 = box
                     for y in range(y0, y1):
+                        dy = d(y) if callable(d) else d
                         for x in range(x0, x1):
-                            img[y][x + e * d // 2] = t[y - y0][x - x0]
+                            img[y][x + e * dy // 2] = t[y - y0][x - x0]
                 if ghost and e == 1:  # a band of the right eye that matches nothing in the left eye (a halo)
                     for y in range(150, 150 + ghost):
                         for x in range(60, 360):
@@ -561,9 +568,12 @@ def main():
                          "untagged=0\n" % (diff, diffui))
                 fh.write("STEREOP f=100 s=1.000 k=266.7 zc=0.965 dn=4.0 df=8.0 n=2 60,40,140,120,%.2f "
                          "200,30,300,110,-4.00\n" % probe_d)
-                if feet:  # game pixels: top-screen (205, 171); z from D = k * (z - zc)
-                    fh.write("STEREOFEET f=100 n=1 330.0,342.0,%.5f,%.5f,330.0,342.0,%.5f\n"
-                             % (0.965 + feet[0] / 266.7, 0.965 + feet[1] / 266.7, 0.965 + feet[0] / 266.7))
+                if feet is not None:  # game pixels (top-screen x 201..208, rows 167..171); z from D = k * (z - zc)
+                    zfloor = 0.965 + (-3 + 0.2 * 19.5) / 266.7  # the floor boxes' centre row, 169.5
+                    fh.write("STEREOFEET f=100 n=1 skip=0 322.0,338.0,334.0,344.0,%.5f,302.0,318.0,%.5f,342.0,358.0,"
+                             "%.5f,0,0\n" % (0.965 + feet / 266.7, zfloor, zfloor))
+                if inv is not None:
+                    fh.write("STEREOINV f=100 verts=900 below=120 inv=%d old=120 worst=0.500\n" % inv)
             return folder
         r = run("stereo_check.py", stereo_run("st_ok", 6.0, 0), "--min-probes", "2")
         check("stereo_check: disparities +6 and -4 px measured within 1 px pass", r.returncode == 0, r.stdout + r.stderr)
@@ -576,12 +586,21 @@ def main():
         r = run("stereo_check.py", stereo_run("st_green", 6.0, 0, stripes=40), "--min-probes", "2")
         check("stereo_check: thin pure green columns in one eye fail the halo metric (RGB, right eye against left)",
               r.returncode == 1 and "OVER" in r.stdout and "R->L" in r.stdout, r.stdout + r.stderr)
-        r = run("stereo_check.py", stereo_run("st_feet", 6.0, 0, feet=(4, 4)), "--min-probes", "2", "--min-feet", "1")
-        check("stereo_check: feet probe: a model standing on a floor strip at its own disparity passes",
+        # The feet cases: a model 8 px wide on a floor whose D grows 0.2 px per row. The old probe (a 56x11 box over
+        # the feet, a floor box below them, the floor expected at the feet) read the floor behind the legs as the feet
+        # and the nearer floor below as the floor beneath, and failed this standing model by about 2.4 px.
+        r = run("stereo_check.py", stereo_run("st_feet", 6.0, 0, feet=1), "--min-probes", "2", "--min-feet", "1")
+        check("stereo_check: feet probe: a narrow model standing on a sloping floor at its own disparity passes",
               r.returncode == 0 and "feet: 1 measured, 1 within 1 px" in r.stdout, r.stdout + r.stderr)
-        r = run("stereo_check.py", stereo_run("st_feet_off", 6.0, 0, feet=(4, 0)), "--min-probes", "2", "--min-feet", "1")
-        check("stereo_check: feet probe: a model 4 px in front of the floor beneath it fails",
+        r = run("stereo_check.py", stereo_run("st_feet_off", 6.0, 0, feet=5), "--min-probes", "2", "--min-feet", "1")
+        check("stereo_check: feet probe: a narrow model 4 px in front of the sloping floor beside it fails",
               r.returncode == 1 and "FEET OFF" in r.stdout, r.stdout + r.stderr)
+        r = run("stereo_check.py", stereo_run("st_inv", 6.0, 0, inv=3), "--min-probes", "2")
+        check("stereo_check: floor inversions (floor below the walkmesh behind it) fail",
+              r.returncode == 1 and "INVERSION" in r.stdout, r.stdout + r.stderr)
+        r = run("stereo_check.py", stereo_run("st_inv0", 6.0, 0, inv=0), "--min-probes", "2")
+        check("stereo_check: no floor inversions pass", r.returncode == 0 and "0 inverted" in r.stdout,
+              r.stdout + r.stderr)
         r = run("stereo_check.py", stereo_run("st_bad_ui", 6.0, 12), "--min-probes", "2")
         check("stereo_check: a UI band that differs between the eyes fails", r.returncode == 1 and "UI band differs" in r.stdout,
               r.stdout + r.stderr)

@@ -200,25 +200,69 @@ builds only rules out random memory, and which palette entry holds the green was
 (the walkmesh). In a stereo field frame, `Field_StereoPublishFloor` (`field_engine_model_anim.cpp`) projects them
 to the screen the way `Field_ComputeTileDepthZ` projects a tile's depth: the camera's matrix, then the context's
 view, projection and viewport (`BuildModelToScreenMatrix`), the path the models' z takes. It projects again only
-when that matrix or the walkmesh changes (42 times in a `to_md1_1` run of about 4,600 field frames); the driver keeps
-the triangles in 32x32-pixel buckets. Each base-layer vertex (w = 1, z = 0.9997) of a stereo field frame then takes
-the walkmesh's z/w at its screen position as its parallax depth (`floor_at`, memoized per screen position, so the
-shared corners of neighbouring tiles get the same value and a smooth floor doesn't crack). The value goes into a
-second vertex buffer that only those draws load; the stereo shader's `floor` bool takes the shift from it
-(`gfx_stereo.v.pica`), and the depth test still uses 0.9997, so sorting doesn't change. Mono frames never run any of
-this. A corner off the walkmesh keeps 0.9997 (+Df), so the floor steps to the backdrop where the walkmesh ends, inside
-the tile that holds the edge; where the walkmesh overlaps itself on the screen, the nearest triangle counts.
+when the walkmesh changes or the matrix changes by more than a move on the screen. A scroll changes the matrix by a
+screen offset: `Field_FloorScreenShift` checks that the new matrix is the old one followed by x += ox * w and
+y += oy * w (z and w unchanged), and that three walkmesh corners land within 0.01 px (and 1e-6 in z/w) of the old
+projection moved by (ox, oy); then the driver keeps its triangles and looks them up at that offset. The driver
+keeps the triangles in 32x32-pixel buckets. Each base-layer vertex (w = 1, z = 0.9997) of a stereo field frame then
+takes the floor's z/w at its screen position as its parallax depth (`floor_val`, memoized per position in the
+triangles' space, 4 ways per set, so the shared corners of neighbouring tiles get the same value, a smooth floor
+doesn't crack, and a scroll keeps the values). The value goes into a second vertex buffer that only those draws
+load; the stereo shader's `floor` bool takes the shift from it (`gfx_stereo.v.pica`), and the depth test still uses
+0.9997, so sorting doesn't change. Mono frames never run any of this. Where the walkmesh overlaps itself on the
+screen, the nearest triangle counts.
 
-The check (`STEREOFEET`, below): the walkmesh's z/w under an entity matches the z/w of its lowest drawn vertex to
-within 0.002 (0.13 px of D), for example 0.97738 against 0.97753. Limits:
-- **Only the base layer moves.** Floor painted on layer-2 tiles keeps the tile's own z, which is a sorting depth, not
-  the surface: in `md1_1`, the floor under the crowd is partly mid-depth tiles that measure 1 to 2 px nearer than the
-  walkmesh, so the feet there still sit up to 2 px behind the floor beside them. The train's square is the same case.
-- Walls, props and anything off the walkmesh stay at the backdrop.
-- The cost (Azahar, `pace=vblank`, PERF_DETAIL, field stereo on): driver 4.46 ms per field frame against 3.48 for
-  Stage 5c, field render 4.49 against 4.37, still 29.92 fps. Most of it is the halo fill (next paragraph), which now
-  copies about 4 draws of about 160 triangles per frame, against 3 of 38.
-- `StereoFloor=0` turns it off.
+**Below the walkmesh.** The painted floor goes on below the walkable part, toward the camera. With the walkmesh
+alone, that floor kept +Df while the walkable floor beyond it came nearer, so floor nearer the camera sat behind the
+floor beyond it (an inversion: 18,567 base-layer vertices in the dumps of a `to_md1_1` run, at the old rule). The
+rule now, per screen column (`floor_ext`, `gfx_c3d.cpp`): a point off the walkmesh with walkmesh above it on its
+vertical line takes the z/w of the walkmesh's lowest point above it, continued down with that triangle's own
+gradient dz/dy (z/w is affine on the screen over a flat triangle, so this extends the triangle's plane), never
+farther than that point (a gradient that grows farther downward counts as 0) and never nearer than the clamp (-Dn,
+the screen plane in fields). A point with no walkmesh above it on its vertical line keeps 0.9997 (+Df), the
+backdrop. So no floor point sits behind the walkmesh above it in its column; `STEREOINV` (see "Checks") counts
+the vertices that would, in every dumped frame. Limits:
+- it is the walkmesh's plane continued, not the art's own surface: a prop painted on the base layer below the
+  walkmesh (a railing, a crate) takes the floor's depth there, nearer than the backdrop but flat;
+- beside the walkmesh (nothing above in the column) the floor still steps to +Df, inside the tile that holds the
+  edge, and a column that just misses the walkmesh's end can step by up to the floor's D next to one that hits it;
+- walls, props and anything above the walkmesh stay at the backdrop;
+- only the base layer moves. Floor painted on layer-2 tiles keeps the tile's own z, which is a sorting depth, not
+  the surface: in `md1_1`, the floor under the crowd is partly mid-depth tiles that measure 1 to 2 px nearer than
+  the walkmesh. The train's square is the same case.
+
+The feet check (`STEREOFEET`, see "Checks") compares each visible character's lowest drawn pixels with the floor at
+the same rows just beside them, each against its own expected D: the feet as the model's vertices in its 10 lowest game
+rows (their x span, their mean z/w), the floor as two boxes at those rows, 2 to 10 top-screen px left and right of
+the feet, each with the floor's z/w at its centre, each box matched as one small patch. In a `to_md1_1` run
+(`StereoDump=20`, 63 dumps with both eyes saved), 10 characters were measured with a base-layer floor beside them,
+all 10 within 1 px (worst 0.81 px, feet 2.12 against the floor 2.93); 25 more had layer-2 tiles beside their feet
+(reported, not gated), and all 25 were within 1 px too. The first feet probe (a 56x11 box over the feet, which a
+standing character's legs fill about one block of, and a floor box below the feet, about 5.5 rows nearer than the
+point its expected D was taken at) measured the floor behind the legs and the floor nearer the camera: on a model
+8 px wide standing on a floor whose D grows 0.2 px per row, it read the feet at 0.04 px for a model at 1.00 and
+failed it by 2.19 px; the new probe reads 0.98 (`tools/ci_selftests.py`, the feet cases).
+
+**Memory.** The driver's walkmesh state (the projected triangles, the buckets and the memo, 477,714 bytes) is
+allocated at boot only when the floor's parallax is configured (`Stereo=1`, `StereoField=1`, `StereoFloor` not 0,
+and the stereo shader has its `floor` bool) and freed by `gfxn_exit`; mono and `Stereo=0` builds reserve none of it
+(the floor's static state is about 130 bytes).
+
+**Cost** (Azahar, `pace=vblank`, PERF_DETAIL, field stereo on; `gfx: stereo floor cost` lines): in `to_md1_1` the walkmesh is projected 2 times (the build
+before: 42) and moved by a scroll 40 times without a new projection. A frame spends 0.015 to 0.022 ms in the
+projection test (0.26 ms when it projects), 0.002 ms in the buckets (0.26 ms when it rebuilds them), and 1.1 to
+1.3 ms in the base layer's lookups and the halo fill's per-triangle test together (about 890 lookups per frame; none
+recomputed in a still frame now that the memo keeps 4 entries per set, where a first build recomputed about 65 per
+frame, and the fill copy computes only the vertices it tests, where it used to compute all of a draw's, about
+2,000 per frame). Field driver 4.76 ms per frame (median of 99 s; the build before 4.53, Stage 5c 3.48; these
+PERF_DETAIL timers run on every floor draw), still 29.92 fps (`pacing_check` passes). On the md1stin opening's scroll (`to_md1_1`), the matrix
+changed on 26 frames, each a pure screen move, so none was projected again (the build before projected each one);
+in those seconds the field driver took 5.0 to 5.9 ms per frame against 4.76 once the scroll stops (d3d 1.25 to 1.57
+against 1.18: the scene draws more there too), and about 180 lookups were recomputed per moved frame (the tiles do
+not keep their place relative to the walkmesh's offset). No stretch where the matrix changes every frame was
+measured: `scroll_md1stin` stops at its `hold_capture` step, which `tools/azahar_run.py` doesn't know.
+
+`StereoFloor=0` turns it off.
 
 **Halo fill.** `Field_RenderModels` brackets the opaque background pages with `plat_gfx_stereo_fill(1)` and `(0)`
 (`platform.h`). In a stereo frame, each draw inside the bracket is drawn a second time just before itself: only its
@@ -228,9 +272,10 @@ mid-depth and front tiles), with z replaced by 0.9996 (`STEREO_FILL_Z`, through 
 front of it, behind every layer-2 tile (the back tiles are at about 0.9985) and every model. It tests depth (less),
 so it lands only on the base layer or the clear. The uncovered strip then shows the tile's own pixels, stretched by
 at most s * Df / 2 px. With the floor's depth, the base layer under a tile moves by the walkmesh's shift there, not by
-+Df, so a copy takes that shift per vertex too (the same `floor_at`, through the floor buffer) and copies the
-triangles whose shift differs from the base layer's under them at some vertex (by more than 1/64 px), never the base
-layer's own. The copy is recorded too (`REC_FILL`), so the replay draws it for the left eye; the probes skip
++Df, so a copy takes that shift per vertex too (the same `floor_val`, through the floor buffer, computed only for
+the vertices of the triangles it tests) and copies the triangles whose shift differs from the base layer's under
+them at some vertex (by more than 1/64 px), never the base layer's own, and never a triangle at or behind the copy's
+z (0.9996): a layer-2 tile with z in [0.9996, 0.9997) would lose the depth test to its own copy. The copy is recorded too (`REC_FILL`), so the replay draws it for the left eye; the probes skip
 it. With `StereoDebug=2` (noscene) there are no copies, and with `StereoDebug=1` they sit under their tiles. The cost
 in `to_md1_1`: about 3 copies per field frame (38 triangles each), field render 4.38 ms per frame against 4.23
 without, still 29.92 fps in `pace=vblank`. The `frames end` line counts them (`halo fill copies`).
@@ -256,12 +301,19 @@ next frame begin. They still hold the presented frame at that point. It then log
 STEREO f=<frame> stereo=<0|1> slider=<0..100> diffpx=<pixels where L != R> hashL=<fnv64> hashR=<fnv64> frames=... overflow=... hazard=... late=... forced=... maxentries=... cmdguard=... rt=... debug=<StereoDebug> strength=<1..3> diffui=<pixels where L != R in the UI band> flat=<bracket>/<full viewport>/<overlay> untagged=...
 STEREOM f=<frame> mode=<1 battle | 2 field>
 STEREOP f=<frame> s=... k=... zc=... dn=... df=... n=<probes> x0,y0,x1,y1,D ...
-STEREOFEET f=<frame> n=<entities> x,y,zroot,zfloor,xfeet,yfeet,zfeet,occl,tiles ...
+STEREOFEET f=<frame> n=<entities> skip=<n> x0,x1,y0,y1,zfeet,lx0,lx1,zl,rx0,rx1,zr,occl,tiles ...
+STEREOINV f=<frame> verts=<n> below=<n> inv=<n> old=<n> worst=<px>
 ```
 
-`STEREOFEET` (field frames) lists each visible entity: its position on the screen (game pixels) and its z/w, the
-floor's parallax z/w there (0.9997 off the walkmesh), its lowest drawn model vertex near it, the nearer model
-triangles over the boxes that `stereo_check.py --min-feet` measures, and the layer-2 tile triangles in the box below.
+`STEREOFEET` (field frames) lists each visible entity (`skip` counts those without a model vertex within 16 rows
+of their position), in game pixels: its feet box (the x span of its model's vertices in the 10 rows above its
+lowest one, those rows, and the vertices' mean z/w), and two floor boxes at the same rows, 4 to 20 game px left and
+right of the feet, beside the legs, each with the floor's parallax z/w at its centre (`floor_val`; 0.9997 off the
+walkmesh). occl: 1 a nearer model covers the feet box, 2 and 4 a model covers the left and right floor box; tiles:
+1 and 2 a layer-2 tile overlaps the left and right floor box. `STEREOINV` counts the frame's base-layer floor
+vertices (verts), those off the walkmesh with walkmesh above them on their vertical line (below; found by stepping
+up one game px at a time, apart from `floor_ext`'s search), those whose D exceeds the walkmesh's there by more than
+1/16 px (inv, worst), and how many would at +Df, the rule before the extension (old).
 `StereoDumpEvery=N` saves the eyes of every Nth dump after the first 16 (64 when absent).
 
 `diffui` covers game rows 332 to 479 (top-screen rows 166 to 239), the battle's UI band below the 332-row scene
