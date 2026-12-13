@@ -2,12 +2,13 @@
 
 Observed issues and requests waiting for a work wave. Each entry states the symptom, the likely cause (unverified), and a deterministic check to add with the fix (see "Verification principle" in docs/port-plan.md).
 
-## Graphics track status (2026-12-12)
+## Graphics track status (2026-12-13, after alpha.4)
 
 - **Pacing (the real cause of slowness):** Stage 0 measurement and Stage 1's pacer are on main. `pace=vblank`
   (ZL+ZR+SELECT, or registry `Pace`) locks frames to the vblank grid: Azahar fields 29.92 fps, battles 14.96, menus
-  59.83, game time exact even with injected overruns (`pacing_check.py --steps`). Default stays `pace=game` until a
-  hardware A/B confirms it. A game-clock variant (branch lead/pacing, not merged) already reached 15.0/30.0/59.8 fps
+  59.83, game time exact even with injected overruns (`pacing_check.py --steps`). The default since alpha.4, after a
+  hardware A/B on a New 3DS (battles 14.07 -> 14.96 fps, fields 29.92); `pace=game` with ZL+ZR+SELECT or registry
+  `Pace` 0. A game-clock variant (branch lead/pacing, not merged) already reached 15.0/30.0/59.8 fps
   on a New 3DS (test9). The battle swirl and the boot logos have no working limiter in the original game and keep
   the vblank wait.
 - **Movies:** the direct RGB565 upload is on main (43.8 -> 2.1 ms per frame in Azahar, 0 skipped frames).
@@ -15,7 +16,8 @@ Observed issues and requests waiting for a work wave. Each entry states the symp
   battle and summon effect fixes, the world map, the swirl capture, off-edge actors in fields).
 - **Bottom-screen redraw (Stage 3):** not needed: hardware present time is under 1 ms.
 - **Battle HUD on the bottom screen (Stage 4):** needs the owner's approval.
-- **Stereo (Stage 5):** on main, off by default (registry `Stereo`): battles have depth with the 3D slider, menus,
+- **Stereo (Stage 5):** shipped in alpha.4, on by default in battles (registry `Stereo` 0 turns it off; fields
+  only with `StereoField` 1): battles have depth with the 3D slider, menus,
   HUD, damage numbers and fades stay flat (docs/stereo.md). Fields are next: the 5.0 trace's "two tile depths" was a
   measurement artifact (0.01 bins and a classification rule). Layer-2 tiles carry their own projected depth on the
   models' z scale and our path already uses it; layer 1 (the painted base) sits at the backdrop. The field hook must
@@ -39,8 +41,15 @@ Observed issues and requests waiting for a work wave. Each entry states the symp
   15. Per field frame: CPU geometry + the D3D translation 16 ms, resolve and vertex flush 6.6 ms, double pacer 9.6
   ms. The vblank pacer should bring battles to 15 (32 ms of slack); fields need the GPU path: model transforms in
   the vertex shader, a direct driver path past the D3D objects, and finding why resolve plus flush costs 7-12 ms.
-- **Open:** a HOME Menu panic after pressing HOME on test10 (the HOME Menu's own svcBreak, not our process; one
-  occurrence, repro pending).
+- **Fixed (alpha.4):** the HOME Menu panic after pressing HOME (the HOME Menu's own svcBreak). The music worker
+  made DSP service calls while the DSP slept; our DSP threads now park first. Confirmed on a New 3DS: 5 HOME
+  presses during battles, threads parked in 1-8 ms, 0 DSP calls, the music resumed with 0 underruns.
+- **Sharp top-screen UI (proposed 2026-12-13, not started; needs the owner's go):** the Mode 2 UI draws 24-pixel glyph cells
+  1:1 at 640x480, halved on screen, and the menu module spaces letters at 1.67x (fractional positions). The
+  registry `Graphics\Mode` (GetUiScalingMode, 47 call sites) selects the game's low-res UI instead: the 12-pixel
+  font and window frames the bottom screen uses. Plan: map the call sites (UI versus software-renderer-only), a
+  glyph checker on top-screen captures as the baseline and test, then the low-res UI on the top screen at whole
+  pixels with no filtering, the scene unchanged.
 
 ## From the owner's first live play-through (2026-12-05, build 76c0159)
 
@@ -190,7 +199,7 @@ Graphics currently go decomp D3D5 renderer → port/3ds/gfx_com.cpp (native impl
 5. Compiler: LTO and profile-guided tuning, within the correctness flags (-fno-toplevel-reorder and the others).
 Every step gates on a GFX_TRACE/frame_compare pixel-identity check against the current renderer, and on perf_report --compare showing the gain. Azahar ticks serve as a relative signal until hardware sessions exist.
 
-## Stereoscopic 3D (ROADMAP: planned): a requirement for the native graphics stack design
+## Stereoscopic 3D (battles shipped in alpha.4): the original design notes
 
 Design it into the performance track's graphics stack from the start rather than retrofit it. When it's time, a dedicated Opus agent researches and designs the best 3DS-specific approach: PICA stereo rendering, slider behaviour, per-model versus per-layer depth, and the comfort limits of the 3DS parallax barrier. The notes below are only starting points:
 - One simulation step, one recorded draw list, replayed to the left and right eye targets (the same immutable snapshot for both eyes); osGet3DSliderState() scales the eye separation; slider 0, or a 2DS, renders mono with no cost.
