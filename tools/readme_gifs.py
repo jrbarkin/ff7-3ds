@@ -10,8 +10,8 @@ with XGetImage on the harness's Xvfb display at the rate of each `clip_start` st
 Every grab is stamped with the run clock, and `clips.json` records the stamps and the measured rate. Nothing
 else may run in the emulator meanwhile, or the capture is not at real speed.
 
-`build` keeps one grab per game frame (consecutive identical grabs dropped), places them on the game's own 1/rate
-grid by their stamps, keeps the top screen at its native 400x240, and encodes with ffmpeg (palettegen/paletteuse,
+`build` keeps one image per game frame (consecutive identical grabs dropped, each image given as many game-frame
+slots as it was held, at least one), takes the window with the most motion, keeps the top screen at its native 400x240, and encodes with ffmpeg (palettegen/paletteuse,
 frame differencing), then sets every frame delay to the exact cadence (15 fps: 70/60/70 ms; 30 fps: 30/30/40 ms).
 It takes the longest of 3, 2.5 and 2 s that stays under 300 KB (the tools/publication_scan.py cap); the rate is
 never lowered. Only emulator captures of the port are committed, never game asset files.
@@ -141,25 +141,40 @@ def record(outdir):
 
 
 def game_frames(files, stamps, native):
-    """One image per game frame: drop consecutive identical grabs (the grab rate is a multiple of the game's), place
-    each remaining grab on the 1/native grid by its run-clock stamp, and hold the previous image in an empty slot.
-    Returns (list of PNG paths per slot, distinct game frames seen)."""
+    """One image per game frame. The grab rate is a multiple of the game's, so every game frame is caught; drop
+    consecutive identical grabs and give each distinct image as many game-frame slots as it was held (its run of
+    grabs over grabs per game frame), at least one, rounding cumulatively. A run of 3 or 5 grabs where 4 are
+    expected is grab jitter and still one frame; a long run is a genuinely still stretch and keeps its length.
+    (Placing each grab by its own stamp sent two frames to one slot under that jitter, dropping one and doubling
+    the next.) Returns (list of PNG paths per slot, distinct game frames seen)."""
     from PIL import Image
-    t0, slots, last, distinct = None, {}, None, 0
-    for f, t in zip(files, stamps):
+    runs, last = [], None
+    for f in files:
         data = Image.open(f).convert("RGB").tobytes()
         if data == last:
+            runs[-1][1] += 1
             continue
         last = data
-        if t0 is None:
-            t0 = t
-        slots[int(round((t - t0) * native))] = f
-        distinct += 1
-    out, cur = [], None
-    for k in range(max(slots) + 1):
-        cur = slots.get(k, cur)
-        out.append(cur)
-    return out, distinct
+        runs.append([f, 1])
+    dts = sorted(b - a for a, b in zip(stamps, stamps[1:]))
+    per_frame = (1.0 / dts[len(dts) // 2]) / native  # grabs per game frame (4 at 15 fps, 2 at 30 fps)
+    out, acc = [], 0.0
+    for f, hold in runs:
+        acc += hold / per_frame
+        out.extend([f] * max(1, int(round(acc)) - len(out)))
+    return out, len(runs)
+
+
+def busiest(slots, n):
+    """Start of the n-slot window with the most frame changes, so still stretches at a clip's edges are cut."""
+    change = [0] + [int(slots[k] != slots[k - 1]) for k in range(1, len(slots))]
+    best, best_k, cur = -1, 0, sum(change[1:n])
+    for k in range(0, len(slots) - n + 1):
+        if k:
+            cur += change[k + n - 1] - change[k]
+        if cur > best:
+            best, best_k = cur, k
+    return best_k
 
 
 def set_delays(path, native):
@@ -189,8 +204,9 @@ def build_one(rundir, name, info, out, log):
             continue
         tmp = Path(tempfile.mkdtemp(prefix="gif-"))
         try:
+            k0 = busiest(slots, n)
             for k in range(n):
-                shutil.copy(slots[k], tmp / ("%04d.png" % k))
+                shutil.copy(slots[k0 + k], tmp / ("%04d.png" % k))
             for colors in (128, 96, 64):
                 vf = ("split[a][b];[a]palettegen=stats_mode=diff:max_colors=%d[p];"
                       "[b][p]paletteuse=dither=none:diff_mode=rectangle" % colors)

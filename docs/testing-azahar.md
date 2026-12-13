@@ -192,19 +192,20 @@ produces them.
 tools/dkp make -j6
 python3 tools/readme_media.py capture ~/.local/share/ff7-3ds/runs/media-1     # about 5 minutes in Azahar
 python3 tools/readme_media.py compose ~/.local/share/ff7-3ds/runs/media-1 --pc <PC dialogue capture>.png
-python3 tools/readme_gifs.py record ~/.local/share/ff7-3ds/runs/gifs-1                # about 6 minutes, nothing else in Azahar
-python3 tools/readme_gifs.py build ~/.local/share/ff7-3ds/runs/gifs-1              
+python3 tools/readme_gifs.py record ~/.local/share/ff7-3ds/runs/gifs-2                # about 6 minutes, nothing else in Azahar
+python3 tools/readme_gifs.py build ~/.local/share/ff7-3ds/runs/gifs-2              
 ```
 
 `tools/readme_gifs.py` records the animated clips (movie, field walk, swirl, battle attack) with
-`tools/scenarios/media_clips.json`: it grabs the top screen with XGetImage on the harness's Xvfb display every 1/30 s,
-stamping each grab with the run clock (`clips.json`; the grab rate and the distinct-frame rate, about 15 per second
-in movies and battles, are checked against the game's own rates). Run it with no other emulator active, or the
-capture is not at real speed. `build` writes the clip GIFs in `docs/media`, keeps the native 400x240 top screen and encodes with ffmpeg
-(`palettegen`/`paletteuse`, frame differencing) at the game's own rate, trying shorter clips, a half rate (every
-2nd frame of the 30 fps field) and fewer colours until the file is under 300 KB. The swirl blurs the whole frame
-every frame, so no acceptable GIF fits the cap and it stays a still. The README labels the clips "recorded in
-the Azahar emulator".
+`tools/scenarios/media_clips.json`: it grabs the top screen with XGetImage on the harness's Xvfb display every 1/60 s
+(twice the field's rate, so every game frame is caught), stamping each grab with the run clock (`clips.json`). Run it
+with no other emulator active, or the capture is not at real speed. `build` keeps one image per game frame (identical
+grabs merged; each image gets as many game-frame slots as it was held, at least one, so grab jitter neither drops
+nor doubles a frame), takes the window with the most motion, keeps the native 400x240 top screen, encodes with
+ffmpeg (`palettegen`/`paletteuse`, frame differencing) and sets every frame delay to the game's exact cadence
+(15 fps: 70/60/70 ms; 30 fps: 30/30/40 ms). It tries 3, 2.5 and 2 s and fewer colours until the file is under 300 KB;
+the rate is never lowered. The swirl blurs the whole frame every frame, so no acceptable GIF fits the cap and it
+stays a still. The README labels the clips "recorded in the Azahar emulator".
 
 `capture` runs `tools/scenarios/media_capture.json` through `tools/transition_check.py run` (the `azahar_run.py`
 harness plus its 0.1 s burst, which records the battle swirl): title, the opening movie, the first field, a
