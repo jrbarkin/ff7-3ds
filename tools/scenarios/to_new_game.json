@@ -1,0 +1,17 @@
+{"steps": [
+  {"wait_log": "START OF CREDITS", "timeout": 90},
+  {"wait": 4},
+  {"press": "START", "seconds": 0.1},
+  {"wait_log": "START OF MENU SYSTEM", "timeout": 30},
+  {"wait": 5},
+  {"screenshot": "title-continue"},
+  {"press": "DOWN", "seconds": 0.15},
+  {"wait": 2},
+  {"screenshot": "title-newgame"},
+  {"press": "A", "seconds": 0.3},
+  {"wait_log": "END OF MENU SYSTEM", "timeout": 20},
+  {"wait_log": "Field Start", "timeout": 30},
+  {"wait_log": "movie: .*opening", "timeout": 30},
+  {"wait": 3},
+  {"screenshot": "md1stin-movie"}
+]}

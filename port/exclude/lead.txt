@@ -1,0 +1,29 @@
+# Lead decision 2026-12-05: the 3DS build binds only the Citro3D driver.
+# The OpenGL back end, the DirectDraw software rasterizer and their binders are not built.
+# Symbols they define that remaining code still references must be provided by the owning area.
+game/src/lib/src/graphics/gl/gl_code.cpp
+game/src/lib/src/graphics/gl/gl.cpp
+game/src/lib/src/graphics/gl/gl_node_draw_emitters.cpp
+game/src/lib/src/graphics/graphics_raster_dda_span.cpp
+game/src/lib/src/graphics/graphics_raster_line_clip.cpp
+game/src/lib/src/graphics/graphics_raster_line_pairs.cpp
+game/src/lib/src/graphics/graphics_raster_triangle_dispatch.cpp
+game/src/lib/src/graphics/sw/raster_float.cpp
+game/src/lib/src/graphics/sw/sw_blit_emit_begin_draw.cpp
+game/src/lib/src/graphics/sw/sw.cpp
+game/src/lib/src/graphics/sw/sw_debug_line_formatting.cpp
+game/src/lib/src/graphics/sw/sw_gfx_raster_asm_spans.cpp
+game/src/lib/src/graphics/sw/sw_gfx_raster_blit_indexed_rect.cpp
+game/src/lib/src/graphics/sw/sw_gfx_raster_clip_planes.cpp
+game/src/lib/src/graphics/sw/sw_gfx_raster_draw_groups.cpp
+game/src/lib/src/graphics/sw/sw_gfx_raster_edge_setup.cpp
+game/src/lib/src/graphics/sw/sw_gfx_raster_gradient_basis.cpp
+game/src/lib/src/graphics/sw/sw_gfx_raster_line_draw.cpp
+game/src/lib/src/graphics/sw/sw_gfx_raster_seed_gradients.cpp
+game/src/lib/src/graphics/sw/sw_gfx_raster_vertex_snap.cpp
+game/src/lib/src/graphics/sw/sw_raster_rect_clip_test.cpp
+game/src/lib/src/graphics/sw/sw_vert.cpp
+game/src/lib/src/graphics/sw/z.cpp
+game/src/lib/src/graphics/graphics_surface_pixel_raster.cpp
+game/src/lib/src/graphics/graphics_gl_driver_ops_bind.cpp
+game/src/lib/src/graphics/graphics_bind_driver_ddraw.cpp

@@ -1,0 +1,572 @@
+diff --git a/src/dynarmic/backend/arm64/emit_arm64_a32.cpp b/src/dynarmic/backend/arm64/emit_arm64_a32.cpp
+index 909dde73..dfcf9c41 100644
+--- a/src/dynarmic/backend/arm64/emit_arm64_a32.cpp
++++ b/src/dynarmic/backend/arm64/emit_arm64_a32.cpp
+@@ -608,6 +608,12 @@ void EmitIR<IR::Opcode::A32CallSupervisor>(oaknut::CodeGenerator& code, EmitCont
+     }
+ }
+ 
++template<>
++void EmitIR<IR::Opcode::A32CheckAlignment>(oaknut::CodeGenerator&, EmitContext& ctx, IR::Inst* inst) {
++    // ALIGNFAULT patch: detection is implemented only in the x64 backend.
++    (void)ctx.reg_alloc.GetArgumentInfo(inst);
++}
++
+ template<>
+ void EmitIR<IR::Opcode::A32ExceptionRaised>(oaknut::CodeGenerator& code, EmitContext& ctx, IR::Inst* inst) {
+     auto args = ctx.reg_alloc.GetArgumentInfo(inst);
+diff --git a/src/dynarmic/backend/riscv64/emit_riscv64_a32.cpp b/src/dynarmic/backend/riscv64/emit_riscv64_a32.cpp
+index 95a11bec..f8e8492f 100644
+--- a/src/dynarmic/backend/riscv64/emit_riscv64_a32.cpp
++++ b/src/dynarmic/backend/riscv64/emit_riscv64_a32.cpp
+@@ -358,6 +358,11 @@ void EmitIR<IR::Opcode::A32CallSupervisor>(biscuit::Assembler&, EmitContext&, IR
+     UNIMPLEMENTED();
+ }
+ 
++template<>
++void EmitIR<IR::Opcode::A32CheckAlignment>(biscuit::Assembler&, EmitContext&, IR::Inst*) {
++    // ALIGNFAULT patch: detection is implemented only in the x64 backend.
++}
++
+ template<>
+ void EmitIR<IR::Opcode::A32ExceptionRaised>(biscuit::Assembler&, EmitContext&, IR::Inst*) {
+     UNIMPLEMENTED();
+diff --git a/src/dynarmic/backend/x64/a32_emit_x64.cpp b/src/dynarmic/backend/x64/a32_emit_x64.cpp
+index fc8e8bae..1a54b8e5 100644
+--- a/src/dynarmic/backend/x64/a32_emit_x64.cpp
++++ b/src/dynarmic/backend/x64/a32_emit_x64.cpp
+@@ -787,6 +787,51 @@ void A32EmitX64::EmitA32ExceptionRaised(A32EmitContext& ctx, IR::Inst* inst) {
+     }
+ }
+ 
++// ALIGNFAULT patch. Near code: test vaddr, align-1; jnz far. Far code: call
++// UserCallbacks::AlignmentFault(pc, vaddr, kind) with every caller-saved register preserved,
++// then jump back. Nothing else changes: the access that follows is emitted as before.
++void A32EmitX64::EmitA32CheckAlignment(A32EmitContext& ctx, IR::Inst* inst) {
++    auto args = ctx.reg_alloc.GetArgumentInfo(inst);
++    if (!conf.detect_alignment_faults) {
++        return;
++    }
++    ASSERT(args[1].IsImmediate() && args[2].IsImmediate());
++    const u32 pc = args[1].GetImmediateU32();
++    const u32 kind = args[2].GetImmediateU32();
++    const u32 mask = A32::AlignmentFaultSize(static_cast<A32::AlignmentFaultKind>(kind)) - 1;
++
++    if (args[0].IsImmediate() && (args[0].GetImmediateU32() & mask) == 0) {
++        return;
++    }
++
++    const Xbyak::Reg32 vaddr = ctx.reg_alloc.UseGpr(args[0]).cvt32();
++
++    SharedLabel fault = GenSharedLabel(), end = GenSharedLabel();
++    code.test(vaddr, mask);
++    code.jnz(*fault, code.T_NEAR);
++    code.L(*end);
++
++    ctx.deferred_emits.emplace_back([=, this] {
++        code.L(*fault);
++        // Block code runs with rsp 16-byte aligned; the StackLayout offsets used by the MXCSR
++        // switch are rsp-relative, so switch before moving rsp.
++        code.SwitchMxcsrOnExit();
++        // ABI_Push* assume function-entry alignment (rsp = 8 mod 16).
++        code.sub(rsp, 8);
++        ABI_PushCallerSaveRegistersAndAdjustStack(code);
++        code.mov(eax, vaddr);  // vaddr may live in a parameter register
++        Devirtualize<&A32::UserCallbacks::AlignmentFault>(conf.callbacks).EmitCall(code, [&](RegList param) {
++            code.mov(param[0].cvt32(), pc);
++            code.mov(param[1].cvt32(), eax);
++            code.mov(param[2].cvt32(), kind);
++        });
++        ABI_PopCallerSaveRegistersAndAdjustStack(code);
++        code.add(rsp, 8);
++        code.SwitchMxcsrOnEntry();
++        code.jmp(*end, code.T_NEAR);
++    });
++}
++
+ static u32 GetFpscrImpl(A32JitState* jit_state) {
+     return jit_state->Fpscr();
+ }
+diff --git a/src/dynarmic/frontend/A32/a32_ir_emitter.cpp b/src/dynarmic/frontend/A32/a32_ir_emitter.cpp
+index 343e521a..e799cbad 100644
+--- a/src/dynarmic/frontend/A32/a32_ir_emitter.cpp
++++ b/src/dynarmic/frontend/A32/a32_ir_emitter.cpp
+@@ -134,6 +134,10 @@ void IREmitter::ExceptionRaised(const Exception exception) {
+     Inst(Opcode::A32ExceptionRaised, Imm32(current_location.PC()), Imm64(static_cast<u64>(exception)));
+ }
+ 
++void IREmitter::CheckAlignment(const IR::U32& vaddr, AlignmentFaultKind kind) {
++    Inst(Opcode::A32CheckAlignment, vaddr, Imm32(current_location.PC()), Imm32(static_cast<u32>(kind)));
++}
++
+ IR::U32 IREmitter::GetCpsr() {
+     return Inst<IR::U32>(Opcode::A32GetCpsr);
+ }
+diff --git a/src/dynarmic/frontend/A32/a32_ir_emitter.h b/src/dynarmic/frontend/A32/a32_ir_emitter.h
+index 9fde4f87..d08029e7 100644
+--- a/src/dynarmic/frontend/A32/a32_ir_emitter.h
++++ b/src/dynarmic/frontend/A32/a32_ir_emitter.h
+@@ -15,6 +15,7 @@
+ 
+ namespace Dynarmic::A32 {
+ 
++enum class AlignmentFaultKind : std::uint32_t;
+ enum class ArchVersion;
+ enum class CoprocReg;
+ enum class Exception;
+@@ -53,6 +54,8 @@ public:
+ 
+     void CallSupervisor(const IR::U32& value);
+     void ExceptionRaised(Exception exception);
++    /// ALIGNFAULT patch: report (without changing behaviour) a vaddr that ARM11 would fault on.
++    void CheckAlignment(const IR::U32& vaddr, AlignmentFaultKind kind);
+ 
+     IR::U32 GetCpsr();
+     void SetCpsr(const IR::U32& value);
+diff --git a/src/dynarmic/frontend/A32/translate/impl/a32_translate_impl.h b/src/dynarmic/frontend/A32/translate/impl/a32_translate_impl.h
+index 44ac2450..949a2d82 100644
+--- a/src/dynarmic/frontend/A32/translate/impl/a32_translate_impl.h
++++ b/src/dynarmic/frontend/A32/translate/impl/a32_translate_impl.h
+@@ -15,6 +15,7 @@
+ #include "dynarmic/frontend/A32/translate/a32_translate.h"
+ #include "dynarmic/frontend/A32/translate/conditional_state.h"
+ #include "dynarmic/frontend/imm.h"
++#include "dynarmic/interface/A32/config.h"
+ 
+ namespace Dynarmic::A32 {
+ 
+diff --git a/src/dynarmic/frontend/A32/translate/impl/load_store.cpp b/src/dynarmic/frontend/A32/translate/impl/load_store.cpp
+index 7ef8b7e8..79f3a5c6 100644
+--- a/src/dynarmic/frontend/A32/translate/impl/load_store.cpp
++++ b/src/dynarmic/frontend/A32/translate/impl/load_store.cpp
+@@ -248,6 +248,7 @@ bool TranslatorVisitor::arm_LDRD_lit(Cond cond, bool U, Reg t, Imm<4> imm8a, Imm
+     const u32 address = add ? (base + imm32) : (base - imm32);
+ 
+     // NOTE: If alignment is exactly off by 4, each word is an atomic access.
++    ir.CheckAlignment(ir.Imm32(address), AlignmentFaultKind::LDRD);
+     const IR::U64 data = ir.ReadMemory64(ir.Imm32(address), IR::AccType::ATOMIC);
+ 
+     if (ir.current_location.EFlag()) {
+@@ -294,6 +295,7 @@ bool TranslatorVisitor::arm_LDRD_imm(Cond cond, bool P, bool U, bool W, Reg n, R
+     const auto address = GetAddress(ir, P, U, W, n, offset);
+ 
+     // NOTE: If alignment is exactly off by 4, each word is an atomic access.
++    ir.CheckAlignment(address, AlignmentFaultKind::LDRD);
+     const IR::U64 data = ir.ReadMemory64(address, IR::AccType::ATOMIC);
+ 
+     if (ir.current_location.EFlag()) {
+@@ -334,6 +336,7 @@ bool TranslatorVisitor::arm_LDRD_reg(Cond cond, bool P, bool U, bool W, Reg n, R
+     const auto address = GetAddress(ir, P, U, W, n, offset);
+ 
+     // NOTE: If alignment is exactly off by 4, each word is an atomic access.
++    ir.CheckAlignment(address, AlignmentFaultKind::LDRD);
+     const IR::U64 data = ir.ReadMemory64(address, IR::AccType::ATOMIC);
+ 
+     if (ir.current_location.EFlag()) {
+@@ -685,6 +688,7 @@ bool TranslatorVisitor::arm_STRD_imm(Cond cond, bool P, bool U, bool W, Reg n, R
+                                                      : ir.Pack2x32To1x64(value_a, value_b);
+ 
+     // NOTE: If alignment is exactly off by 4, each word is an atomic access.
++    ir.CheckAlignment(address, AlignmentFaultKind::STRD);
+     ir.WriteMemory64(address, data, IR::AccType::ATOMIC);
+     return true;
+ }
+@@ -722,6 +726,7 @@ bool TranslatorVisitor::arm_STRD_reg(Cond cond, bool P, bool U, bool W, Reg n, R
+                                                      : ir.Pack2x32To1x64(value_a, value_b);
+ 
+     // NOTE: If alignment is exactly off by 4, each word is an atomic access.
++    ir.CheckAlignment(address, AlignmentFaultKind::STRD);
+     ir.WriteMemory64(address, data, IR::AccType::ATOMIC);
+     return true;
+ }
+@@ -773,6 +778,7 @@ bool TranslatorVisitor::arm_STRH_reg(Cond cond, bool P, bool U, bool W, Reg n, R
+ 
+ static bool LDMHelper(A32::IREmitter& ir, bool W, Reg n, RegList list, IR::U32 start_address, IR::U32 writeback_address) {
+     auto address = start_address;
++    ir.CheckAlignment(start_address, AlignmentFaultKind::LDM);
+     for (size_t i = 0; i <= 14; i++) {
+         if (mcl::bit::get_bit(i, list)) {
+             ir.SetRegister(static_cast<Reg>(i), ir.ReadMemory32(address, IR::AccType::ATOMIC));
+@@ -875,6 +881,7 @@ bool TranslatorVisitor::arm_LDM_eret() {
+ 
+ static bool STMHelper(A32::IREmitter& ir, bool W, Reg n, RegList list, IR::U32 start_address, IR::U32 writeback_address) {
+     auto address = start_address;
++    ir.CheckAlignment(start_address, AlignmentFaultKind::STM);
+     for (size_t i = 0; i <= 14; i++) {
+         if (mcl::bit::get_bit(i, list)) {
+             ir.WriteMemory32(address, ir.GetRegister(static_cast<Reg>(i)), IR::AccType::ATOMIC);
+diff --git a/src/dynarmic/frontend/A32/translate/impl/synchronization.cpp b/src/dynarmic/frontend/A32/translate/impl/synchronization.cpp
+index e9f04b70..f6ad4d9e 100644
+--- a/src/dynarmic/frontend/A32/translate/impl/synchronization.cpp
++++ b/src/dynarmic/frontend/A32/translate/impl/synchronization.cpp
+@@ -25,6 +25,7 @@ bool TranslatorVisitor::arm_SWP(Cond cond, Reg n, Reg t, Reg t2) {
+     }
+ 
+     // TODO (HACK): Implement bus locking here
++    ir.CheckAlignment(ir.GetRegister(n), AlignmentFaultKind::SWP);
+     const auto data = ir.ReadMemory32(ir.GetRegister(n), IR::AccType::SWAP);
+     ir.WriteMemory32(ir.GetRegister(n), ir.GetRegister(t2), IR::AccType::SWAP);
+     // TODO: Alignment check
+@@ -298,6 +299,7 @@ bool TranslatorVisitor::arm_LDREX(Cond cond, Reg n, Reg t) {
+     }
+ 
+     const auto address = ir.GetRegister(n);
++    ir.CheckAlignment(address, AlignmentFaultKind::LDREX);
+     ir.SetRegister(t, ir.ExclusiveReadMemory32(address, IR::AccType::ATOMIC));
+     return true;
+ }
+@@ -328,6 +330,7 @@ bool TranslatorVisitor::arm_LDREXD(Cond cond, Reg n, Reg t) {
+     }
+ 
+     const auto address = ir.GetRegister(n);
++    ir.CheckAlignment(address, AlignmentFaultKind::LDREXD);
+     const auto [lo, hi] = ir.ExclusiveReadMemory64(address, IR::AccType::ATOMIC);
+     // DO NOT SWAP hi AND lo IN BIG ENDIAN MODE, THIS IS CORRECT BEHAVIOUR
+     ir.SetRegister(t, lo);
+@@ -346,6 +349,7 @@ bool TranslatorVisitor::arm_LDREXH(Cond cond, Reg n, Reg t) {
+     }
+ 
+     const auto address = ir.GetRegister(n);
++    ir.CheckAlignment(address, AlignmentFaultKind::LDREXH);
+     ir.SetRegister(t, ir.ZeroExtendHalfToWord(ir.ExclusiveReadMemory16(address, IR::AccType::ATOMIC)));
+     return true;
+ }
+@@ -366,6 +370,7 @@ bool TranslatorVisitor::arm_STREX(Cond cond, Reg n, Reg d, Reg t) {
+ 
+     const auto address = ir.GetRegister(n);
+     const auto value = ir.GetRegister(t);
++    ir.CheckAlignment(address, AlignmentFaultKind::STREX);
+     const auto passed = ir.ExclusiveWriteMemory32(address, value, IR::AccType::ATOMIC);
+     ir.SetRegister(d, passed);
+     return true;
+@@ -410,6 +415,7 @@ bool TranslatorVisitor::arm_STREXD(Cond cond, Reg n, Reg d, Reg t) {
+     const auto address = ir.GetRegister(n);
+     const auto value_lo = ir.GetRegister(t);
+     const auto value_hi = ir.GetRegister(t2);
++    ir.CheckAlignment(address, AlignmentFaultKind::STREXD);
+     const auto passed = ir.ExclusiveWriteMemory64(address, value_lo, value_hi, IR::AccType::ATOMIC);
+     ir.SetRegister(d, passed);
+     return true;
+@@ -431,6 +437,7 @@ bool TranslatorVisitor::arm_STREXH(Cond cond, Reg n, Reg d, Reg t) {
+ 
+     const auto address = ir.GetRegister(n);
+     const auto value = ir.LeastSignificantHalf(ir.GetRegister(t));
++    ir.CheckAlignment(address, AlignmentFaultKind::STREXH);
+     const auto passed = ir.ExclusiveWriteMemory16(address, value, IR::AccType::ATOMIC);
+     ir.SetRegister(d, passed);
+     return true;
+diff --git a/src/dynarmic/frontend/A32/translate/impl/thumb16.cpp b/src/dynarmic/frontend/A32/translate/impl/thumb16.cpp
+index 67a94a0e..ac53c79d 100644
+--- a/src/dynarmic/frontend/A32/translate/impl/thumb16.cpp
++++ b/src/dynarmic/frontend/A32/translate/impl/thumb16.cpp
+@@ -742,6 +742,7 @@ bool TranslatorVisitor::thumb16_PUSH(bool M, RegList reg_list) {
+     const u32 num_bytes_to_push = static_cast<u32>(4 * mcl::bit::count_ones(reg_list));
+     const auto final_address = ir.Sub(ir.GetRegister(Reg::SP), ir.Imm32(num_bytes_to_push));
+     auto address = final_address;
++    ir.CheckAlignment(final_address, AlignmentFaultKind::STM);
+     for (size_t i = 0; i < 16; i++) {
+         if (mcl::bit::get_bit(i, reg_list)) {
+             // TODO: Deal with alignment
+@@ -766,6 +767,7 @@ bool TranslatorVisitor::thumb16_POP(bool P, RegList reg_list) {
+     }
+ 
+     auto address = ir.GetRegister(Reg::SP);
++    ir.CheckAlignment(address, AlignmentFaultKind::LDM);
+     for (size_t i = 0; i < 15; i++) {
+         if (mcl::bit::get_bit(i, reg_list)) {
+             // TODO: Deal with alignment
+@@ -856,6 +858,7 @@ bool TranslatorVisitor::thumb16_STMIA(Reg n, RegList reg_list) {
+     }
+ 
+     auto address = ir.GetRegister(n);
++    ir.CheckAlignment(address, AlignmentFaultKind::STM);
+     for (size_t i = 0; i < 8; i++) {
+         if (mcl::bit::get_bit(i, reg_list)) {
+             const auto Ri = ir.GetRegister(static_cast<Reg>(i));
+@@ -876,6 +879,7 @@ bool TranslatorVisitor::thumb16_LDMIA(Reg n, RegList reg_list) {
+ 
+     const bool write_back = !mcl::bit::get_bit(static_cast<size_t>(n), reg_list);
+     auto address = ir.GetRegister(n);
++    ir.CheckAlignment(address, AlignmentFaultKind::LDM);
+ 
+     for (size_t i = 0; i < 8; i++) {
+         if (mcl::bit::get_bit(i, reg_list)) {
+diff --git a/src/dynarmic/frontend/A32/translate/impl/thumb32_load_store_dual.cpp b/src/dynarmic/frontend/A32/translate/impl/thumb32_load_store_dual.cpp
+index 17d4285c..ba9ee69f 100644
+--- a/src/dynarmic/frontend/A32/translate/impl/thumb32_load_store_dual.cpp
++++ b/src/dynarmic/frontend/A32/translate/impl/thumb32_load_store_dual.cpp
+@@ -55,6 +55,7 @@ static bool LoadDualImmediate(TranslatorVisitor& v, bool P, bool U, bool W, Reg
+     const IR::U32 address = P ? offset_address : reg_n;
+ 
+     // NOTE: If alignment is exactly off by 4, each word is an atomic access.
++    v.ir.CheckAlignment(address, AlignmentFaultKind::LDRD);
+     const IR::U64 data = v.ir.ReadMemory64(address, IR::AccType::ATOMIC);
+ 
+     if (v.ir.current_location.EFlag()) {
+@@ -84,6 +85,7 @@ static bool LoadDualLiteral(TranslatorVisitor& v, bool U, bool W, Reg t, Reg t2,
+                            : v.ir.Sub(v.ir.Imm32(v.ir.AlignPC(4)), v.ir.Imm32(imm));
+ 
+     // NOTE: If alignment is exactly off by 4, each word is an atomic access.
++    v.ir.CheckAlignment(address, AlignmentFaultKind::LDRD);
+     const IR::U64 data = v.ir.ReadMemory64(address, IR::AccType::ATOMIC);
+ 
+     if (v.ir.current_location.EFlag()) {
+@@ -118,6 +120,7 @@ static bool StoreDual(TranslatorVisitor& v, bool P, bool U, bool W, Reg n, Reg t
+                                                        : v.ir.Pack2x32To1x64(reg_t, reg_t2);
+ 
+     // NOTE: If alignment is exactly off by 4, each word is an atomic access.
++    v.ir.CheckAlignment(address, AlignmentFaultKind::STRD);
+     v.ir.WriteMemory64(address, data, IR::AccType::ATOMIC);
+ 
+     if (W) {
+@@ -166,6 +169,7 @@ bool TranslatorVisitor::thumb32_LDREX(Reg n, Reg t, Imm<8> imm8) {
+     }
+ 
+     const auto address = ir.Add(ir.GetRegister(n), ir.Imm32(imm8.ZeroExtend() << 2));
++    ir.CheckAlignment(address, AlignmentFaultKind::LDREX);
+     const auto value = ir.ExclusiveReadMemory32(address, IR::AccType::ATOMIC);
+ 
+     ir.SetRegister(t, value);
+@@ -190,6 +194,7 @@ bool TranslatorVisitor::thumb32_LDREXD(Reg n, Reg t, Reg t2) {
+     }
+ 
+     const auto address = ir.GetRegister(n);
++    ir.CheckAlignment(address, AlignmentFaultKind::LDREXD);
+     const auto [lo, hi] = ir.ExclusiveReadMemory64(address, IR::AccType::ATOMIC);
+ 
+     // DO NOT SWAP hi AND lo IN BIG ENDIAN MODE, THIS IS CORRECT BEHAVIOUR
+@@ -204,6 +209,7 @@ bool TranslatorVisitor::thumb32_LDREXH(Reg n, Reg t) {
+     }
+ 
+     const auto address = ir.GetRegister(n);
++    ir.CheckAlignment(address, AlignmentFaultKind::LDREXH);
+     const auto value = ir.ZeroExtendToWord(ir.ExclusiveReadMemory16(address, IR::AccType::ATOMIC));
+ 
+     ir.SetRegister(t, value);
+@@ -230,6 +236,7 @@ bool TranslatorVisitor::thumb32_STREX(Reg n, Reg t, Reg d, Imm<8> imm8) {
+ 
+     const auto address = ir.Add(ir.GetRegister(n), ir.Imm32(imm8.ZeroExtend() << 2));
+     const auto value = ir.GetRegister(t);
++    ir.CheckAlignment(address, AlignmentFaultKind::STREX);
+     const auto passed = ir.ExclusiveWriteMemory32(address, value, IR::AccType::ATOMIC);
+     ir.SetRegister(d, passed);
+     return true;
+@@ -261,6 +268,7 @@ bool TranslatorVisitor::thumb32_STREXD(Reg n, Reg t, Reg t2, Reg d) {
+     const auto address = ir.GetRegister(n);
+     const auto value_lo = ir.GetRegister(t);
+     const auto value_hi = ir.GetRegister(t2);
++    ir.CheckAlignment(address, AlignmentFaultKind::STREXD);
+     const auto passed = ir.ExclusiveWriteMemory64(address, value_lo, value_hi, IR::AccType::ATOMIC);
+     ir.SetRegister(d, passed);
+     return true;
+@@ -276,6 +284,7 @@ bool TranslatorVisitor::thumb32_STREXH(Reg n, Reg t, Reg d) {
+ 
+     const auto address = ir.GetRegister(n);
+     const auto value = ir.LeastSignificantHalf(ir.GetRegister(t));
++    ir.CheckAlignment(address, AlignmentFaultKind::STREXH);
+     const auto passed = ir.ExclusiveWriteMemory16(address, value, IR::AccType::ATOMIC);
+     ir.SetRegister(d, passed);
+     return true;
+diff --git a/src/dynarmic/frontend/A32/translate/impl/thumb32_load_store_multiple.cpp b/src/dynarmic/frontend/A32/translate/impl/thumb32_load_store_multiple.cpp
+index 2bc782b9..24286a22 100644
+--- a/src/dynarmic/frontend/A32/translate/impl/thumb32_load_store_multiple.cpp
++++ b/src/dynarmic/frontend/A32/translate/impl/thumb32_load_store_multiple.cpp
+@@ -14,6 +14,7 @@ static bool ITBlockCheck(const A32::IREmitter& ir) {
+ 
+ static bool LDMHelper(A32::IREmitter& ir, bool W, Reg n, u32 list, const IR::U32& start_address, const IR::U32& writeback_address) {
+     auto address = start_address;
++    ir.CheckAlignment(start_address, AlignmentFaultKind::LDM);
+     for (size_t i = 0; i <= 14; i++) {
+         if (mcl::bit::get_bit(i, list)) {
+             ir.SetRegister(static_cast<Reg>(i), ir.ReadMemory32(address, IR::AccType::ATOMIC));
+@@ -38,6 +39,7 @@ static bool LDMHelper(A32::IREmitter& ir, bool W, Reg n, u32 list, const IR::U32
+ 
+ static bool STMHelper(A32::IREmitter& ir, bool W, Reg n, u32 list, const IR::U32& start_address, const IR::U32& writeback_address) {
+     auto address = start_address;
++    ir.CheckAlignment(start_address, AlignmentFaultKind::STM);
+     for (size_t i = 0; i <= 14; i++) {
+         if (mcl::bit::get_bit(i, list)) {
+             ir.WriteMemory32(address, ir.GetRegister(static_cast<Reg>(i)), IR::AccType::ATOMIC);
+diff --git a/src/dynarmic/frontend/A32/translate/impl/vfp.cpp b/src/dynarmic/frontend/A32/translate/impl/vfp.cpp
+index a4e37f74..70defc01 100644
+--- a/src/dynarmic/frontend/A32/translate/impl/vfp.cpp
++++ b/src/dynarmic/frontend/A32/translate/impl/vfp.cpp
+@@ -1182,6 +1182,7 @@ bool TranslatorVisitor::vfp_VPOP(Cond cond, bool D, size_t Vd, bool sz, Imm<8> i
+ 
+     const u32 imm32 = imm8.ZeroExtend() << 2;
+     auto address = ir.GetRegister(Reg::SP);
++    ir.CheckAlignment(address, AlignmentFaultKind::VLDM);
+     ir.SetRegister(Reg::SP, ir.Add(address, ir.Imm32(imm32)));
+ 
+     for (size_t i = 0; i < regs; ++i) {
+@@ -1223,6 +1224,7 @@ bool TranslatorVisitor::vfp_VPUSH(Cond cond, bool D, size_t Vd, bool sz, Imm<8>
+ 
+     const u32 imm32 = imm8.ZeroExtend() << 2;
+     auto address = ir.Sub(ir.GetRegister(Reg::SP), ir.Imm32(imm32));
++    ir.CheckAlignment(address, AlignmentFaultKind::VSTM);
+     ir.SetRegister(Reg::SP, address);
+ 
+     for (size_t i = 0; i < regs; ++i) {
+@@ -1256,6 +1258,7 @@ bool TranslatorVisitor::vfp_VLDR(Cond cond, bool U, bool D, Reg n, size_t Vd, bo
+     const auto d = ToExtReg(sz, Vd, D);
+     const auto base = n == Reg::PC ? ir.Imm32(ir.AlignPC(4)) : ir.GetRegister(n);
+     const auto address = U ? ir.Add(base, ir.Imm32(imm32)) : ir.Sub(base, ir.Imm32(imm32));
++    ir.CheckAlignment(address, AlignmentFaultKind::VLDR);
+ 
+     if (sz) {
+         auto lo = ir.ReadMemory32(address, IR::AccType::ATOMIC);
+@@ -1282,6 +1285,7 @@ bool TranslatorVisitor::vfp_VSTR(Cond cond, bool U, bool D, Reg n, size_t Vd, bo
+     const auto d = ToExtReg(sz, Vd, D);
+     const auto base = n == Reg::PC ? ir.Imm32(ir.AlignPC(4)) : ir.GetRegister(n);
+     const auto address = U ? ir.Add(base, ir.Imm32(imm32)) : ir.Sub(base, ir.Imm32(imm32));
++    ir.CheckAlignment(address, AlignmentFaultKind::VSTR);
+     if (sz) {
+         const auto reg_d = ir.GetExtendedRegister(d);
+         auto lo = ir.LeastSignificantWord(reg_d);
+@@ -1329,6 +1333,7 @@ bool TranslatorVisitor::vfp_VSTM_a1(Cond cond, bool p, bool u, bool D, bool w, R
+ 
+     const u32 imm32 = imm8.ZeroExtend() << 2;
+     auto address = u ? ir.GetRegister(n) : IR::U32(ir.Sub(ir.GetRegister(n), ir.Imm32(imm32)));
++    ir.CheckAlignment(address, AlignmentFaultKind::VSTM);
+     if (w) {
+         ir.SetRegister(n, u ? IR::U32(ir.Add(address, ir.Imm32(imm32))) : address);
+     }
+@@ -1381,6 +1386,7 @@ bool TranslatorVisitor::vfp_VSTM_a2(Cond cond, bool p, bool u, bool D, bool w, R
+ 
+     const u32 imm32 = imm8.ZeroExtend() << 2;
+     auto address = u ? ir.GetRegister(n) : IR::U32(ir.Sub(ir.GetRegister(n), ir.Imm32(imm32)));
++    ir.CheckAlignment(address, AlignmentFaultKind::VSTM);
+     if (w) {
+         ir.SetRegister(n, u ? IR::U32(ir.Add(address, ir.Imm32(imm32))) : address);
+     }
+@@ -1424,6 +1430,7 @@ bool TranslatorVisitor::vfp_VLDM_a1(Cond cond, bool p, bool u, bool D, bool w, R
+ 
+     const u32 imm32 = imm8.ZeroExtend() << 2;
+     auto address = u ? ir.GetRegister(n) : IR::U32(ir.Sub(ir.GetRegister(n), ir.Imm32(imm32)));
++    ir.CheckAlignment(address, AlignmentFaultKind::VLDM);
+     if (w) {
+         ir.SetRegister(n, u ? IR::U32(ir.Add(address, ir.Imm32(imm32))) : address);
+     }
+@@ -1474,6 +1481,7 @@ bool TranslatorVisitor::vfp_VLDM_a2(Cond cond, bool p, bool u, bool D, bool w, R
+ 
+     const u32 imm32 = imm8.ZeroExtend() << 2;
+     auto address = u ? ir.GetRegister(n) : IR::U32(ir.Sub(ir.GetRegister(n), ir.Imm32(imm32)));
++    ir.CheckAlignment(address, AlignmentFaultKind::VLDM);
+     if (w) {
+         ir.SetRegister(n, u ? IR::U32(ir.Add(address, ir.Imm32(imm32))) : address);
+     }
+diff --git a/src/dynarmic/interface/A32/config.h b/src/dynarmic/interface/A32/config.h
+index 360df06e..5cd093ca 100644
+--- a/src/dynarmic/interface/A32/config.h
++++ b/src/dynarmic/interface/A32/config.h
+@@ -57,6 +57,62 @@ enum class Exception {
+     NoExecuteFault,
+ };
+ 
++/// Instruction classes that need an aligned address on ARMv6 with SCTLR.U=1 (e.g. ARM11 MPCore).
++/// Plain LDR/STR/LDRH/STRH/LDRSH do not appear here: they support unaligned addresses there.
++/// (ALIGNFAULT patch: used only when UserConfig::detect_alignment_faults is set.)
++enum class AlignmentFaultKind : std::uint32_t {
++    LDM,
++    STM,
++    LDRD,
++    STRD,
++    VLDR,
++    VSTR,
++    VLDM,
++    VSTM,
++    LDREX,
++    STREX,
++    LDREXH,
++    STREXH,
++    LDREXD,
++    STREXD,
++    SWP,
++};
++
++/// Alignment in bytes that the instruction class needs (the size of its MemA[] accesses).
++constexpr std::uint32_t AlignmentFaultSize(AlignmentFaultKind kind) {
++    switch (kind) {
++    case AlignmentFaultKind::LDREXH:
++    case AlignmentFaultKind::STREXH:
++        return 2;
++    case AlignmentFaultKind::LDREXD:
++    case AlignmentFaultKind::STREXD:
++        return 8;
++    default:
++        return 4;
++    }
++}
++
++constexpr const char* AlignmentFaultKindName(AlignmentFaultKind kind) {
++    switch (kind) {
++    case AlignmentFaultKind::LDM: return "ldm";
++    case AlignmentFaultKind::STM: return "stm";
++    case AlignmentFaultKind::LDRD: return "ldrd";
++    case AlignmentFaultKind::STRD: return "strd";
++    case AlignmentFaultKind::VLDR: return "vldr";
++    case AlignmentFaultKind::VSTR: return "vstr";
++    case AlignmentFaultKind::VLDM: return "vldm";
++    case AlignmentFaultKind::VSTM: return "vstm";
++    case AlignmentFaultKind::LDREX: return "ldrex";
++    case AlignmentFaultKind::STREX: return "strex";
++    case AlignmentFaultKind::LDREXH: return "ldrexh";
++    case AlignmentFaultKind::STREXH: return "strexh";
++    case AlignmentFaultKind::LDREXD: return "ldrexd";
++    case AlignmentFaultKind::STREXD: return "strexd";
++    case AlignmentFaultKind::SWP: return "swp";
++    }
++    return "unknown";
++}
++
+ /// These function pointers may be inserted into compiled code.
+ struct UserCallbacks : public TranslateCallbacks {
+     virtual ~UserCallbacks() = default;
+@@ -108,6 +164,11 @@ struct UserCallbacks : public TranslateCallbacks {
+ 
+     virtual void ExceptionRaised(VAddr pc, Exception exception) = 0;
+ 
++    /// ALIGNFAULT patch: called (only if UserConfig::detect_alignment_faults is set) before the
++    /// instruction at pc accesses vaddr, when vaddr is not aligned to AlignmentFaultSize(kind).
++    /// The access itself then proceeds exactly as without this check.
++    virtual void AlignmentFault(VAddr /*pc*/, VAddr /*vaddr*/, AlignmentFaultKind /*kind*/) {}
++
+     virtual void InstructionSynchronizationBarrierRaised() {}
+ 
+     // Timing-related callbacks
+@@ -224,6 +285,11 @@ struct UserConfig {
+     /// for exit after every data memory access by the emulated program.
+     bool check_halt_on_memory_access = false;
+ 
++    /// ALIGNFAULT patch: when true, every instruction that needs an aligned address on ARMv6
++    /// with SCTLR.U=1 (see AlignmentFaultKind) checks its address and calls
++    /// UserCallbacks::AlignmentFault when it is misaligned. The aligned path costs a test+jnz.
++    bool detect_alignment_faults = false;
++
+     /// This option allows you to disable cycle counting. If this is set to false,
+     /// AddTicks and GetTicksRemaining are never called, and no cycle counting is done.
+     bool enable_cycle_counting = true;
+diff --git a/src/dynarmic/ir/microinstruction.cpp b/src/dynarmic/ir/microinstruction.cpp
+index 50af036d..a2e5a9e7 100644
+--- a/src/dynarmic/ir/microinstruction.cpp
++++ b/src/dynarmic/ir/microinstruction.cpp
+@@ -544,6 +544,7 @@ bool Inst::IsSetCheckBitOperation() const {
+ bool Inst::MayHaveSideEffects() const {
+     return op == Opcode::PushRSB
+         || op == Opcode::CallHostFunction
++        || op == Opcode::A32CheckAlignment
+         || op == Opcode::A64DataCacheOperationRaised
+         || op == Opcode::A64InstructionCacheOperationRaised
+         || IsSetCheckBitOperation()
+diff --git a/src/dynarmic/ir/opcodes.inc b/src/dynarmic/ir/opcodes.inc
+index dd060e0a..8e967f5f 100644
+--- a/src/dynarmic/ir/opcodes.inc
++++ b/src/dynarmic/ir/opcodes.inc
+@@ -33,6 +33,7 @@ A32OPC(BXWritePC,                                           Void,           U32
+ A32OPC(UpdateUpperLocationDescriptor,                       Void,                                                                           )
+ A32OPC(CallSupervisor,                                      Void,           U32                                                             )
+ A32OPC(ExceptionRaised,                                     Void,           U32,            U64                                             )
++A32OPC(CheckAlignment,                                      Void,           U32,            U32,            U32                             )
+ A32OPC(DataSynchronizationBarrier,                          Void,                                                                           )
+ A32OPC(DataMemoryBarrier,                                   Void,                                                                           )
+ A32OPC(InstructionSynchronizationBarrier,                   Void,                                                                           )

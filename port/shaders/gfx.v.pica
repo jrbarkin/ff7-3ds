@@ -1,0 +1,19 @@
+; gfx.v.pica: the graphics port's only vertex shader.
+; The CPU hands it vertices already in the game's 640x480 screen space, premultiplied by w
+; (x*w, y*w, z*w, w) so the PICA divides by w and interpolates texture coordinates perspective-correct.
+; The projection uniform maps that screen space onto the 400x240 top screen (pillarboxed 4:3).
+.fvec projection[4]
+.constf cscale(0.00392156862, 0.00392156862, 0.00392156862, 0.00392156862)
+.out outpos position
+.out outtc texcoord0
+.out outclr color
+
+.proc main
+    dp4 outpos.x, projection[0], v0
+    dp4 outpos.y, projection[1], v0
+    dp4 outpos.z, projection[2], v0
+    dp4 outpos.w, projection[3], v0
+    mov outtc, v1
+    mul outclr, cscale, v2
+    end
+.end

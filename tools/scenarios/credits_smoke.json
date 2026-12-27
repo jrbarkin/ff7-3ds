@@ -1,0 +1,9 @@
+{"steps": [
+  {"wait_log": "START OF CREDITS", "timeout": 60},
+  {"wait": 3},
+  {"screenshot": "credits-a", "full": true},
+  {"press": "START", "seconds": 0.3},
+  {"wait": 2},
+  {"tap": [160, 120]},
+  {"screenshot": "credits-b"}
+]}

@@ -1,0 +1,209 @@
+{
+ "steps": [
+  {
+   "wait_log": "START OF CREDITS",
+   "timeout": 90
+  },
+  {
+   "wait": 4
+  },
+  {
+   "press": "START",
+   "seconds": 0.1
+  },
+  {
+   "wait_log": "START OF MENU SYSTEM",
+   "timeout": 30
+  },
+  {
+   "wait": 5
+  },
+  {
+   "press": "DOWN",
+   "seconds": 0.15
+  },
+  {
+   "wait": 2
+  },
+  {
+   "press": "A",
+   "seconds": 0.3
+  },
+  {
+   "wait_log": "Field Start",
+   "timeout": 30
+  },
+  {
+   "wait_log": "movie: .*opening",
+   "timeout": 30
+  },
+  {
+   "wait_log": "MIDI play: 2",
+   "timeout": 200
+  },
+  {
+   "wait": 20
+  },
+  {
+   "press": "A",
+   "seconds": 0.25
+  },
+  {
+   "wait": 2
+  },
+  {
+   "press": "A",
+   "seconds": 0.25
+  },
+  {
+   "wait": 2
+  },
+  {
+   "press": "A",
+   "seconds": 0.25
+  },
+  {
+   "wait": 2
+  },
+  {
+   "wait": 3
+  },
+  {
+   "press": "UP",
+   "seconds": 1.5
+  },
+  {
+   "wait": 0.5
+  },
+  {
+   "press": "UP",
+   "seconds": 1.5
+  },
+  {
+   "wait": 0.5
+  },
+  {
+   "press": "UP",
+   "seconds": 1.5
+  },
+  {
+   "wait": 0.5
+  },
+  {
+   "press": "UP",
+   "seconds": 1.5
+  },
+  {
+   "wait": 0.5
+  },
+  {
+   "press": "UP",
+   "seconds": 1.5
+  },
+  {
+   "wait": 0.5
+  },
+  {
+   "press": "UP",
+   "seconds": 1.5
+  },
+  {
+   "wait": 0.5
+  },
+  {
+   "press": "UP",
+   "seconds": 1.5
+  },
+  {
+   "wait": 0.5
+  },
+  {
+   "press": "UP",
+   "seconds": 1.5
+  },
+  {
+   "wait": 0.5
+  },
+  {
+   "wait_log": "Begin main battle loop",
+   "timeout": 60
+  },
+  {
+   "wait": 4
+  },
+  {
+   "read_state": [
+    "module",
+    "battle",
+    "limit",
+    "party_hp"
+   ]
+  },
+  {
+   "screenshot": "limit-before"
+  },
+  {
+   "write_state": {
+    "limit_gauge_0": 255,
+    "limit_level_0": 2,
+    "hp_0": 150,
+    "gil": 123456
+   }
+  },
+  {
+   "read_state": [
+    "battle",
+    "limit",
+    "party_hp",
+    "gil"
+   ]
+  },
+  {
+   "wait": 1
+  },
+  {
+   "read_state": [
+    "battle_limit_gauge_0",
+    "battle_limit_gauge_state_0",
+    "battle_limit_goal_0",
+    "battle_hp_0",
+    "battle_menu_hp_0"
+   ]
+  },
+  {
+   "screenshot": "limit-after"
+  },
+  {
+   "write_state": {
+    "limit_gauge_0": 0,
+    "limit_fill_0": 255
+   }
+  },
+  {
+   "wait": 5
+  },
+  {
+   "read_state": [
+    "battle_limit_gauge_0",
+    "battle_limit_flags_0"
+   ]
+  },
+  {
+   "screenshot": "limit-ready"
+  },
+  {
+   "write_state": {
+    "raw": {
+     "symbol": "gSavemap",
+     "offset": 2940,
+     "hex": "40420f00"
+    }
+   }
+  },
+  {
+   "read_state": [
+    "gil"
+   ]
+  }
+ ]
+}

@@ -1,0 +1,36 @@
+{
+  "steps": [
+    {
+      "wait_log": "START OF CREDITS",
+      "timeout": 60
+    },
+    {
+      "wait": 4
+    },
+    {
+      "press": "START",
+      "seconds": 0.3
+    },
+    {
+      "wait_log": "START OF MENU SYSTEM",
+      "timeout": 40
+    },
+    {
+      "wait": 6
+    },
+    {
+      "screenshot": "title"
+    },
+    {
+      "press": [
+        "START",
+        "SELECT"
+      ],
+      "seconds": 1.0
+    },
+    {
+      "wait_log": "shutdown: complete",
+      "timeout": 40
+    }
+  ]
+}

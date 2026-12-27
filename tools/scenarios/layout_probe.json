@@ -1,0 +1,8 @@
+{"steps": [
+  {"wait": 6},
+  {"screenshot": "p1", "full": true},
+  {"wait": 4},
+  {"screenshot": "p2", "full": true},
+  {"wait": 4},
+  {"screenshot": "p3", "full": true}
+]}

@@ -1,0 +1,20 @@
+{"steps": [
+  {"wait_log": "START OF CREDITS", "timeout": 60},
+  {"wait": 4},
+  {"press": "START", "seconds": 0.3},
+  {"wait_log": "START OF MENU SYSTEM", "timeout": 20},
+  {"wait": 5},
+  {"screenshot": "t0"},
+  {"press": "DOWN", "seconds": 0.4},
+  {"wait": 2},
+  {"screenshot": "t1-down"},
+  {"press": "UP", "seconds": 0.4},
+  {"wait": 2},
+  {"screenshot": "t2-up"},
+  {"press": "A", "seconds": 0.5},
+  {"wait": 5},
+  {"screenshot": "t3-a"},
+  {"press": "START", "seconds": 0.5},
+  {"wait": 5},
+  {"screenshot": "t4-start"}
+]}

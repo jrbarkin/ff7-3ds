@@ -1,0 +1,656 @@
+{
+ "steps": [
+  {
+   "wait_log": "START OF CREDITS",
+   "timeout": 90
+  },
+  {
+   "wait": 4
+  },
+  {
+   "press": "START",
+   "seconds": 0.1
+  },
+  {
+   "wait_log": "START OF MENU SYSTEM",
+   "timeout": 30
+  },
+  {
+   "wait": 5
+  },
+  {
+   "press": "DOWN",
+   "seconds": 0.15
+  },
+  {
+   "wait": 2
+  },
+  {
+   "press": "A",
+   "seconds": 0.3
+  },
+  {
+   "wait_log": "Field Start",
+   "timeout": 30
+  },
+  {
+   "wait_log": "movie: .*opening",
+   "timeout": 30
+  },
+  {
+   "wait_log": "MIDI play: 2",
+   "timeout": 200
+  },
+  {
+   "wait": 20
+  },
+  {
+   "press": "A",
+   "seconds": 0.25
+  },
+  {
+   "wait": 2
+  },
+  {
+   "press": "A",
+   "seconds": 0.25
+  },
+  {
+   "wait": 2
+  },
+  {
+   "press": "A",
+   "seconds": 0.25
+  },
+  {
+   "wait": 2
+  },
+  {
+   "wait": 3
+  },
+  {
+   "press": "UP",
+   "seconds": 1.5
+  },
+  {
+   "wait": 0.5
+  },
+  {
+   "press": "UP",
+   "seconds": 1.5
+  },
+  {
+   "wait": 0.5
+  },
+  {
+   "press": "UP",
+   "seconds": 1.5
+  },
+  {
+   "wait": 0.5
+  },
+  {
+   "press": "UP",
+   "seconds": 1.5
+  },
+  {
+   "wait": 0.5
+  },
+  {
+   "press": "UP",
+   "seconds": 1.5
+  },
+  {
+   "wait": 0.5
+  },
+  {
+   "press": "UP",
+   "seconds": 1.5
+  },
+  {
+   "wait": 0.5
+  },
+  {
+   "press": "UP",
+   "seconds": 1.5
+  },
+  {
+   "wait": 0.5
+  },
+  {
+   "press": "UP",
+   "seconds": 1.5
+  },
+  {
+   "wait": 0.5
+  },
+  {
+   "wait_log": "Begin main battle loop",
+   "timeout": 60
+  },
+  {
+   "wait": 4
+  },
+  {
+   "screenshot": "battle-start"
+  },
+  {
+   "press": "A",
+   "seconds": 0.25
+  },
+  {
+   "wait": 4
+  },
+  {
+   "press": "A",
+   "seconds": 0.25
+  },
+  {
+   "wait": 4
+  },
+  {
+   "screenshot": "battle-mid"
+  },
+  {
+   "press": "A",
+   "seconds": 0.25
+  },
+  {
+   "wait": 4
+  },
+  {
+   "press": "A",
+   "seconds": 0.25
+  },
+  {
+   "wait": 4
+  },
+  {
+   "press": "A",
+   "seconds": 0.25
+  },
+  {
+   "wait": 4
+  },
+  {
+   "press": "A",
+   "seconds": 0.25
+  },
+  {
+   "wait_log": "Entering FRAME_QUIT",
+   "timeout": 60
+  },
+  {
+   "wait": 2
+  },
+  {
+   "screenshot": "battle-results"
+  },
+  {
+   "press": "A",
+   "seconds": 0.25
+  },
+  {
+   "wait": 3
+  },
+  {
+   "press": "A",
+   "seconds": 0.25
+  },
+  {
+   "wait": 3
+  },
+  {
+   "press": "A",
+   "seconds": 0.25
+  },
+  {
+   "wait": 3
+  },
+  {
+   "press": "A",
+   "seconds": 0.25
+  },
+  {
+   "wait": 3
+  },
+  {
+   "press": "A",
+   "seconds": 0.25
+  },
+  {
+   "wait": 3
+  },
+  {
+   "press": "A",
+   "seconds": 0.25
+  },
+  {
+   "wait_log": "(?s)Exitting FRAME_QUIT.*Field Start",
+   "timeout": 60
+  },
+  {
+   "wait": 8
+  },
+  {
+   "screenshot": "back-on-field"
+  },
+  {
+   "press": [
+    "LEFT"
+   ],
+   "seconds": 3.0
+  },
+  {
+   "wait": 0.5
+  },
+  {
+   "press": [
+    "UP"
+   ],
+   "seconds": 2.0
+  },
+  {
+   "wait": 0.5
+  },
+  {
+   "press": [
+    "UP"
+   ],
+   "seconds": 2.0
+  },
+  {
+   "wait": 0.5
+  },
+  {
+   "press": [
+    "UP"
+   ],
+   "seconds": 1.5
+  },
+  {
+   "wait": 0.5
+  },
+  {
+   "press": [
+    "LEFT"
+   ],
+   "seconds": 2.0
+  },
+  {
+   "wait": 0.5
+  },
+  {
+   "press": [
+    "LEFT"
+   ],
+   "seconds": 2.0
+  },
+  {
+   "wait": 0.5
+  },
+  {
+   "press": [
+    "UP",
+    "LEFT"
+   ],
+   "seconds": 2.0
+  },
+  {
+   "wait": 0.5
+  },
+  {
+   "press": [
+    "LEFT"
+   ],
+   "seconds": 2.0
+  },
+  {
+   "wait": 0.5
+  },
+  {
+   "press": [
+    "UP"
+   ],
+   "seconds": 2.0
+  },
+  {
+   "wait": 0.5
+  },
+  {
+   "press": [
+    "LEFT"
+   ],
+   "seconds": 2.0
+  },
+  {
+   "wait": 0.5
+  },
+  {
+   "wait": 4
+  },
+  {
+   "screenshot": "md1_1-arrive"
+  },
+  {
+   "press": [
+    "UP"
+   ],
+   "seconds": 2.0
+  },
+  {
+   "wait": 0.7
+  },
+  {
+   "screenshot": "md1_1-walk00"
+  },
+  {
+   "press": [
+    "UP",
+    "RIGHT"
+   ],
+   "seconds": 2.0
+  },
+  {
+   "wait": 0.7
+  },
+  {
+   "screenshot": "md1_1-walk01"
+  },
+  {
+   "press": [
+    "UP",
+    "RIGHT"
+   ],
+   "seconds": 2.0
+  },
+  {
+   "wait": 0.7
+  },
+  {
+   "screenshot": "md1_1-walk02"
+  },
+  {
+   "press": [
+    "DOWN",
+    "LEFT"
+   ],
+   "seconds": 0.6
+  },
+  {
+   "wait": 0.15
+  },
+  {
+   "press": [
+    "LEFT"
+   ],
+   "seconds": 0.6
+  },
+  {
+   "wait": 0.15
+  },
+  {
+   "press": [
+    "UP",
+    "LEFT"
+   ],
+   "seconds": 0.25
+  },
+  {
+   "wait": 0.15
+  },
+  {
+   "press": [
+    "UP"
+   ],
+   "seconds": 1.1
+  },
+  {
+   "wait": 0.15
+  },
+  {
+   "press": [
+    "UP",
+    "LEFT"
+   ],
+   "seconds": 1.5
+  },
+  {
+   "wait": 0.15
+  },
+  {
+   "wait": 3
+  },
+  {
+   "press": "A",
+   "seconds": 0.25
+  },
+  {
+   "wait": 3
+  },
+  {
+   "press": "A",
+   "seconds": 0.25
+  },
+  {
+   "wait": 3
+  },
+  {
+   "press": "A",
+   "seconds": 0.25
+  },
+  {
+   "wait": 3
+  },
+  {
+   "press": "A",
+   "seconds": 0.25
+  },
+  {
+   "wait": 3
+  },
+  {
+   "press": "A",
+   "seconds": 0.25
+  },
+  {
+   "wait": 3
+  },
+  {
+   "press": "A",
+   "seconds": 0.25
+  },
+  {
+   "wait": 3
+  },
+  {
+   "wait_log": "(?s)Exitting FRAME_QUIT.*START OF MENU SYSTEM.*Field Start.*START OF MENU SYSTEM",
+   "timeout": 30
+  },
+  {
+   "wait": 3
+  },
+  {
+   "screenshot": "name-entry"
+  },
+  {
+   "swkbd": {
+    "text": "Cloud",
+    "button": "ok",
+    "timeout": 60
+   }
+  },
+  {
+   "wait_state": {
+    "char_name_0": "Cloud"
+   },
+   "timeout": 30
+  },
+  {
+   "wait": 3
+  },
+  {
+   "press": "A",
+   "seconds": 0.25
+  },
+  {
+   "wait": 2.5
+  },
+  {
+   "press": "A",
+   "seconds": 0.25
+  },
+  {
+   "wait": 2.5
+  },
+  {
+   "press": "A",
+   "seconds": 0.25
+  },
+  {
+   "wait": 2.5
+  },
+  {
+   "press": "A",
+   "seconds": 0.25
+  },
+  {
+   "wait": 2.5
+  },
+  {
+   "press": "A",
+   "seconds": 0.25
+  },
+  {
+   "wait": 2.5
+  },
+  {
+   "press": "A",
+   "seconds": 0.25
+  },
+  {
+   "wait": 2.5
+  },
+  {
+   "press": "A",
+   "seconds": 0.25
+  },
+  {
+   "wait": 2.5
+  },
+  {
+   "screenshot": "before-barret"
+  },
+  {
+   "press": [
+    "RIGHT"
+   ],
+   "seconds": 0.5
+  },
+  {
+   "wait": 0.5
+  },
+  {
+   "press": "A",
+   "seconds": 0.25
+  },
+  {
+   "wait": 2.5
+  },
+  {
+   "press": [
+    "RIGHT"
+   ],
+   "seconds": 0.5
+  },
+  {
+   "wait": 0.5
+  },
+  {
+   "press": "A",
+   "seconds": 0.25
+  },
+  {
+   "wait": 2.5
+  },
+  {
+   "swkbd": {
+    "button": "default",
+    "timeout": 60
+   }
+  },
+  {
+   "wait_state": {
+    "char_name_1": "Barret"
+   },
+   "timeout": 30
+  },
+  {
+   "wait": 3
+  },
+  {
+   "screenshot": "md1_1-line42"
+  },
+  {
+   "press": "A",
+   "seconds": 0.25
+  },
+  {
+   "wait": 2.5
+  },
+  {
+   "press": "A",
+   "seconds": 0.25
+  },
+  {
+   "wait": 2.5
+  },
+  {
+   "press": "A",
+   "seconds": 0.25
+  },
+  {
+   "wait": 2.5
+  },
+  {
+   "press": "UP",
+   "seconds": 2.5
+  },
+  {
+   "wait": 0.3
+  },
+  {
+   "press": "UP",
+   "seconds": 2.5
+  },
+  {
+   "wait": 0.3
+  },
+  {
+   "wait_state": {
+    "field_name": "md1_2\\md1_2"
+   },
+   "timeout": 20
+  },
+  {
+   "wait": 3
+  },
+  {
+   "read_state": [
+    "module",
+    "field",
+    "save"
+   ]
+  },
+  {
+   "screenshot": "md1_2-arrive"
+  },
+  {
+   "capture_save": {
+    "slot": 0,
+    "file": "save00.ff7",
+    "keep": "~/.local/share/ff7-3ds/saves/reactor1_md1_2"
+   }
+  }
+ ]
+}

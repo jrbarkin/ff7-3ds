@@ -1,0 +1,7 @@
+{"steps": [
+  {"wait_log": "START OF CREDITS", "timeout": 60},
+  {"wait": 4},
+  {"press": "START", "seconds": 0.3},
+  {"wait_log": "BEACON .* module=20:title_menu", "timeout": 30},
+  {"wait_log": "BEACON .* menu=16/1/", "timeout": 10}
+]}

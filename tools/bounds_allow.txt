@@ -1,0 +1,161 @@
+# Reviewed findings of tools/bounds_check.py: check | where | what | reason.
+# A finding that is not here fails the check, and so does an entry that no longer matches one. Add an entry only after
+# reading the code: "it works" is not a reason, "the bytes after it are padding" is.
+#
+# distance  neighbouring globals that are not at the exe's distance
+# loop      a constant number of rounds that passes the declared end of an array (DECLARED_SIZES in the Makefile keeps
+#           the loop whole)
+# overlap   the same bytes used under two globals' names in one function
+# runtime   an index past the declared array, logged by a BOUNDSCHECK=1 build
+# warning   GCC's array warning about something that is not a global by name
+distance | cd_init.cpp | g_CondorDataDirPath -> g_CondorDefaultDataDirString: 4 in the exe, 8 here | a pointer, then a string that starts 4 bytes after it in the exe; nothing reads across
+distance | file_input_poll_bindings.cpp | g_InputLastTickSample -> g_InputPrevHeldBits: 8 in the exe, 4 here | the exe has a word between them that the decomp does not declare; nothing reads across
+distance | file_input_poll_bindings.cpp | g_InputRepeatFirstDelay -> g_InputContext: 8 in the exe, 4 here | the exe has a word between them that the decomp does not declare; nothing reads across
+distance | file_input_poll_bindings.cpp | g_InputTimeGetTimeSample -> g_InputLastTickSample: 8 in the exe, 4 here | the exe has a word between them that the decomp does not declare; nothing reads across
+distance | highway_minigame_frame_loop.cpp | g_HighwaySoundParam -> g_HighwaySoundCommandBuffer: 8 in the exe, 12 here | alignment: the pair starts at another multiple of 4 than in the exe; nothing reads across
+distance | menu_main_and_battle_results.cpp | g_MenuColorFormatBitmasks -> g_MenuColorFormatMask: 8 in the exe, 32 here | the second is a view into the first in the exe; each is used by its own name
+distance | menu_shop_screen.cpp | g_MenuShopQuantitySlide -> g_MenuShopBuffer: 4 in the exe, 8 here | the port's buffer is larger than the decomp's and starts 8-aligned; nothing reads across
+distance | sting.cpp | g_RubyTentaclesBaseModelVertices -> g_RubyTentaclesAnimationBaseFrameData: 4 in the exe, 9872 here | the second is a view into the first in the exe, declared as its own table
+loop | BattleFx_LimitSatanSlamBuildMeshCellGrid | this loop | writes entry 1041 of 1041, the four bytes after the table, as the PC does
+loop | BattleFx_MagicScreenShatterTimelineTask | this loop | reads the 840th tile of 839; the last one has its own name after the table
+loop | BattleFx_MagicUltimaSpawnDriftingQuadSpritesTask | this loop | 24 velocities declared as 2 plus unnamed data after them, at the PC's distance
+loop | BattleFx_SpecialDualMortarTimelineTask | this loop | the scales after the second one are declared as separate data, at the PC's distance
+loop | BattleFx_SpecialFreezeBreathBuildDescendingOrder | this loop | 80 records declared as one plus padding
+loop | BattleFx_SpecialMortarTimelineTask | this loop | the scales after the second one are declared as separate data, at the PC's distance
+loop | BattleFx_SummonHadesFadingSpriteModelPairEmitterTask | this loop | the fourth frame number is g_BattleSummonHadesFadingPairEndFrame, declared after the three
+loop | BattleFx_SummonHadesHeightClippedMeshSpawnTimeline | this loop | the fourth frame number is g_BattleSummonHadesClipMeshEndFrame, declared after the three
+loop | Battle_ShutdownSession | this loop | the savemap's party[3] is followed by a byte the PC copies with it
+loop | Battle_SortPartyModelLoadOrder | this loop | the third slot is g_BattleOverlayRootLoadState, declared after the two; this function uses only the array
+loop | Mini_ChocoboDestroyHudRenderObjects | this loop | objects 24 to 39 have their own names (g_ChocoboHudRenderObject24 and on); this function uses only the array
+loop | Mini_ChocoboDrawFrame | this loop | objects 24 to 39 have their own names (g_ChocoboHudRenderObject24 and on); this function uses only the array
+loop | Mini_ChocoboEmptyDirtyHudRenderObjectBatches | this loop | objects 24 to 39 have their own names (g_ChocoboHudRenderObject24 and on); this function uses only the array
+loop | Mini_CoasterLoadData | this loop | models 79 to 99 are g_CoasterCarModelHandle, padding and g_CoasterExplosionModel; this function uses only the array
+overlap | MusicPlayWaveTrack | g_MusicWavHeaderBuffer ~ g_SoundData | only a debug message reads the header here, and a stale one would only print the wrong word
+runtime | battle.cpp | party unsigned char [3] | the savemap's party[3]; the PC copies the byte after it too
+runtime | battle_actor_overlay_draw.cpp | g_BattlePartyModelLoadSlots BattlePartyModelLoadSlot [2] | the third slot is g_BattleOverlayRootLoadState, declared after the two
+runtime | battle_fx_hitmark_effect.cpp | g_BattleFxHitmarkObjectFieldIndexByKind int [5] | kinds 5 and 6 are the words after the five, at the PC's distance
+runtime | battle_hud_lists.cpp | g_BtlGaugeStatusColors unsigned int [4] | eight colours declared as four plus four, at the PC's distance
+runtime | battle_kernel_materia_support.cpp | g_BattleAttackTable BattleAttackEntry [128] | attack 0xFF reads the padding after the tables, as on the PC
+runtime | battle_kernel_materia_support.cpp | g_KernelMateriaDataArray KernelMateria [96] | an empty slot (0xFF) reads what the PC reads there, inside g_KernelWeaponDataArray
+runtime | battle_opening_actor_setup.cpp | g_BattleEnemyModelIds int [2] | the entries after the second are g_BattleEnemyTypeCount and g_BattleEnemyBankModelId0, at the PC's distance
+runtime | field_script_operands.cpp | g_FieldPalettes short unsigned int [16] | a range of colours that runs on into the next palette of the same table, as on the PC
+runtime | menu_main_and_battle_results.cpp | g_CharIdToSaveSlot int [14] | an empty party slot (0xFF); the value read is not used
+runtime | menu_main_and_battle_results.cpp | party unsigned char [3] | the savemap's party[3]; asked for slots up to 8, whose blocks exist
+warning | App_ResetInputStateFlags | int | fills or reads the whole structure starting from its first member
+warning | BattleFx_AlexanderReadCameraScriptOperand | BattleSummonAlexanderTable [1] | a camera script's operand: the script picks a short at or after this table, whose place is the PC's; the function stores nothing
+warning | BattleFx_BahamutReadCameraScriptOperand | unsigned char [8] | a camera script's operand: the script picks a short at or after this table, whose place is the PC's; the function stores nothing
+warning | BattleFx_BlueMagicBreathTimelineTask | int [1] | its tail is padding or has its own names at the PC's distance; the overlap and variable checks cover those
+warning | BattleFx_BzFetchScriptCount | int [8] | a camera script's operand: the script picks a short at or after this table, whose place is the PC's; the function stores nothing
+warning | BattleFx_CatastropheReadCameraScriptOperand | YasuiLimitCatastropheTargetActor [1] | a camera script's operand: the script picks a short at or after this table, whose place is the PC's; the function stores nothing
+warning | BattleFx_ChocoMogReadCameraScriptOperand | BattleSummonChocoMogActorBonePos [1] | a camera script's operand: the script picks a short at or after this table, whose place is the PC's; the function stores nothing
+warning | BattleFx_FatChocoboReadCameraScriptOperand | BattleSummonFatChocoboActorBonePos [1] | a camera script's operand: the script picks a short at or after this table, whose place is the PC's; the function stores nothing
+warning | BattleFx_FatChocoboRunCameraScript | ::state | a camera script's operand: the script picks a short at or after this table, whose place is the PC's; the function stores nothing
+warning | BattleFx_GreatGospelReadCameraScriptOperand | YasuiLimitGreatGospelCameraData [1] | a camera script's operand: the script picks a short at or after this table, whose place is the PC's; the function stores nothing
+warning | BattleFx_HadesReadCameraScriptOperand | BattleSummonHadesCameraScriptVars [1] | a camera script's operand: the script picks a short at or after this table, whose place is the PC's; the function stores nothing
+warning | BattleFx_IfritReadCameraScriptOperand | ::table | a camera script's operand: the script picks a short at or after this table, whose place is the PC's; the function stores nothing
+warning | BattleFx_IfritReadCameraScriptOperand | short int [1] | a camera script's operand: the script picks a short at or after this table, whose place is the PC's; the function stores nothing
+warning | BattleFx_KjataReadCameraScriptOperand | BattleSummonKjataCameraData [1] | a camera script's operand: the script picks a short at or after this table, whose place is the PC's; the function stores nothing
+warning | BattleFx_KotrFetchScriptCount | BattleSummonKotrTumbleEmitterInit [1] | a camera script's operand: the script picks a short at or after this table, whose place is the PC's; the function stores nothing
+warning | BattleFx_KotrSpawnEasedSpinScaleModel | unsigned char [4] | its tail is padding or has its own names at the PC's distance; the overlap and variable checks cover those
+warning | BattleFx_LeviathanReadCameraScriptOperand | BattleFxLeviathanVertexDelta [301] | a camera script's operand: the script picks a short at or after this table, whose place is the PC's; the function stores nothing
+warning | BattleFx_LimitFinishingTouchActorLiftReturnTask | int [1] | its tail is padding or has its own names at the PC's distance; the overlap and variable checks cover those
+warning | BattleFx_LimitFinishingTouchActorLiftReturnTask | unsigned char [1132] | its tail is padding or has its own names at the PC's distance; the overlap and variable checks cover those
+warning | BattleFx_LimitFinishingTouchTimelineTask | int [1] | its tail is padding or has its own names at the PC's distance; the overlap and variable checks cover those
+warning | BattleFx_LimitSatanSlamCopyMeshPoseVertices | int | fills or reads the whole structure starting from its first member
+warning | BattleFx_MagicIce3TargetTimelineTask | short int [2] | its tail is padding or has its own names at the PC's distance; the overlap and variable checks cover those
+warning | BattleFx_MagicMiniTimelineTask | unsigned char [20] | its tail is padding or has its own names at the PC's distance; the overlap and variable checks cover those
+warning | BattleFx_NeoBahamutReadCameraScriptOperand | BattleFxNeoBahamutBreathScratchSlot [1] | a camera script's operand: the script picks a short at or after this table, whose place is the PC's; the function stores nothing
+warning | BattleFx_OdinGungnirReadCameraScriptOperand | ::operandPool | a camera script's operand: the script picks a short at or after this table, whose place is the PC's; the function stores nothing
+warning | BattleFx_OdinGungnirReadCameraScriptOperand | short int [1] | a camera script's operand: the script picks a short at or after this table, whose place is the PC's; the function stores nothing
+warning | BattleFx_PhoenixReadCameraScriptOperand | ::operandTable | a camera script's operand: the script picks a short at or after this table, whose place is the PC's; the function stores nothing
+warning | BattleFx_PhoenixReadCameraScriptOperand | short int [1] | a camera script's operand: the script picks a short at or after this table, whose place is the PC's; the function stores nothing
+warning | BattleFx_RubyTentaclesReadCameraScriptOperand | RubyTentaclesCombinedMatrix [1] | a camera script's operand: the script picks a short at or after this table, whose place is the PC's; the function stores nothing
+warning | BattleFx_SaferSephirothDeathReadCameraScriptOperand | SaferSephirothDeathOperandPool [1] | a camera script's operand: the script picks a short at or after this table, whose place is the PC's; the function stores nothing
+warning | BattleFx_SatanSlamReadCameraScriptOperand | YasuiLimitSatanSlamCameraScriptShortTable [1] | a camera script's operand: the script picks a short at or after this table, whose place is the PC's; the function stores nothing
+warning | BattleFx_ShivaReadCameraScriptOperand | BattleSummonShivaSpriteCallbacks [1] | a camera script's operand: the script picks a short at or after this table, whose place is the PC's; the function stores nothing
+warning | BattleFx_SpecialAtomicRayScaleUpModelTask | ::extraX | stays inside the union that holds the function's whole stack frame
+warning | BattleFx_SpecialColdBreathRisingGrowingModelTask | ::posX | stays inside the union that holds the function's whole stack frame
+warning | BattleFx_SpecialHeatBlastTimelineTask | int [1] | its tail is padding or has its own names at the PC's distance; the overlap and variable checks cover those
+warning | BattleFx_SpecialPollenFadeInOutSpriteTask | ::transX | stays inside the union that holds the function's whole stack frame
+warning | BattleFx_SpecialShadyBreathTimelineTask | BattleFxBadBreathParticleRing [1] | its tail is padding or has its own names at the PC's distance; the overlap and variable checks cover those
+warning | BattleFx_SpecialSirenSongTimelineTask | BattleSpecHeatBlastActorBonePos [1] | its tail is padding or has its own names at the PC's distance; the overlap and variable checks cover those
+warning | BattleFx_SpecialSnowstormExpandingRisingModelTask | ::posX | stays inside the union that holds the function's whole stack frame
+warning | BattleFx_SpecialSnowstormFadeSpriteTask | ::transX | stays inside the union that holds the function's whole stack frame
+warning | BattleFx_SummonEnterKjata | ::triangleOffset | fills or reads the whole structure starting from its first member
+warning | BattleFx_SummonEnterRamuh | ::polygonOffset | fills or reads the whole structure starting from its first member
+warning | BattleFx_TitanReadCameraScriptOperand | short int [4] | a camera script's operand: the script picks a short at or after this table, whose place is the PC's; the function stores nothing
+warning | BattleFx_TyphonReadCameraScriptOperand | BattleSummonTyphonBoundingCenter [1] | a camera script's operand: the script picks a short at or after this table, whose place is the PC's; the function stores nothing
+warning | BattleFx_WhirlsandReadCameraScriptOperand | BattleFxWhirlsandRideScratch [0] | a camera script's operand: the script picks a short at or after this table, whose place is the PC's; the function stores nothing
+warning | BattleStage_SubmitPartGeometry | packedColorAlpha | an argument of one or two bytes, or part of one, read as an int and masked to the bytes it has
+warning | Battle_ActorScaleRampSpriteQuadTask | ::transX | stays inside the union that holds the function's whole stack frame
+warning | Battle_EffectProgram4ActorOrbitTask | int [1] | its tail is padding or has its own names at the PC's distance; the overlap and variable checks cover those
+warning | Battle_EffectProgram4Step | int [1] | its tail is padding or has its own names at the PC's distance; the overlap and variable checks cover those
+warning | Battle_EffectProgram6CarryTargetActorTask | int [1] | its tail is padding or has its own names at the PC's distance; the overlap and variable checks cover those
+warning | Battle_EffectProgramAppendRibbonPathPoint | BattleLimitTifaRibbonPointBuffer0 [1] | its tail is padding or has its own names at the PC's distance; the overlap and variable checks cover those
+warning | Battle_EffectProgramAppendRibbonPathPoint | int [1] | its tail is padding or has its own names at the PC's distance; the overlap and variable checks cover those
+warning | Battle_PlaySfxPannedToActor | sfxId | an argument of one or two bytes, or part of one, read as an int and masked to the bytes it has
+warning | Battle_ShutdownSession | unsigned char [3] | stays inside the savemap: the fields after this one belong to the same copy or table
+warning | Field_ConvertPaletteRowToBgra | row | an argument of one or two bytes, or part of one, read as an int and masked to the bytes it has
+warning | Field_DecodeTPage | tpage | an argument of one or two bytes, or part of one, read as an int and masked to the bytes it has
+warning | Field_FxStepInverseColorBlendTransition | frame | stays inside the union that holds the function's whole stack frame
+warning | Field_GetMapNameById | char [32] | every caller's buffer has at least 33 bytes; GCC takes the 32 from the strncpy before it
+warning | Field_LookupBrightnessPaletteEntry | color | an argument of one or two bytes, or part of one, read as an int and masked to the bytes it has
+warning | Field_LookupBrightnessPaletteEntry | delta | an argument of one or two bytes, or part of one, read as an int and masked to the bytes it has
+warning | Field_LookupScaledPaletteValue | color | an argument of one or two bytes, or part of one, read as an int and masked to the bytes it has
+warning | Field_WindowStepTextReveal | ::fieldParty | stays inside the savemap: the fields after this one belong to the same copy or table
+warning | Gfx_ShadePsxVertexColor | drawColorUnion | stays inside the union that holds the function's whole stack frame
+warning | Gfx_UnpackBgraToFloat4 | color | an argument of one or two bytes, or part of one, read as an int and masked to the bytes it has
+warning | Gfx_UnpackBgraToFloat4 | int [1] | an argument of one or two bytes, or part of one, read as an int and masked to the bytes it has
+warning | Gfx_UnpackBgraToFloat4OpaqueAlpha | color | an argument of one or two bytes, or part of one, read as an int and masked to the bytes it has
+warning | GteFloat3ToFixed12Vector | int | fills or reads the whole structure starting from its first member
+warning | GteVectorToFloat3 | int | fills or reads the whole structure starting from its first member
+warning | Kernel_AddMagicListEntryIfAbsent | char [1] | an argument of one or two bytes, or part of one, read as an int and masked to the bytes it has
+warning | Kernel_AddMagicListEntryIfAbsent | magicId | an argument of one or two bytes, or part of one, read as an int and masked to the bytes it has
+warning | Kernel_AddMpTurboToAllMagicEntries | amount | an argument of one or two bytes, or part of one, read as an int and masked to the bytes it has
+warning | Kernel_AddMpTurboToAllSummonEntries | amount | an argument of one or two bytes, or part of one, read as an int and masked to the bytes it has
+warning | Kernel_AddMpTurboToAllSummonEntries | char [1] | an argument of one or two bytes, or part of one, read as an int and masked to the bytes it has
+warning | Kernel_AddMpTurboToMagicEntries | amount | an argument of one or two bytes, or part of one, read as an int and masked to the bytes it has
+warning | Kernel_AddMpTurboToMagicEntries | materiaId | an argument of one or two bytes, or part of one, read as an int and masked to the bytes it has
+warning | Kernel_AddMpTurboToSummonEntries | amount | an argument of one or two bytes, or part of one, read as an int and masked to the bytes it has
+warning | Kernel_AddMpTurboToSummonEntries | materiaId | an argument of one or two bytes, or part of one, read as an int and masked to the bytes it has
+warning | Kernel_AddQuadraMagicToMagicEntries | materiaId | an argument of one or two bytes, or part of one, read as an int and masked to the bytes it has
+warning | Kernel_AppendCounterAttackTrigger | level | an argument of one or two bytes, or part of one, read as an int and masked to the bytes it has
+warning | Kernel_AppendCounterAttackTrigger | materiaId | an argument of one or two bytes, or part of one, read as an int and masked to the bytes it has
+warning | Kernel_AppendTriggerListEntriesForCommandMateria | level | an argument of one or two bytes, or part of one, read as an int and masked to the bytes it has
+warning | Kernel_AppendTriggerListEntryFixedCode | level | an argument of one or two bytes, or part of one, read as an int and masked to the bytes it has
+warning | Kernel_ApplyDoubleCastMateria | materiaId | an argument of one or two bytes, or part of one, read as an int and masked to the bytes it has
+warning | Kernel_ApplyMagicMateria | materiaId | an argument of one or two bytes, or part of one, read as an int and masked to the bytes it has
+warning | Kernel_ApplyMateriaAbilityFlag | materiaId | an argument of one or two bytes, or part of one, read as an int and masked to the bytes it has
+warning | Kernel_ApplyMateriaEncounterRate | materiaId | an argument of one or two bytes, or part of one, read as an int and masked to the bytes it has
+warning | Kernel_ApplySummonMateria | materiaId | an argument of one or two bytes, or part of one, read as an int and masked to the bytes it has
+warning | Kernel_OrSupportFlagIntoCommandEntry | materiaId | an argument of one or two bytes, or part of one, read as an int and masked to the bytes it has
+warning | Kernel_OrSupportFlagIntoSummonEntry | char [1] | an argument of one or two bytes, or part of one, read as an int and masked to the bytes it has
+warning | Kernel_OrSupportFlagIntoSummonEntry | materiaId | an argument of one or two bytes, or part of one, read as an int and masked to the bytes it has
+warning | Kernel_ResetLoadState | short int [1] | its tail is padding or has its own names at the PC's distance; the overlap and variable checks cover those
+warning | Menu_ApplyAndDrawStockMateriaDetail1x | MenuMateriaCursorBlock [1] | its tail is padding or has its own names at the PC's distance; the overlap and variable checks cover those
+warning | Menu_ApplyAndDrawStockMateriaDetail2x | MenuMateriaCursorBlock [1] | its tail is padding or has its own names at the PC's distance; the overlap and variable checks cover those
+warning | Menu_NameEntryCommitBuffer | ::chocoboName | stays inside the savemap: the fields after this one belong to the same copy or table
+warning | Menu_RestoreSaveSlotToSavemap | ::descLocation | stays inside the savemap: the fields after this one belong to the same copy or table
+warning | Mini_CoasterDespawnActor | int [1] | its tail is padding or has its own names at the PC's distance; the overlap and variable checks cover those
+warning | Mini_CondorBeginChoiceRing | ::tableA8 | stays inside the union that holds the function's whole stack frame
+warning | Mini_CondorCopyGlobalsIntoRecord | short int [1] | its tail is padding or has its own names at the PC's distance; the overlap and variable checks cover those
+warning | Mini_CondorDrawSpriteAtScreenXY | CondorSpriteEntry [5] | its tail is padding or has its own names at the PC's distance; the overlap and variable checks cover those
+warning | Mini_CondorDrawSpriteAtScreenY | CondorSpriteEntry [5] | its tail is padding or has its own names at the PC's distance; the overlap and variable checks cover those
+warning | Mini_CondorResetAuxiliaryRecords | CondorRecordTable [1] | its tail is padding or has its own names at the PC's distance; the overlap and variable checks cover those
+warning | Mini_CondorSetSpriteSlotPalette | CondorSpriteEntry [5] | its tail is padding or has its own names at the PC's distance; the overlap and variable checks cover those
+warning | Mini_HighwayInterpolatePackedColor | c0 | an argument of one or two bytes, or part of one, read as an int and masked to the bytes it has
+warning | Mini_HighwayInterpolatePackedColor | colorB | an argument of one or two bytes, or part of one, read as an int and masked to the bytes it has
+warning | Mini_SnowboardEmitSpritePrim | unsigned char [8] | its tail is padding or has its own names at the PC's distance; the overlap and variable checks cover those
+warning | MusicPlayWaveTrack | ::wavePath | fills or reads the whole structure starting from its first member
+warning | Savemap_BuildPreviewHeader | ::descLocation | stays inside the savemap: the fields after this one belong to the same copy or table
+warning | Savemap_ResetCharRecordFromTemplate | int [1] | its tail is padding or has its own names at the PC's distance; the overlap and variable checks cover those
+warning | SnowboardTextureLoader::shade | color | an argument of one or two bytes, or part of one, read as an int and masked to the bytes it has
+warning | SoundDispatchCommand | command | an argument of one or two bytes, or part of one, read as an int and masked to the bytes it has
+warning | Submarine_SelectSubmarineDataBlocks | levelId | an argument of one or two bytes, or part of one, read as an int and masked to the bytes it has
+warning | Trans_BuildDoubleBrightLutSaturate | doubled | stays inside the union that holds the function's whole stack frame
+warning | Trans_BuildDoubleBrightLutWrapToZero | doubled | stays inside the union that holds the function's whole stack frame
+warning | Trans_BuildScaledLut | work | stays inside the union that holds the function's whole stack frame
+warning | WorldMsg_StepWindowTextReveal | ::fieldParty | stays inside the savemap: the fields after this one belong to the same copy or table
+warning | World_BeginOverlayChannelFadeUp | int [1] | its tail is padding or has its own names at the PC's distance; the overlap and variable checks cover those
+warning | World_SetFieldEntryFromTable | int [1] | its tail is padding or has its own names at the PC's distance; the overlap and variable checks cover those
+warning | World_ShowOverlayChannelTimed | int [1] | its tail is padding or has its own names at the PC's distance; the overlap and variable checks cover those

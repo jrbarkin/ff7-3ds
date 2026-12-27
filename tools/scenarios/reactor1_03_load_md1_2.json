@@ -1,0 +1,92 @@
+{
+ "save_files": [
+  "~/.local/share/ff7-3ds/saves/reactor1_md1_2/save00.ff7"
+ ],
+ "steps": [
+  {
+   "wait_log": "START OF CREDITS",
+   "timeout": 90
+  },
+  {
+   "wait": 4
+  },
+  {
+   "press": "START",
+   "seconds": 0.1
+  },
+  {
+   "wait_state": {
+    "module": "title_menu"
+   },
+   "timeout": 30
+  },
+  {
+   "wait": 5
+  },
+  {
+   "screenshot": "title"
+  },
+  {
+   "read_state": [
+    "menu",
+    "save"
+   ]
+  },
+  {
+   "press": "A",
+   "seconds": 0.3
+  },
+  {
+   "wait": 3
+  },
+  {
+   "screenshot": "slot-list"
+  },
+  {
+   "press": "A",
+   "seconds": 0.3
+  },
+  {
+   "wait": 3
+  },
+  {
+   "screenshot": "slot-chosen"
+  },
+  {
+   "press": "A",
+   "seconds": 0.3
+  },
+  {
+   "wait_state": {
+    "module": "field"
+   },
+   "timeout": 60
+  },
+  {
+   "wait": 5
+  },
+  {
+   "read_state": [
+    "module",
+    "field",
+    "save",
+    "names"
+   ]
+  },
+  {
+   "press": "UP",
+   "seconds": 2.0
+  },
+  {
+   "wait": 1
+  },
+  {
+   "read_state": [
+    "field"
+   ]
+  },
+  {
+   "screenshot": "after-up"
+  }
+ ]
+}

@@ -1,0 +1,16 @@
+{"steps": [
+  {"wait_log": "START OF CREDITS", "timeout": 60},
+  {"wait": 4},
+  {"press": "START", "seconds": 0.3},
+  {"wait_log": "END OF CREDITS", "timeout": 20},
+  {"wait": 4},
+  {"screenshot": "title"},
+  {"press": "A", "seconds": 0.3},
+  {"wait": 6},
+  {"screenshot": "after-newgame-6s"},
+  {"wait": 15},
+  {"screenshot": "after-newgame-21s"},
+  {"press": "A", "seconds": 0.3},
+  {"wait": 15},
+  {"screenshot": "after-newgame-36s"}
+]}

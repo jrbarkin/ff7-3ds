@@ -1,0 +1,11 @@
+blank_issues_enabled: false
+contact_links:
+  - name: Installation and troubleshooting
+    url: https://github.com/jrbarkin/ff7-3ds#installation
+    about: Step-by-step setup, the SD card layout and the troubleshooting list.
+  - name: Documentation
+    url: https://github.com/jrbarkin/ff7-3ds/blob/main/docs/README.md
+    about: Build, testing, architecture and the list of known issues.
+  - name: Security problem
+    url: https://github.com/jrbarkin/ff7-3ds/security/policy
+    about: Report vulnerabilities privately, not as a public issue.

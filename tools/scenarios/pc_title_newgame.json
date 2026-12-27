@@ -1,0 +1,16 @@
+{"steps": [
+  {"wait": 12, "only": "pc"},
+  {"press": "A", "seconds": 0.3, "only": "pc"},
+  {"wait_log": "START OF CREDITS", "timeout": 60},
+  {"wait_state": {"mode": "CREDITS"}, "timeout": 60},
+  {"wait": 4},
+  {"sync": "credits", "timeout": 120},
+  {"screenshot": "credits"},
+  {"press": "A", "seconds": 0.3, "only": "pc"},
+  {"press": "START", "seconds": 0.3, "only": "3ds"},
+  {"wait_state": {"mode": "TITLE_MENU"}, "timeout": 30},
+  {"wait_log": "END OF CREDITS", "timeout": 20},
+  {"wait": 5},
+  {"sync": "title", "timeout": 120},
+  {"screenshot": "title"}
+]}
